@@ -1,0 +1,260 @@
+package com.iptvplayer.core.data.importer
+
+import androidx.room.withTransaction
+import com.iptvplayer.core.data.local.AppDatabase
+import com.iptvplayer.core.data.model.Category
+import com.iptvplayer.core.data.model.Playlist
+import com.iptvplayer.core.data.model.PlaylistType
+import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.data.parser.M3uEntry
+import com.iptvplayer.core.data.parser.M3uParser
+import com.iptvplayer.core.data.prefs.OutputFormat
+import com.iptvplayer.core.data.prefs.SettingsRepository
+import com.iptvplayer.core.data.remote.HttpDownloads
+import com.iptvplayer.core.data.remote.XtreamCategory
+import com.iptvplayer.core.data.remote.XtreamClient
+import com.iptvplayer.core.data.remote.XtreamStreamInfo
+import com.iptvplayer.core.data.remote.XtreamUrls
+import kotlinx.coroutines.flow.first
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class ImportResult(
+    val live: Int,
+    val movies: Int,
+    val series: Int,
+    val epgUrl: String?,
+) {
+    val total: Int get() = live + movies + series
+}
+
+/**
+ * Downloads a playlist and replaces its channel list in the database.
+ *
+ * The import is transactional per content kind: if the download or the parse
+ * fails halfway, the previous channels stay in place and the playlist is only
+ * flagged with an error message.
+ */
+@Singleton
+class PlaylistImporter @Inject constructor(
+    private val db: AppDatabase,
+    private val downloads: HttpDownloads,
+    private val m3uParser: M3uParser,
+    private val xtreamClient: XtreamClient,
+    private val settings: SettingsRepository,
+) {
+
+    suspend fun refresh(playlist: Playlist): ImportResult {
+        return try {
+            val result = when (playlist.type) {
+                PlaylistType.M3U -> importM3u(playlist)
+                PlaylistType.XTREAM -> importXtream(playlist)
+            }
+            db.playlistDao().updateImportResult(
+                id = playlist.id,
+                timestamp = System.currentTimeMillis(),
+                error = null,
+                live = result.live,
+                movies = result.movies,
+                series = result.series,
+            )
+            val discoveredEpg = result.epgUrl
+            if (discoveredEpg != null && discoveredEpg != playlist.epgUrl) {
+                db.playlistDao().setEpgUrl(playlist.id, discoveredEpg)
+            }
+            result
+        } catch (e: Exception) {
+            db.playlistDao().setImportError(
+                playlist.id,
+                e.message?.takeIf { it.isNotBlank() } ?: "The import failed",
+            )
+            throw e
+        }
+    }
+
+    private suspend fun importXtream(playlist: Playlist): ImportResult {
+        val endpoint = XtreamUrls.normalise(playlist.url, playlist.username, playlist.password)
+            ?: throw IOException("The server address is not valid")
+        val account = xtreamClient.authenticate(endpoint)
+        val snapshot = settings.settings.first()
+        val extension = if (
+            snapshot.outputFormat == OutputFormat.HLS &&
+            account.allowedOutputFormats.any { it.equals("m3u8", ignoreCase = true) }
+        ) {
+            "m3u8"
+        } else {
+            "ts"
+        }
+
+        val categories = xtreamClient.categories(endpoint, StreamKind.LIVE)
+        val streams = xtreamClient.streams(endpoint, StreamKind.LIVE)
+        val liveCount = replaceStreams(
+            playlistId = playlist.id,
+            kind = StreamKind.LIVE,
+            drafts = streams.map { info -> info.toDraft(endpoint, extension) },
+            remoteCategories = categories,
+        )
+        // TODO(vod): import movies and series once their screens land. The API
+        // calls are already available in XtreamClient.
+        return ImportResult(
+            live = liveCount,
+            movies = 0,
+            series = 0,
+            epgUrl = playlist.epgUrl ?: XtreamUrls.xmltvUrl(endpoint),
+        )
+    }
+
+    private suspend fun importM3u(playlist: Playlist): ImportResult {
+        val entries = ArrayList<M3uEntry>(1024)
+        val header = downloads.open(playlist.url, referrer = null) { input ->
+            m3uParser.parse(input) { entries += it }
+        }
+        val byKind = entries.groupBy { it.kind }
+        val liveCount = importEntries(playlist.id, StreamKind.LIVE, byKind[StreamKind.LIVE].orEmpty())
+        val movieCount = importEntries(playlist.id, StreamKind.MOVIE, byKind[StreamKind.MOVIE].orEmpty())
+        val seriesCount = importEntries(playlist.id, StreamKind.SERIES, byKind[StreamKind.SERIES].orEmpty())
+        return ImportResult(
+            live = liveCount,
+            movies = movieCount,
+            series = seriesCount,
+            epgUrl = playlist.epgUrl ?: header.epgUrls.firstOrNull(),
+        )
+    }
+
+    /**
+     * File order is preserved: providers curate it (usually by channel number) and
+     * users expect the channel list to look like the playlist they were given.
+     */
+    private suspend fun importEntries(
+        playlistId: Long,
+        kind: StreamKind,
+        entries: List<M3uEntry>,
+    ): Int {
+        if (entries.isEmpty()) return 0
+        val seen = HashSet<String>(entries.size)
+        val drafts = entries.mapNotNull { entry ->
+            if (!seen.add(entry.url)) return@mapNotNull null
+            StreamDraft(
+                uid = entry.url,
+                remoteId = null,
+                name = entry.name,
+                url = entry.url,
+                logoUrl = entry.logoUrl,
+                epgKey = entry.tvgId?.takeIf { it.isNotBlank() },
+                tvgName = entry.tvgName,
+                channelNumber = entry.channelNumber,
+                categoryRemoteId = null,
+                categoryName = entry.group?.takeIf { it.isNotBlank() } ?: UNCATEGORISED,
+            )
+        }
+        return replaceStreams(playlistId, kind, drafts)
+    }
+
+    private suspend fun replaceStreams(
+        playlistId: Long,
+        kind: StreamKind,
+        drafts: List<StreamDraft>,
+        remoteCategories: List<XtreamCategory> = emptyList(),
+    ): Int = db.withTransaction {
+        val catalog = db.catalogDao()
+        catalog.deleteStreamsOfKind(playlistId, kind)
+
+        val idByRemoteCategory = HashMap<String, Long>()
+        val idByName = HashMap<String, Long>()
+        var categoryOrder = 0
+
+        // Categories the provider itself listed keep their order and remote id.
+        remoteCategories.forEach { category ->
+            val existing = catalog.findCategory(playlistId, kind, category.name)
+            val id = existing?.id ?: catalog.insertCategory(
+                Category(
+                    playlistId = playlistId,
+                    remoteId = category.id,
+                    name = category.name,
+                    kind = kind,
+                    sortIndex = categoryOrder++,
+                ),
+            )
+            idByRemoteCategory[category.id] = id
+            idByName[category.name] = id
+        }
+
+        val streams = drafts.mapIndexed { index, draft ->
+            val categoryId = when {
+                draft.categoryRemoteId != null -> idByRemoteCategory[draft.categoryRemoteId]
+                draft.categoryName != null -> idByName[draft.categoryName] ?: run {
+                    val name = draft.categoryName
+                    val existing = catalog.findCategory(playlistId, kind, name)
+                    val id = existing?.id ?: catalog.insertCategory(
+                        Category(
+                            playlistId = playlistId,
+                            name = name,
+                            kind = kind,
+                            sortIndex = categoryOrder++,
+                        ),
+                    )
+                    idByName[name] = id
+                    id
+                }
+
+                else -> null
+            }
+            Stream(
+                playlistId = playlistId,
+                categoryId = categoryId,
+                kind = kind,
+                uid = draft.uid,
+                remoteId = draft.remoteId,
+                name = draft.name,
+                streamUrl = draft.url,
+                logoUrl = draft.logoUrl,
+                epgKey = draft.epgKey,
+                tvgName = draft.tvgName,
+                channelNumber = draft.channelNumber,
+                sortIndex = index,
+            )
+        }
+        streams.chunked(INSERT_CHUNK).forEach { catalog.insertStreams(it) }
+        // Categories that vanished from the provider and have no channels left.
+        catalog.deleteEmptyCategories(playlistId)
+        streams.size
+    }
+
+    private fun XtreamStreamInfo.toDraft(
+        endpoint: com.iptvplayer.core.data.remote.XtreamEndpoint,
+        extension: String,
+    ) = StreamDraft(
+        uid = "live:$id",
+        remoteId = id,
+        name = name,
+        url = XtreamUrls.liveStreamUrl(endpoint, id, extension),
+        logoUrl = iconUrl,
+        // Panels that do not declare epg_channel_id use the stream id as the
+        // XMLTV channel id, so this fallback is what makes the guide match.
+        epgKey = epgChannelId?.takeIf { it.isNotBlank() } ?: id,
+        tvgName = null,
+        channelNumber = channelNumber,
+        categoryRemoteId = categoryId,
+        categoryName = null,
+    )
+
+    private data class StreamDraft(
+        val uid: String,
+        val remoteId: String?,
+        val name: String,
+        val url: String,
+        val logoUrl: String?,
+        val epgKey: String?,
+        val tvgName: String?,
+        val channelNumber: Int?,
+        val categoryRemoteId: String?,
+        val categoryName: String?,
+    )
+
+    private companion object {
+        const val INSERT_CHUNK = 400
+        const val UNCATEGORISED = "Uncategorised"
+    }
+}

@@ -1,0 +1,330 @@
+package com.iptvplayer.core.data.parser
+
+import org.xml.sax.Attributes
+import org.xml.sax.InputSource
+import org.xml.sax.helpers.DefaultHandler
+import java.io.BufferedInputStream
+import java.io.InputStream
+import java.io.PushbackInputStream
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.util.zip.GZIPInputStream
+import javax.xml.parsers.SAXParserFactory
+
+data class XmltvProgramme(
+    val channelId: String,
+    val title: String,
+    val subtitle: String? = null,
+    val description: String? = null,
+    val startUtc: Long,
+    val endUtc: Long,
+    val category: String? = null,
+    val rating: String? = null,
+    val episodeNumber: String? = null,
+    val iconUrl: String? = null,
+    val isNew: Boolean = false,
+)
+
+data class XmltvStats(
+    val channels: Int,
+    val programmes: Int,
+    val skipped: Int,
+)
+
+/**
+ * Streaming XMLTV parser built on SAX.
+ *
+ * SAX is used on purpose: guides frequently weigh 50-200 MB and building a DOM
+ * would blow up the heap on a TV box. Programmes outside the requested window
+ * (and those with unparseable times) are counted and dropped.
+ *
+ * @param preferredLanguages language codes used to choose between the several
+ * `<title lang="...">` variants a programme can carry.
+ */
+class XmltvParser(
+    private val preferredLanguages: List<String> = emptyList(),
+) {
+
+    fun parse(
+        input: InputStream,
+        windowStartUtc: Long,
+        windowEndUtc: Long,
+        onProgramme: (XmltvProgramme) -> Unit,
+    ): XmltvStats {
+        val handler = ProgrammeHandler(
+            windowStartUtc = windowStartUtc,
+            windowEndUtc = windowEndUtc,
+            preferredLanguages = preferredLanguages,
+            onProgramme = onProgramme,
+        )
+        val factory = SAXParserFactory.newInstance().apply {
+            isNamespaceAware = false
+            isValidating = false
+        }
+        val parser = factory.newSAXParser()
+        // Guides are third-party files: no external entities, no DTD fetching.
+        val reader = parser.xmlReader
+        runCatching { reader.setFeature("http://xml.org/sax/features/external-general-entities", false) }
+        runCatching { reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        runCatching { reader.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+
+        parser.parse(InputSource(openXmlStream(input)), handler)
+        return handler.stats()
+    }
+
+    /** Skips a UTF-8 BOM and transparently un-gzips `.xml.gz` guides. */
+    private fun openXmlStream(input: InputStream): InputStream {
+        val buffered = if (input is BufferedInputStream) input else BufferedInputStream(input, 1 shl 16)
+        buffered.mark(4)
+        val head = ByteArray(4)
+        val read = buffered.read(head)
+        buffered.reset()
+        if (read > 0 && head[0] == 0x1F.toByte() && head[1] == 0x8B.toByte()) {
+            return GZIPInputStream(buffered, 1 shl 16)
+        }
+        if (read >= 3 && head[0] == 0xEF.toByte() && head[1] == 0xBB.toByte() && head[2] == 0xBF.toByte()) {
+            val pushback = PushbackInputStream(buffered, 3)
+            val bom = ByteArray(3)
+            if (pushback.read(bom) != 3 || !bom.contentEquals(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))) {
+                pushback.unread(bom)
+            }
+            return pushback
+        }
+        return buffered
+    }
+
+    private class ProgrammeHandler(
+        private val windowStartUtc: Long,
+        private val windowEndUtc: Long,
+        private val preferredLanguages: List<String>,
+        private val onProgramme: (XmltvProgramme) -> Unit,
+    ) : DefaultHandler() {
+
+        private var channelCount = 0
+        private var programmeCount = 0
+        private var skippedCount = 0
+
+        private var inProgramme = false
+        private var skipped = false
+        private var channelId: String? = null
+        private var startUtc = 0L
+        private var endUtc = 0L
+        private var iconUrl: String? = null
+        private var isNew = false
+        private var category: String? = null
+        private var episodeNumber: String? = null
+        private var inRating = false
+        private val ratings = LinkedHashMap<String, String>()
+        private val titles = LinkedHashMap<String, String>()
+        private val subtitles = LinkedHashMap<String, String>()
+        private val descriptions = LinkedHashMap<String, String>()
+
+        private val text = StringBuilder()
+        private var leaf: String? = null
+        private var leafLanguage: String = ""
+
+        fun stats() = XmltvStats(
+            channels = channelCount,
+            programmes = programmeCount,
+            skipped = skippedCount,
+        )
+
+        override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes) {
+            if (qName == "channel") {
+                channelCount++
+                return
+            }
+            if (qName == "programme") {
+                resetProgramme()
+                inProgramme = true
+                channelId = attributes.getValue("channel")
+                startUtc = parseXmltvTime(attributes.getValue("start"))
+                endUtc = parseXmltvTime(attributes.getValue("stop"))
+                skipped = channelId.isNullOrBlank() ||
+                    startUtc <= 0L ||
+                    endUtc <= startUtc ||
+                    endUtc < windowStartUtc ||
+                    startUtc > windowEndUtc
+                return
+            }
+            if (!inProgramme || skipped) return
+
+            when (qName) {
+                "title", "sub-title", "desc", "category", "episode-num" -> {
+                    leaf = qName
+                    leafLanguage = attributes.getValue("lang")?.lowercase().orEmpty()
+                    text.setLength(0)
+                }
+
+                "icon" -> iconUrl = attributes.getValue("src")
+
+                "rating" -> {
+                    inRating = true
+                    leafLanguage = attributes.getValue("lang")?.lowercase().orEmpty()
+                    text.setLength(0)
+                }
+
+                "value" -> if (inRating) {
+                    leaf = RATING_LEAF
+                    text.setLength(0)
+                }
+
+                "new" -> isNew = true
+            }
+        }
+
+        override fun characters(ch: CharArray, start: Int, length: Int) {
+            if (!inProgramme || skipped || leaf == null) return
+            if (length > 0) text.append(ch, start, length)
+        }
+
+        override fun endElement(uri: String?, localName: String?, qName: String?) {
+            when (qName) {
+                "value" -> if (leaf == RATING_LEAF) {
+                    storeRating()
+                }
+
+                "rating" -> inRating = false
+
+                "title" -> store(titles, "title")
+                "sub-title" -> store(subtitles, "sub-title")
+                "desc" -> store(descriptions, "desc")
+
+                "category" -> if (leaf == "category") {
+                    val value = takeText()
+                    if (value.isNotEmpty() && category == null) category = value
+                }
+
+                "episode-num" -> if (leaf == "episode-num") {
+                    val value = takeText()
+                    if (value.isNotEmpty() && episodeNumber == null) episodeNumber = value
+                }
+
+                "programme" -> if (inProgramme) {
+                    emit()
+                    inProgramme = false
+                    resetProgramme()
+                }
+            }
+        }
+
+        private fun store(target: LinkedHashMap<String, String>, element: String) {
+            if (leaf != element) return
+            val value = takeText()
+            if (value.isNotEmpty()) target.putIfAbsent(leafLanguage, value)
+        }
+
+        private fun storeRating() {
+            val value = takeText()
+            if (value.isNotEmpty()) ratings.putIfAbsent(leafLanguage, value)
+        }
+
+        private fun takeText(): String {
+            val value = text.toString().trim()
+            leaf = null
+            text.setLength(0)
+            return value
+        }
+
+        private fun emit() {
+            if (skipped) {
+                skippedCount++
+                return
+            }
+            val id = channelId
+            val title = pick(titles)
+            if (id.isNullOrBlank() || title.isNullOrBlank()) {
+                skippedCount++
+                return
+            }
+            programmeCount++
+            onProgramme(
+                XmltvProgramme(
+                    channelId = id,
+                    title = title,
+                    subtitle = pick(subtitles),
+                    description = pick(descriptions),
+                    startUtc = startUtc,
+                    endUtc = endUtc,
+                    category = category,
+                    rating = ratings.values.firstOrNull(),
+                    episodeNumber = episodeNumber,
+                    iconUrl = iconUrl,
+                    isNew = isNew,
+                ),
+            )
+        }
+
+        private fun resetProgramme() {
+            skipped = false
+            channelId = null
+            startUtc = 0L
+            endUtc = 0L
+            iconUrl = null
+            isNew = false
+            category = null
+            episodeNumber = null
+            inRating = false
+            ratings.clear()
+            titles.clear()
+            subtitles.clear()
+            descriptions.clear()
+            leaf = null
+            leafLanguage = ""
+            text.setLength(0)
+        }
+
+        private fun pick(values: Map<String, String>): String? {
+            if (values.isEmpty()) return null
+            for (language in preferredLanguages) {
+                values[language]?.let { return it }
+                values.entries
+                    .firstOrNull { it.key.startsWith(language) && it.key.length <= language.length + 3 }
+                    ?.let { return it.value }
+            }
+            values[""]?.let { return it }
+            return values.values.first()
+        }
+
+        private companion object {
+            const val RATING_LEAF = "rating-value"
+        }
+    }
+
+    companion object {
+        /**
+         * Parses XMLTV timestamps (`20261017183000 +0200`, `202610171830 +0200`,
+         * `20261017183000Z`, or without an offset). Returns 0 when unparseable.
+         */
+        fun parseXmltvTime(value: String?): Long {
+            if (value.isNullOrBlank()) return 0L
+            val trimmed = value.trim()
+            val digits = trimmed.takeWhile { it.isDigit() }
+            if (digits.length < 12) return 0L
+            val year = digits.substring(0, 4).toIntOrNull() ?: return 0L
+            val month = digits.substring(4, 6).toIntOrNull() ?: return 0L
+            val day = digits.substring(6, 8).toIntOrNull() ?: return 0L
+            val hour = digits.substring(8, 10).toIntOrNull() ?: return 0L
+            val minute = digits.substring(10, 12).toIntOrNull() ?: return 0L
+            val second = if (digits.length >= 14) digits.substring(12, 14).toIntOrNull() ?: 0 else 0
+
+            val zoneText = trimmed.substring(digits.length).trim()
+            val zone = when {
+                zoneText.isEmpty() -> ZoneOffset.UTC
+                zoneText.equals("Z", ignoreCase = true) -> ZoneOffset.UTC
+                else -> {
+                    val sign = if (zoneText.startsWith("-")) -1 else 1
+                    val zoneDigits = zoneText.filter { it.isDigit() }
+                    val hours = zoneDigits.take(2).toIntOrNull() ?: 0
+                    val minutes = zoneDigits.drop(2).take(2).toIntOrNull() ?: 0
+                    ZoneOffset.ofHoursMinutes(sign * hours, sign * minutes)
+                }
+            }
+            return try {
+                LocalDateTime.of(year, month, day, hour, minute, second).toInstant(zone).toEpochMilli()
+            } catch (_: Exception) {
+                0L
+            }
+        }
+    }
+}

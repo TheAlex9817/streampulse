@@ -1,0 +1,30 @@
+package com.iptvplayer.core.data.prefs
+
+enum class ThemeMode { Dark, Light, System }
+
+/** Live stream container asked from an Xtream panel. */
+enum class OutputFormat { TS, HLS }
+
+/**
+ * Everything the user can configure. Kept as one immutable snapshot so the UI can
+ * observe a single object instead of a dozen flows.
+ */
+data class AppSettings(
+    val themeMode: ThemeMode = ThemeMode.Dark,
+    val useHardwareDecoding: Boolean = true,
+    /** ExoPlayer buffer, in milliseconds. */
+    val bufferSizeMs: Int = 1500,
+    /** Empty means "use the app default". */
+    val userAgent: String = "",
+    val outputFormat: OutputFormat = OutputFormat.TS,
+    val autoRefreshEnabled: Boolean = true,
+    val refreshIntervalHours: Int = 6,
+    val epgSyncEnabled: Boolean = true,
+    /** How many days of guide to keep from each sync. */
+    val epgDaysToKeep: Int = 3,
+    val keepEpgHistoryHours: Int = 12,
+    /** Preferred audio track language; empty means "follow the device". */
+    val preferredAudioLanguage: String = "",
+    /** Last playlist the user was watching, restored on start. */
+    val lastPlaylistId: Long? = null,
+)

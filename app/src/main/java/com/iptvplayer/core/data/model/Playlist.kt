@@ -1,0 +1,46 @@
+package com.iptvplayer.core.data.model
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+enum class PlaylistType {
+    /** Plain M3U / M3U8 file served over HTTP, or a local file. */
+    M3U,
+
+    /** Xtream Codes API (player_api.php). */
+    XTREAM,
+
+    // TODO(group:2): Stalker / MAG portal support.
+}
+
+/**
+ * A configured source of channels. One row per playlist the user added.
+ *
+ * Credentials are stored as-is for now; encrypting them (or moving them to the
+ * keystore-backed storage) is planned with the profiles work.
+ */
+@Entity(tableName = "playlists")
+data class Playlist(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val type: PlaylistType,
+    /** Base URL: the M3U file URL, or the Xtream server root. */
+    val url: String,
+    val username: String? = null,
+    val password: String? = null,
+    /** XMLTV source. Taken from the M3U header or built from the Xtream API. */
+    val epgUrl: String? = null,
+    val userAgent: String? = null,
+    val enabled: Boolean = true,
+    val autoRefresh: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+    val lastRefreshedAt: Long? = null,
+    val lastError: String? = null,
+    /** Cached row counts, refreshed after every import. */
+    val liveCount: Int = 0,
+    val movieCount: Int = 0,
+    val seriesCount: Int = 0,
+    val epgProgramCount: Int = 0,
+) {
+    val hasCredentials: Boolean get() = !username.isNullOrBlank() && !password.isNullOrBlank()
+}

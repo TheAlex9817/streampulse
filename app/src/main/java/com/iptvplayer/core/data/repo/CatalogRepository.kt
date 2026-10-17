@@ -1,0 +1,88 @@
+package com.iptvplayer.core.data.repo
+
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import com.iptvplayer.core.data.local.AppDatabase
+import com.iptvplayer.core.data.model.Category
+import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.data.model.StreamKind
+import kotlinx.coroutines.flow.Flow
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Reads the channel catalogue.
+ *
+ * Channel lists are paged straight from SQLite: subscriptions regularly carry
+ * 20k+ channels and loading them into memory would stall a TV box.
+ */
+@Singleton
+class CatalogRepository @Inject constructor(
+    private val db: AppDatabase,
+) {
+
+    fun observeCategories(kind: StreamKind, playlistId: Long?): Flow<List<Category>> =
+        db.catalogDao().observeCategories(kind, playlistId)
+
+    fun channels(
+        kind: StreamKind = StreamKind.LIVE,
+        playlistId: Long? = null,
+        categoryId: Long? = null,
+        query: String = "",
+    ): Flow<PagingData<Stream>> = Pager(
+        config = PagingConfig(
+            pageSize = PAGE_SIZE,
+            initialLoadSize = PAGE_SIZE * 2,
+            prefetchDistance = PAGE_SIZE / 2,
+            enablePlaceholders = false,
+        ),
+    ) {
+        db.catalogDao().pagingSource(
+            kind = kind,
+            playlistId = playlistId,
+            categoryId = categoryId,
+            query = query.trim(),
+        )
+    }.flow
+
+    suspend fun count(
+        kind: StreamKind = StreamKind.LIVE,
+        playlistId: Long? = null,
+        categoryId: Long? = null,
+        query: String = "",
+    ): Int = db.catalogDao().countStreams(kind, playlistId, categoryId, query.trim())
+
+    suspend fun channel(id: Long): Stream? = db.catalogDao().streamById(id)
+
+    suspend fun channelsOf(playlistId: Long, kind: StreamKind = StreamKind.LIVE): List<Stream> =
+        db.catalogDao().streamsOfPlaylist(playlistId, kind)
+
+    /**
+     * Previous and next channel in the same order the list shows, used for
+     * channel zapping.
+     */
+    suspend fun neighbours(
+        stream: Stream,
+        playlistId: Long? = stream.playlistId,
+        categoryId: Long? = null,
+    ): Pair<Stream?, Stream?> {
+        val previous = db.catalogDao().previousStream(
+            kind = stream.kind,
+            playlistId = playlistId,
+            categoryId = categoryId,
+            sortIndex = stream.sortIndex,
+        )
+        val next = db.catalogDao().nextStream(
+            kind = stream.kind,
+            playlistId = playlistId,
+            categoryId = categoryId,
+            sortIndex = stream.sortIndex,
+        )
+        return previous to next
+    }
+
+    private companion object {
+        const val PAGE_SIZE = 60
+    }
+}

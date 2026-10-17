@@ -1,0 +1,104 @@
+package com.iptvplayer.core.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.iptvplayer.core.data.model.EpgProgram
+import com.iptvplayer.core.data.model.EpgSearchResult
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface EpgDao {
+
+    /**
+     * Every programme that is on air right now. One row per channel at most, so
+     * the whole result set comfortably fits in memory and can back the "now
+     * playing" label of every row in the channel list.
+     */
+    @Query(
+        """
+        SELECT * FROM epg_programs
+        WHERE startUtc <= :now AND endUtc > :now
+          AND playlistId IN (SELECT id FROM playlists WHERE enabled = 1)
+        """,
+    )
+    fun observeNowPlaying(now: Long): Flow<List<EpgProgram>>
+
+    @Query(
+        """
+        SELECT * FROM epg_programs
+        WHERE playlistId = :playlistId AND xmltvChannelId = :xmltvChannelId AND endUtc > :now
+        ORDER BY startUtc ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun upcoming(
+        playlistId: Long,
+        xmltvChannelId: String,
+        now: Long,
+        limit: Int = 3,
+    ): List<EpgProgram>
+
+    @Query(
+        """
+        SELECT * FROM epg_programs
+        WHERE playlistId = :playlistId AND xmltvChannelId = :xmltvChannelId
+          AND endUtc > :from AND startUtc < :to
+        ORDER BY startUtc ASC
+        """,
+    )
+    suspend fun programsInWindow(
+        playlistId: Long,
+        xmltvChannelId: String,
+        from: Long,
+        to: Long,
+    ): List<EpgProgram>
+
+    @Query(
+        """
+        SELECT * FROM epg_programs
+        WHERE playlistId = :playlistId AND endUtc > :from AND startUtc < :to
+        ORDER BY startUtc ASC
+        """,
+    )
+    suspend fun allProgramsInWindow(
+        playlistId: Long,
+        from: Long,
+        to: Long,
+    ): List<EpgProgram>
+
+    /**
+     * Guide search. Programmes are joined with the channel that carries them so a
+     * result can be labelled and opened without a second query.
+     */
+    @Query(
+        """
+        SELECT p.*, s.name AS channelName, s.id AS streamId, s.logoUrl AS logoUrl
+        FROM epg_programs p
+        JOIN streams s ON s.playlistId = p.playlistId
+            AND s.epgKey = p.xmltvChannelId
+            AND s.kind = 'LIVE'
+        WHERE p.title LIKE '%' || :query || '%' AND p.endUtc > :now
+        GROUP BY p.id
+        ORDER BY p.startUtc ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun searchPrograms(query: String, now: Long, limit: Int = 100): List<EpgSearchResult>
+
+    @Query("SELECT COUNT(DISTINCT xmltvChannelId) FROM epg_programs WHERE playlistId = :playlistId AND endUtc > :now")
+    suspend fun epgChannelCount(playlistId: Long, now: Long): Int
+
+    @Query("SELECT COUNT(*) FROM epg_programs WHERE playlistId = :playlistId")
+    suspend fun programCount(playlistId: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPrograms(programs: List<EpgProgram>)
+
+    @Query("DELETE FROM epg_programs WHERE playlistId = :playlistId")
+    suspend fun deleteForPlaylist(playlistId: Long)
+
+    @Query("DELETE FROM epg_programs WHERE endUtc < :before")
+    suspend fun pruneBefore(before: Long)
+}
