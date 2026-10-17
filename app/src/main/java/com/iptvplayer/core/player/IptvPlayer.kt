@@ -1,0 +1,267 @@
+package com.iptvplayer.core.player
+
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.data.prefs.AppSettings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import okhttp3.OkHttpClient
+import java.util.Locale
+
+/**
+ * ExoPlayer wrapper tuned for IPTV.
+ *
+ * Beyond the plain player this handles the three things that make IPTV streams
+ * fail in practice:
+ *
+ * - **Protocol guessing**: providers serve the same channel as HLS, raw MPEG-TS
+ *   or with no file extension at all. Playback starts with a guess and walks a
+ *   short ladder of fallbacks when the first attempt errors.
+ * - **Buffer tuning** from settings, so slow boxes can trade latency for
+ *   stability.
+ * - **Software decoding** on request, for the many boxes whose hardware decoder
+ *   chokes on certain profiles.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+class IptvPlayer(
+    private val context: Context,
+    private val httpClient: OkHttpClient,
+    private val userAgent: String,
+    private val settings: AppSettings,
+) {
+
+    private val _state = MutableStateFlow(PlayerState())
+    val state: StateFlow<PlayerState> = _state.asStateFlow()
+
+    // Track parameters must be in place before the player is built, so the very
+    // first playback already honours the preferred audio and subtitle languages.
+    private val trackSelector = DefaultTrackSelector(context, buildTrackParameters())
+
+    private val playerListener = object : Player.Listener {
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            when (playbackState) {
+                Player.STATE_BUFFERING -> _state.update { it.copy(status = PlaybackStatus.Buffering) }
+                Player.STATE_READY -> _state.update {
+                    it.copy(
+                        status = if (exoPlayer.isPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused,
+                        isLive = exoPlayer.isCurrentMediaItemLive,
+                    )
+                }
+                Player.STATE_ENDED -> _state.update { it.copy(status = PlaybackStatus.Ended) }
+                else -> Unit
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _state.update { current ->
+                when {
+                    current.status is PlaybackStatus.Failed -> current
+                    isPlaying -> current.copy(status = PlaybackStatus.Playing)
+                    current.status == PlaybackStatus.Playing -> current.copy(status = PlaybackStatus.Paused)
+                    else -> current
+                }
+            }
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            _state.update {
+                it.copy(videoWidth = videoSize.width, videoHeight = videoSize.height)
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val stream = currentStream
+            if (stream != null && attemptIndex < attempts.size - 1) {
+                // The stream is probably not what the URL suggested: try the next
+                // container before giving up.
+                attemptIndex++
+                prepare(attempts[attemptIndex])
+                return
+            }
+            _state.update {
+                it.copy(status = PlaybackStatus.Failed(error.toUserMessage()), error = error)
+            }
+        }
+
+        override fun onPlayerErrorChanged(error: PlaybackException?) {
+            if (error != null) _state.update { it.copy(error = error) }
+        }
+    }
+
+    val exoPlayer: ExoPlayer = ExoPlayer.Builder(context, renderersFactory())
+        .setTrackSelector(trackSelector)
+        .setMediaSourceFactory(
+            DefaultMediaSourceFactory(
+                OkHttpDataSource.Factory(httpClient)
+                    .setDefaultRequestProperties(mapOf("User-Agent" to userAgent)),
+            ),
+        )
+        .setLoadControl(loadControl())
+        .setHandleAudioBecomingNoisy(true)
+        .build()
+        .also { player ->
+            player.addListener(playerListener)
+        }
+
+    private var currentStream: Stream? = null
+    private var attempts: List<String?> = emptyList()
+    private var attemptIndex = 0
+
+    fun play(stream: Stream, mimeHint: String? = null) {
+        currentStream = stream
+        attempts = mimeHint?.let { listOf(it) } ?: attemptsFor(stream)
+        attemptIndex = 0
+        prepare(attempts.first())
+    }
+
+    fun togglePlayPause() {
+        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+    }
+
+    /** Manual retry from the error overlay, restarting the whole ladder. */
+    fun retry() {
+        val stream = currentStream ?: return
+        attemptIndex = 0
+        prepare(attempts.firstOrNull() ?: attemptsFor(stream).first())
+    }
+
+    fun retryNextSource() {
+        val stream = currentStream ?: return
+        if (attemptIndex < attempts.size - 1) {
+            attemptIndex++
+            prepare(attempts[attemptIndex])
+        } else {
+            retry()
+        }
+    }
+
+    fun release() {
+        exoPlayer.removeListener(playerListener)
+        exoPlayer.stop()
+        exoPlayer.release()
+    }
+
+    private fun prepare(mimeHint: String?) {
+        val stream = currentStream ?: return
+        _state.update {
+            it.copy(
+                status = PlaybackStatus.Buffering,
+                attempt = attemptIndex,
+                error = null,
+            )
+        }
+        val item = MediaItem.Builder()
+            .setUri(stream.streamUrl)
+            .apply { if (mimeHint != null) setMimeType(mimeHint) }
+            .build()
+        exoPlayer.setMediaItem(item)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+    }
+
+    /**
+     * First guess comes from the URL extension; the rest are the other ways the
+     * same stream is commonly served.
+     */
+    private fun attemptsFor(stream: Stream): List<String?> {
+        val path = stream.streamUrl.substringBefore('?').lowercase()
+        val isMovie = stream.kind != com.iptvplayer.core.data.model.StreamKind.LIVE
+        return when {
+            path.endsWith(".m3u8") -> listOf(MimeTypes.APPLICATION_M3U8, MimeTypes.VIDEO_MP2T)
+            path.endsWith(".ts") -> listOf(MimeTypes.VIDEO_MP2T, MimeTypes.APPLICATION_M3U8)
+            isMovie || MOVIE_EXTENSIONS.any { path.endsWith(it) } -> listOf(null, MimeTypes.VIDEO_MP2T)
+            else -> listOf(null, MimeTypes.VIDEO_MP2T, MimeTypes.APPLICATION_M3U8)
+        }
+    }
+
+    private fun buildTrackParameters(): TrackSelectionParameters {
+        val preferredAudio = settings.preferredAudioLanguage
+            .takeIf { it.isNotBlank() }
+            ?: Locale.getDefault().language
+        return TrackSelectionParameters.Builder(context)
+            .setPreferredAudioLanguage(preferredAudio)
+            .setPreferredTextLanguage(Locale.getDefault().language)
+            // Subtitles stay off unless the stream forces them.
+            .setSelectUndeterminedTextLanguage(false)
+            .build()
+    }
+
+    private fun loadControl(): DefaultLoadControl {
+        val buffer = settings.bufferSizeMs.coerceIn(500, 10_000)
+        return DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ buffer,
+                /* maxBufferMs = */ maxOf(buffer * 4, 20_000),
+                /* bufferForPlaybackMs = */ maxOf(buffer / 3, 300),
+                /* bufferForPlaybackAfterRebufferMs = */ maxOf(buffer / 2, 500),
+            )
+            .build()
+    }
+
+    private fun renderersFactory(): DefaultRenderersFactory {
+        val factory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+        if (!settings.useHardwareDecoding) {
+            factory.setMediaCodecSelector(softwareOnlySelector())
+        }
+        return factory
+    }
+
+    /**
+     * Filters out hardware decoders. If a codec has no software decoder at all the
+     * full list is kept, so playback still has a chance.
+     */
+    private fun softwareOnlySelector(): MediaCodecSelector = MediaCodecSelector { mimeType, secure, tunneling ->
+        val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
+        val software = all.filterNot { info -> isHardwareDecoder(info) }
+        software.ifEmpty { all }
+    }
+
+    private fun isHardwareDecoder(info: MediaCodecInfo): Boolean =
+        runCatching { info.hardwareAccelerated }.getOrDefault(false)
+
+    private companion object {
+        val MOVIE_EXTENSIONS = listOf(".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".flv", ".wmv")
+    }
+}
+
+internal fun PlaybackException.toUserMessage(): String = when (errorCode) {
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    -> "The stream could not be reached. Check the connection or the provider."
+
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+        message?.takeIf { it.isNotBlank() } ?: "The server refused the stream."
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "The stream address no longer exists."
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+    -> "The stream format is not supported."
+
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FAILED,
+    -> "The device could not decode this stream. Try software decoding in Settings."
+
+    else -> message?.takeIf { it.isNotBlank() } ?: "Playback failed."
+}

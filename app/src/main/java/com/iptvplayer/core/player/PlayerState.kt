@@ -1,0 +1,34 @@
+package com.iptvplayer.core.player
+
+import androidx.media3.common.PlaybackException
+
+/** Resize modes offered in the player overlay, mirroring AspectRatioFrameLayout. */
+enum class AspectRatioMode(val resizeMode: Int) {
+    Fit(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT),
+    Stretch(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL),
+    Zoom(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
+
+    fun next(): AspectRatioMode = entries[(ordinal + 1) % entries.size]
+}
+
+sealed interface PlaybackStatus {
+    data object Idle : PlaybackStatus
+    data object Buffering : PlaybackStatus
+    data object Playing : PlaybackStatus
+    data object Paused : PlaybackStatus
+    data object Ended : PlaybackStatus
+    data class Failed(val message: String) : PlaybackStatus
+}
+
+data class PlayerState(
+    val status: PlaybackStatus = PlaybackStatus.Idle,
+    val isLive: Boolean = true,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val attempt: Int = 0,
+    val error: PlaybackException? = null,
+) {
+    val isPlaying: Boolean get() = status == PlaybackStatus.Playing
+    val isBusy: Boolean get() = status == PlaybackStatus.Buffering
+    val hasError: Boolean get() = status is PlaybackStatus.Failed
+}

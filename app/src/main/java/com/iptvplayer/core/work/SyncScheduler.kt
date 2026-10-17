@@ -1,0 +1,121 @@
+package com.iptvplayer.core.work
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.Data
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import com.iptvplayer.core.data.repo.PlaylistRepository
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.first
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Single place that decides when background refreshes happen.
+ *
+ * Periodic work is rescheduled rather than duplicated (`UPDATE` policy), so
+ * changing the interval in Settings takes effect immediately.
+ */
+@Singleton
+class SyncScheduler @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val playlists: PlaylistRepository,
+) {
+
+    private val workManager: WorkManager get() = WorkManager.getInstance(context)
+
+    fun applySchedule(refreshIntervalHours: Int, epgSyncEnabled: Boolean) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        workManager.enqueueUniquePeriodicWork(
+            REFRESH_PERIODIC,
+            ExistingPeriodicWorkPolicy.UPDATE,
+            PeriodicWorkRequestBuilder<RefreshPlaylistsWorker>(refreshIntervalHours.toLong(), TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                .build(),
+        )
+
+        if (epgSyncEnabled) {
+            workManager.enqueueUniquePeriodicWork(
+                EPG_PERIODIC,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                PeriodicWorkRequestBuilder<EpgSyncWorker>(EPG_INTERVAL_HOURS, TimeUnit.HOURS)
+                    .setConstraints(constraints)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
+                    .build(),
+            )
+        } else {
+            workManager.cancelUniqueWork(EPG_PERIODIC)
+        }
+    }
+
+    /** One-off refresh, triggered from the UI (pull to refresh, add playlist...). */
+    fun refreshNow(playlistId: Long? = null) {
+        val data = Data.Builder()
+            .putLong(RefreshPlaylistsWorker.KEY_PLAYLIST_ID, playlistId ?: RefreshPlaylistsWorker.NO_PLAYLIST)
+            .build()
+        workManager.enqueueUniqueWork(
+            REFRESH_ONE_SHOT,
+            ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<RefreshPlaylistsWorker>()
+                .setInputData(data)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                .build(),
+        )
+    }
+
+    fun syncGuideNow(playlistId: Long? = null) {
+        val data = Data.Builder()
+            .putLong(EpgSyncWorker.KEY_PLAYLIST_ID, playlistId ?: EpgSyncWorker.NO_PLAYLIST)
+            .build()
+        workManager.enqueueUniqueWork(
+            EPG_ONE_SHOT,
+            ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<EpgSyncWorker>()
+                .setInputData(data)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build(),
+        )
+    }
+
+    /** True while a manual refresh is in flight, so the UI can show a spinner. */
+    suspend fun isSyncing(): Boolean = workManager
+        .getWorkInfosForUniqueWork(REFRESH_ONE_SHOT)
+        .get()
+        .any { !it.state.isFinished && it.state != WorkInfo.State.CANCELLED }
+
+    /**
+     * Called at startup: only kicks off a refresh when the data has gone stale,
+     * so opening the app is instant on a fresh install or a fast return.
+     */
+    suspend fun ensureFreshData(refreshIntervalHours: Int) {
+        val lastRefresh = playlists.observePlaylists().first()
+            .filter { it.enabled }
+            .mapNotNull { it.lastRefreshedAt }
+            .maxOrNull() ?: 0L
+        val stale = lastRefresh == 0L ||
+            System.currentTimeMillis() - lastRefresh > refreshIntervalHours * HOUR_MS
+        if (stale && playlists.count() > 0) refreshNow()
+    }
+
+    private companion object {
+        const val REFRESH_PERIODIC = "periodic_playlist_refresh"
+        const val EPG_PERIODIC = "periodic_epg_sync"
+        const val REFRESH_ONE_SHOT = "manual_playlist_refresh"
+        const val EPG_ONE_SHOT = "manual_epg_sync"
+        const val EPG_INTERVAL_HOURS = 12L
+        const val HOUR_MS = 3_600_000L
+    }
+}
