@@ -1,0 +1,317 @@
+package com.iptvplayer.feature.settings
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.iptvplayer.BuildConfig
+import com.iptvplayer.R
+import com.iptvplayer.core.data.prefs.OutputFormat
+import com.iptvplayer.core.data.prefs.ThemeMode
+
+@Composable
+fun SettingsScreen(
+    modifier: Modifier = Modifier,
+    viewModel: SettingsViewModel = hiltViewModel(),
+) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+
+    // Edited locally so the fields do not fight the DataStore round trip.
+    var bufferSeconds by remember { mutableFloatStateOf(settings.bufferSizeMs / 1000f) }
+    var userAgent by remember { mutableStateOf<String?>(null) }
+    var audioLanguage by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        SettingsSection(stringResource(R.string.settings_appearance)) {
+            OptionRow(
+                title = stringResource(R.string.settings_theme),
+                options = listOf(
+                    ThemeMode.Dark to stringResource(R.string.settings_theme_dark),
+                    ThemeMode.Light to stringResource(R.string.settings_theme_light),
+                    ThemeMode.System to stringResource(R.string.settings_theme_system),
+                ),
+                selected = settings.themeMode,
+                onSelect = viewModel::setThemeMode,
+            )
+        }
+
+        SettingsSection(stringResource(R.string.settings_playback)) {
+            SwitchRow(
+                title = stringResource(R.string.settings_hardware_decoding),
+                summary = stringResource(R.string.settings_hardware_decoding_summary),
+                checked = settings.useHardwareDecoding,
+                onCheckedChange = viewModel::setHardwareDecoding,
+            )
+            SliderRow(
+                title = stringResource(R.string.settings_buffer),
+                summary = stringResource(R.string.settings_buffer_summary),
+                value = bufferSeconds,
+                valueLabel = stringResource(
+                    R.string.settings_buffer_value,
+                    String.format("%.1f", bufferSeconds),
+                ),
+                onValueChange = { bufferSeconds = it },
+                onValueChangeFinished = { viewModel.setBufferSeconds(bufferSeconds) },
+            )
+            OutlinedTextField(
+                value = audioLanguage ?: settings.preferredAudioLanguage,
+                onValueChange = {
+                    audioLanguage = it
+                    viewModel.setPreferredAudioLanguage(it)
+                },
+                singleLine = true,
+                label = { Text(stringResource(R.string.settings_audio_language)) },
+                supportingText = { Text(stringResource(R.string.settings_audio_language_summary)) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_output_format),
+                options = listOf(
+                    OutputFormat.TS to stringResource(R.string.settings_output_ts),
+                    OutputFormat.HLS to stringResource(R.string.settings_output_hls),
+                ),
+                selected = settings.outputFormat,
+                onSelect = viewModel::setOutputFormat,
+                summary = stringResource(R.string.settings_output_summary),
+            )
+        }
+
+        SettingsSection(stringResource(R.string.settings_sync)) {
+            SwitchRow(
+                title = stringResource(R.string.settings_auto_refresh),
+                checked = settings.autoRefreshEnabled,
+                onCheckedChange = viewModel::setAutoRefresh,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_refresh_interval),
+                options = listOf(2, 4, 6, 12, 24).map {
+                    it to stringResource(R.string.settings_interval_hours, it)
+                },
+                selected = settings.refreshIntervalHours,
+                onSelect = viewModel::setRefreshIntervalHours,
+            )
+            SwitchRow(
+                title = stringResource(R.string.settings_epg_sync),
+                checked = settings.epgSyncEnabled,
+                onCheckedChange = viewModel::setEpgSync,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_epg_days),
+                options = listOf(1, 3, 5, 7, 14).map { it to it.toString() },
+                selected = settings.epgDaysToKeep,
+                onSelect = viewModel::setEpgDaysToKeep,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_epg_history),
+                options = listOf(0, 6, 12, 24, 48).map { it to it.toString() },
+                selected = settings.keepEpgHistoryHours,
+                onSelect = viewModel::setKeepEpgHistoryHours,
+            )
+        }
+
+        SettingsSection(stringResource(R.string.settings_network)) {
+            OutlinedTextField(
+                value = userAgent ?: settings.userAgent,
+                onValueChange = {
+                    userAgent = it
+                    viewModel.setUserAgent(it)
+                },
+                singleLine = true,
+                label = { Text(stringResource(R.string.settings_user_agent)) },
+                supportingText = { Text(stringResource(R.string.settings_user_agent_summary)) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        SettingsSection(stringResource(R.string.settings_maintenance)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(onClick = viewModel::refreshAll) {
+                    Text(stringResource(R.string.settings_refresh_now))
+                }
+                TextButton(onClick = viewModel::syncGuide) {
+                    Text(stringResource(R.string.settings_sync_guide_now))
+                }
+            }
+        }
+
+        SettingsSection(stringResource(R.string.settings_about)) {
+            Text(
+                text = stringResource(R.string.settings_version, BuildConfig.VERSION_NAME),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Spacer(Modifier.width(8.dp))
+    }
+}
+
+@Composable
+private fun SettingsSection(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+        )
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    summary: String? = null,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            summary?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun <T> OptionRow(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    summary: String? = null,
+) {
+    Column(modifier = Modifier.padding(top = 8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        summary?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { (value, label) ->
+                FilterChip(
+                    selected = value == selected,
+                    onClick = { onSelect(value) },
+                    label = { Text(label) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SliderRow(
+    title: String,
+    summary: String,
+    value: Float,
+    valueLabel: String,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) {
+    Column(modifier = Modifier.padding(top = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = valueLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Text(
+            text = summary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = 0.5f..10f,
+            steps = 18,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}

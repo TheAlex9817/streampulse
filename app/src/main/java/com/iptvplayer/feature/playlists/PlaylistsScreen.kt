@@ -1,0 +1,260 @@
+package com.iptvplayer.feature.playlists
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.iptvplayer.R
+import com.iptvplayer.core.common.TimeFormat
+import com.iptvplayer.core.data.model.Playlist
+import com.iptvplayer.core.data.model.PlaylistType
+import com.iptvplayer.core.ui.components.EmptyState
+import com.iptvplayer.core.ui.modifier.tvFocusable
+
+@Composable
+fun PlaylistsScreen(
+    onAddPlaylist: () -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: PlaylistsViewModel = hiltViewModel(),
+) {
+    val playlists by viewModel.playlistList.collectAsStateWithLifecycle()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var pendingDelete by remember { mutableStateOf<Playlist?>(null) }
+
+    LaunchedEffect(state.message) {
+        val message = state.message ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.consumeMessage()
+    }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onAddPlaylist,
+                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                text = { Text(stringResource(R.string.action_add_playlist)) },
+            )
+        },
+    ) { padding ->
+        if (playlists.isEmpty()) {
+            EmptyState(
+                title = stringResource(R.string.playlists_empty_title),
+                message = stringResource(R.string.playlists_empty_body),
+                icon = Icons.AutoMirrored.Outlined.PlaylistPlay,
+                actionLabel = stringResource(R.string.action_add_playlist),
+                onAction = onAddPlaylist,
+                modifier = Modifier.padding(padding),
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(playlists, key = { it.id }) { playlist ->
+                    PlaylistCard(
+                        playlist = playlist,
+                        busy = playlist.id in state.busy,
+                        syncingGuide = playlist.id in state.syncingGuide,
+                        onRefresh = { viewModel.refresh(playlist.id) },
+                        onSyncGuide = { viewModel.syncGuide(playlist.id) },
+                        onToggleEnabled = { enabled -> viewModel.setEnabled(playlist.id, enabled) },
+                        onDelete = { pendingDelete = playlist },
+                    )
+                }
+            }
+        }
+    }
+
+    pendingDelete?.let { playlist ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.playlist_delete_title)) },
+            text = { Text(stringResource(R.string.playlist_delete_body, playlist.name)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.delete(playlist.id)
+                        pendingDelete = null
+                    },
+                ) {
+                    Text(stringResource(R.string.action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PlaylistCard(
+    playlist: Playlist,
+    busy: Boolean,
+    syncingGuide: Boolean,
+    onRefresh: () -> Unit,
+    onSyncGuide: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = playlist.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(playlist.type.labelRes()),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            R.string.playlist_counts,
+                            playlist.liveCount,
+                            playlist.movieCount,
+                            playlist.seriesCount,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.playlist_last_refresh,
+                            playlist.lastRefreshedAt
+                                ?.let { "${TimeFormat.dayLabel(it)} ${TimeFormat.time(it)}" }
+                                ?: stringResource(R.string.playlist_never_refreshed),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (playlist.epgProgramCount > 0) {
+                        Text(
+                            text = stringResource(
+                                R.string.playlist_epg_count,
+                                playlist.epgProgramCount,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    playlist.lastError?.takeIf { it.isNotBlank() }?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
+                if (busy || syncingGuide) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
+                }
+                Switch(
+                    checked = playlist.enabled,
+                    onCheckedChange = onToggleEnabled,
+                )
+            }
+
+            Row(
+                modifier = Modifier.padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    onClick = onRefresh,
+                    enabled = !busy,
+                    modifier = Modifier.tvFocusable(
+                        RoundedCornerShape(20.dp),
+                        borderColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    Text(stringResource(R.string.playlist_refresh))
+                }
+                TextButton(
+                    onClick = onSyncGuide,
+                    enabled = !syncingGuide,
+                    modifier = Modifier.tvFocusable(
+                        RoundedCornerShape(20.dp),
+                        borderColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    Text(stringResource(R.string.playlist_sync_guide))
+                }
+                Box(modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = onDelete,
+                    modifier = Modifier.tvFocusable(
+                        RoundedCornerShape(20.dp),
+                        borderColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) {
+                    Text(stringResource(R.string.action_delete))
+                }
+            }
+        }
+    }
+}
+
+private fun PlaylistType.labelRes(): Int = when (this) {
+    PlaylistType.M3U -> R.string.playlist_type_m3u
+    PlaylistType.XTREAM -> R.string.playlist_type_xtream
+}

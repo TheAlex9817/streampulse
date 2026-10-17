@@ -1,0 +1,50 @@
+package com.iptvplayer.core.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+/**
+ * App palette. Designed TV-first: very dark surfaces (less eye strain and a
+ * better contrast against video) plus a high-legibility blue accent that reads
+ * well from across a living room.
+ */
+internal object Palette {
+    // Primary accent ("broadcast" blue)
+    val Azure = Color(0xFF3EA6FF)
+    val AzureDeep = Color(0xFF0E4C7A)
+    val AzureSoft = Color(0xFF9FD4FF)
+
+    // Secondary: amber for time / programme data
+    val Amber = Color(0xFFFFB454)
+    val AmberDeep = Color(0xFF5C3B10)
+
+    // Tertiary: violet for EPG / metadata
+    val Violet = Color(0xFFA78BFA)
+    val VioletDeep = Color(0xFF3B2E63)
+
+    // Live / recording reds
+    val Live = Color(0xFFFF5A5A)
+    val LiveDeep = Color(0xFF5A1E1E)
+
+    val Green = Color(0xFF6BD39A)
+    val GreenDeep = Color(0xFF123B27)
+
+    // Dark neutrals
+    val Ink = Color(0xFF080B10)
+    val Night = Color(0xFF0A0D12)
+    val NightSoft = Color(0xFF101623)
+    val Slate = Color(0xFF171E2C)
+    val SlateHigh = Color(0xFF1E2735)
+    val Outline = Color(0xFF3A4354)
+    val OutlineSoft = Color(0xFF262E3C)
+    val TextPrimary = Color(0xFFE8ECF4)
+    val TextSecondary = Color(0xFFA7B2C4)
+
+    // Light neutrals (light theme for phones)
+    val Paper = Color(0xFFF6F8FC)
+    val PaperSoft = Color(0xFFFFFFFF)
+    val PaperSlate = Color(0xFFE4E9F2)
+    val InkText = Color(0xFF10151C)
+    val InkSecondary = Color(0xFF4A5364)
+    val OutlineLight = Color(0xFFB9C2D0)
+    val AzureOnLight = Color(0xFF0A63A8)
+}

@@ -1,0 +1,171 @@
+package com.iptvplayer.feature.guide
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.iptvplayer.core.common.TimeFormat
+import com.iptvplayer.core.data.model.EpgProgram
+import com.iptvplayer.core.data.model.Playlist
+import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.data.repo.CatalogRepository
+import com.iptvplayer.core.data.repo.EpgRepository
+import com.iptvplayer.core.data.repo.PlaylistRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+/** Which day of the guide is on screen, as an offset from today. */
+data class GuideFilters(
+    val playlistId: Long? = null,
+    val dayOffset: Int = 0,
+)
+
+/**
+ * One cell of the grid. A null [program] is a gap in the guide: it has to keep
+ * its width, otherwise every programme after it would slide out of alignment.
+ */
+data class GuideSlot(
+    val program: EpgProgram?,
+    val startUtc: Long,
+    val endUtc: Long,
+)
+
+data class GuideRow(
+    val stream: Stream,
+    val slots: List<GuideSlot>,
+)
+
+data class GuideUiState(
+    val loading: Boolean = true,
+    val rows: List<GuideRow> = emptyList(),
+    val windowStart: Long = 0L,
+    val windowEnd: Long = 0L,
+    val syncing: Boolean = false,
+    val error: String? = null,
+)
+
+@HiltViewModel
+class GuideViewModel @Inject constructor(
+    private val catalog: CatalogRepository,
+    private val playlists: PlaylistRepository,
+    private val epg: EpgRepository,
+) : ViewModel() {
+
+    val playlistList: StateFlow<List<Playlist>> = playlists.observePlaylists()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyList())
+
+    private val _filters = MutableStateFlow(GuideFilters())
+    val filters: StateFlow<GuideFilters> = _filters.asStateFlow()
+
+    private val _state = MutableStateFlow(GuideUiState())
+    val state: StateFlow<GuideUiState> = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            _filters.collectLatest { load(it) }
+        }
+    }
+
+    fun selectPlaylist(id: Long?) {
+        _filters.update { it.copy(playlistId = id) }
+    }
+
+    fun selectDay(offset: Int) {
+        _filters.update { it.copy(dayOffset = offset) }
+    }
+
+    fun syncGuide() {
+        val selected = _filters.value.playlistId
+            ?: playlistList.value.firstOrNull()?.id
+            ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(syncing = true, error = null) }
+            runCatching { epg.sync(selected) }
+                .onSuccess { _state.update { it.copy(syncing = false) } }
+                .onFailure { failure ->
+                    _state.update {
+                        it.copy(syncing = false, error = failure.message ?: ERROR_MESSAGE)
+                    }
+                }
+            load(_filters.value)
+        }
+    }
+
+    private suspend fun load(filters: GuideFilters) {
+        _state.update { it.copy(loading = true, error = null) }
+        val playlistId = filters.playlistId ?: playlists.playlists().firstOrNull()?.id
+        if (playlistId == null) {
+            _state.update {
+                it.copy(loading = false, rows = emptyList(), windowStart = 0L, windowEnd = 0L)
+            }
+            return
+        }
+
+        val windowStart = TimeFormat.startOfDay(System.currentTimeMillis()) + filters.dayOffset * DAY_MS
+        val windowEnd = windowStart + DAY_MS
+        val channels = catalog.channelsOf(playlistId, StreamKind.LIVE)
+            .filter { !it.epgKey.isNullOrBlank() }
+        val byChannel = epg.programsInWindow(playlistId, windowStart, windowEnd)
+            .groupBy { it.xmltvChannelId }
+
+        // Channels the provider publishes no data for are left out: an empty row
+        // is noise in a grid that already scrolls sideways.
+        val rows = channels.mapNotNull { channel ->
+            val programs = byChannel[channel.epgKey].orEmpty()
+            if (programs.isEmpty()) {
+                null
+            } else {
+                GuideRow(stream = channel, slots = slotsOf(programs, windowStart, windowEnd))
+            }
+        }
+
+        _state.update {
+            it.copy(
+                loading = false,
+                rows = rows,
+                windowStart = windowStart,
+                windowEnd = windowEnd,
+            )
+        }
+    }
+
+    /**
+     * Turns the programmes of one channel into a gapless sequence of cells.
+     *
+     * Providers deliver overlapping and out-of-window programmes, both of which
+     * would break the alignment of a grid where every row has to line up with the
+     * shared time axis.
+     */
+    private fun slotsOf(
+        programs: List<EpgProgram>,
+        windowStart: Long,
+        windowEnd: Long,
+    ): List<GuideSlot> {
+        val slots = ArrayList<GuideSlot>(programs.size + 2)
+        var cursor = windowStart
+        programs.sortedBy { it.startUtc }.forEach { program ->
+            val start = maxOf(program.startUtc, windowStart)
+            val end = minOf(program.endUtc, windowEnd)
+            if (end <= cursor) return@forEach
+            if (start > cursor) slots += GuideSlot(null, cursor, start)
+            val cellStart = maxOf(start, cursor)
+            slots += GuideSlot(program, cellStart, end)
+            cursor = end
+        }
+        if (cursor < windowEnd) slots += GuideSlot(null, cursor, windowEnd)
+        return slots
+    }
+
+    private companion object {
+        const val SUBSCRIPTION_TIMEOUT = 5_000L
+        const val DAY_MS = 86_400_000L
+        const val ERROR_MESSAGE = "The guide could not be downloaded"
+    }
+}

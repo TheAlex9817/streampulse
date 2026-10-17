@@ -1,0 +1,64 @@
+package com.iptvplayer.feature.settings
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.iptvplayer.core.data.prefs.AppSettings
+import com.iptvplayer.core.data.prefs.OutputFormat
+import com.iptvplayer.core.data.prefs.SettingsRepository
+import com.iptvplayer.core.data.prefs.ThemeMode
+import com.iptvplayer.core.work.SyncScheduler
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltViewModel
+class SettingsViewModel @Inject constructor(
+    private val settingsRepository: SettingsRepository,
+    private val syncScheduler: SyncScheduler,
+) : ViewModel() {
+
+    val settings: StateFlow<AppSettings> = settingsRepository.settings
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    fun setThemeMode(value: ThemeMode) = update { settingsRepository.setThemeMode(value) }
+
+    fun setHardwareDecoding(value: Boolean) =
+        update { settingsRepository.setHardwareDecoding(value) }
+
+    fun setBufferSeconds(value: Float) =
+        update { settingsRepository.setBufferSize((value * 1000).toInt()) }
+
+    fun setPreferredAudioLanguage(value: String) =
+        update { settingsRepository.setPreferredAudioLanguage(value) }
+
+    fun setOutputFormat(value: OutputFormat) = update { settingsRepository.setOutputFormat(value) }
+
+    fun setAutoRefresh(value: Boolean) = update { settingsRepository.setAutoRefresh(value) }
+
+    fun setRefreshIntervalHours(value: Int) =
+        update { settingsRepository.setRefreshIntervalHours(value) }
+
+    fun setEpgSync(value: Boolean) = update { settingsRepository.setEpgSync(value) }
+
+    fun setEpgDaysToKeep(value: Int) = update { settingsRepository.setEpgDaysToKeep(value) }
+
+    fun setKeepEpgHistoryHours(value: Int) =
+        update { settingsRepository.setKeepEpgHistoryHours(value) }
+
+    fun setUserAgent(value: String) = update { settingsRepository.setUserAgent(value) }
+
+    fun refreshAll() {
+        syncScheduler.refreshNow()
+    }
+
+    fun syncGuide() {
+        syncScheduler.syncGuideNow()
+    }
+
+    private fun update(block: suspend () -> Unit) {
+        viewModelScope.launch { block() }
+    }
+}
