@@ -57,6 +57,7 @@ fun CatalogGridScreen(
     modifier: Modifier = Modifier,
 ) {
     val isTv = LocalIsTv.current
+    val overscan = if (isTv) 48.dp else 0.dp
     val playlists by viewModel.playlistList.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
@@ -68,7 +69,7 @@ fun CatalogGridScreen(
     val allCategories = stringResource(allCategoriesLabel)
 
     when {
-        count == null -> LoadingBox(modifier)
+        count == null -> LoadingBox(modifier.padding(horizontal = overscan))
 
         playlists.isEmpty() -> EmptyState(
             title = stringResource(R.string.state_no_playlist_title),
@@ -76,17 +77,17 @@ fun CatalogGridScreen(
             icon = emptyIcon,
             actionLabel = stringResource(R.string.action_add_playlist),
             onAction = onAddPlaylist,
-            modifier = modifier,
+            modifier = modifier.padding(horizontal = overscan),
         )
 
         count == 0 -> EmptyState(
             title = stringResource(emptyTitle),
             message = stringResource(emptyBody),
             icon = emptyIcon,
-            modifier = modifier,
+            modifier = modifier.padding(horizontal = overscan),
         )
 
-        isTv -> Row(modifier = modifier.fillMaxSize()) {
+        isTv -> Row(modifier = modifier.fillMaxSize().padding(horizontal = overscan)) {
             CategoryRail(
                 categories = categories,
                 selectedId = filters.categoryId,

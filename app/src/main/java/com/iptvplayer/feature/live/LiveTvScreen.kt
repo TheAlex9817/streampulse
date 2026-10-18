@@ -48,6 +48,7 @@ fun LiveTvScreen(
     viewModel: LiveTvViewModel = hiltViewModel(),
 ) {
     val isTv = LocalIsTv.current
+    val overscan = if (isTv) 48.dp else 0.dp
     val playlists by viewModel.playlistList.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
@@ -88,7 +89,7 @@ fun LiveTvScreen(
     }
 
     when {
-        channelCount == null -> LoadingBox(modifier)
+        channelCount == null -> LoadingBox(modifier.padding(horizontal = overscan))
 
         playlists.isEmpty() -> EmptyState(
             title = stringResource(R.string.state_no_playlist_title),
@@ -96,16 +97,16 @@ fun LiveTvScreen(
             icon = Icons.Outlined.LiveTv,
             actionLabel = stringResource(R.string.action_add_playlist),
             onAction = onAddPlaylist,
-            modifier = modifier,
+            modifier = modifier.padding(horizontal = overscan),
         )
 
         channelCount == 0 -> EmptyState(
             title = stringResource(R.string.state_no_channels),
             message = stringResource(R.string.state_no_channels_body),
-            modifier = modifier,
+            modifier = modifier.padding(horizontal = overscan),
         )
 
-        isTv -> Row(modifier = modifier.fillMaxSize()) {
+        isTv -> Row(modifier = modifier.fillMaxSize().padding(horizontal = overscan)) {
             CategoryRail(
                 categories = categories,
                 selectedId = filters.categoryId,
