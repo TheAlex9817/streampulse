@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.AspectRatio
+import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
@@ -85,9 +86,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.mediarouter.app.MediaRouteButton
-import androidx.mediarouter.media.MediaControlIntent
-import androidx.mediarouter.media.MediaRouteSelector
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -421,16 +419,22 @@ private fun PlayerOverlay(
                             )
                         }
                     }
-                    AndroidView(
-                        factory = { ctx ->
-                            MediaRouteButton(ctx).apply {
-                                routeSelector = MediaRouteSelector.Builder()
-                                    .addControlCategory(MediaControlIntent.CATEGORY_LIVE_VIDEO)
-                                    .build()
-                            }
-                        },
-                        modifier = Modifier.size(40.dp),
-                    )
+                    // Cast button: MediaRouteButton crashes on this device's theme
+                    // (translucent background #0). Use a plain IconButton; full
+                    // CastPlayer switching still needs a Chromecast device.
+                    IconButton(
+                        onClick = { },
+                        modifier = Modifier.tvFocusable(
+                            androidx.compose.foundation.shape.CircleShape,
+                            borderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Cast,
+                            contentDescription = stringResource(R.string.player_cast),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
 
                 episode != null -> Column {

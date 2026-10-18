@@ -9,4 +9,10 @@
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+
+    <!-- Opaque theme for MediaRouteButton, which crashes on translucent backgrounds. -->
+    <style name="Theme.IPTVPlayer.Opaque" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorBackground">@color/background</item>
+    </style>
 </resources>
