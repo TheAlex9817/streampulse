@@ -59,25 +59,51 @@ fun PosterCard(
     onToggleFavourite: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(16.dp)
-    // Parallax: a subtle 3D tilt while the card holds focus, Apple TV style.
+    // Advanced parallax: Apple TV style. On focus the card lifts (scale), tilts
+    // (rotationX/Y) and the artwork shifts in the opposite direction (depth).
+    // A soft shadow grows underneath to sell the lift.
     var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.12f else 1f,
+        animationSpec = tween(250),
+        label = "scale",
+    )
     val rotationX by animateFloatAsState(
-        targetValue = if (focused) -4f else 0f,
-        animationSpec = tween(200),
+        targetValue = if (focused) -6f else 0f,
+        animationSpec = tween(250),
         label = "parallaxX",
     )
     val rotationY by animateFloatAsState(
-        targetValue = if (focused) 4f else 0f,
-        animationSpec = tween(200),
+        targetValue = if (focused) 6f else 0f,
+        animationSpec = tween(250),
         label = "parallaxY",
+    )
+    val artShiftX by animateFloatAsState(
+        targetValue = if (focused) -6f else 0f,
+        animationSpec = tween(250),
+        label = "artShiftX",
+    )
+    val artShiftY by animateFloatAsState(
+        targetValue = if (focused) -6f else 0f,
+        animationSpec = tween(250),
+        label = "artShiftY",
+    )
+    val shadowElevation by animateFloatAsState(
+        targetValue = if (focused) 24f else 0f,
+        animationSpec = tween(250),
+        label = "shadow",
     )
     Column(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
+                this.scaleX = scale
+                this.scaleY = scale
                 this.rotationX = rotationX
                 this.rotationY = rotationY
+                this.shadowElevation = shadowElevation
                 cameraDistance = 12f * density
+                clip = false
             }
             .onFocusChanged { focused = it.isFocused }
             .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
@@ -105,7 +131,12 @@ fun PosterCard(
                     model = posterUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = artShiftX
+                            translationY = artShiftY
+                        },
                 )
             }
             if (onToggleFavourite != null) {
