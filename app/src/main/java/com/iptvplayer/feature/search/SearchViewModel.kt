@@ -27,11 +27,13 @@ import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
 /**
- * Searches channels and guide programmes at the same time.
+ * Searches the whole catalogue at once: live channels, movies, series and guide
+ * programmes.
  *
  * Channels are paged (a subscription can match thousands) while programmes are a
  * plain capped list, so one screen can host both without holding the catalogue in
- * memory.
+ * memory. Movies and series share the paged path because the panel can carry as
+ * many of them as of channels.
  */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
@@ -54,6 +56,26 @@ class SearchViewModel @Inject constructor(
                 flowOf(PagingData.empty<Stream>())
             } else {
                 catalog.channels(kind = StreamKind.LIVE, query = text)
+            }
+        }
+        .cachedIn(viewModelScope)
+
+    val movies: Flow<PagingData<Stream>> = terms
+        .flatMapLatest { text ->
+            if (text.length < MIN_LENGTH) {
+                flowOf(PagingData.empty<Stream>())
+            } else {
+                catalog.channels(kind = StreamKind.MOVIE, query = text)
+            }
+        }
+        .cachedIn(viewModelScope)
+
+    val series: Flow<PagingData<Stream>> = terms
+        .flatMapLatest { text ->
+            if (text.length < MIN_LENGTH) {
+                flowOf(PagingData.empty<Stream>())
+            } else {
+                catalog.channels(kind = StreamKind.SERIES, query = text)
             }
         }
         .cachedIn(viewModelScope)

@@ -70,9 +70,8 @@ fun AppNavHost(
 
         composable<SearchRoute> {
             SearchScreen(
-                // Search results do not belong to a browsed category, so zapping
-                // walks the whole playlist.
                 onOpenStream = { streamId -> navController.navigate(PlayerRoute(streamId)) },
+                onOpenSeries = { seriesId -> navController.navigate(SeriesDetailRoute(seriesId)) },
             )
         }
 

@@ -96,8 +96,13 @@
     <string name="search_hint">Channels and programmes</string>
     <string name="search_prompt">Type at least two characters to search.</string>
     <string name="search_channels">Channels</string>
+    <string name="search_movies">Movies</string>
+    <string name="search_series">Series</string>
     <string name="search_programmes">Programmes</string>
     <string name="search_no_results">No results for “%1$s”</string>
+    <string name="search_kind_channel">Channel</string>
+    <string name="search_kind_movie">Movie</string>
+    <string name="search_kind_series">Series</string>
 
     <!-- Playlists -->
     <string name="playlists_empty_title">No playlists yet</string>
