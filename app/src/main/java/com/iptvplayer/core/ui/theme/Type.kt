@@ -37,4 +37,4 @@ internal fun Typography.scaledBy(scale: Float): Typography {
 
 internal val PhoneTypography: Typography = BaseTypography
 
-internal val TvTypography: Typography = BaseTypography.scaledBy(1.22f)
+internal val TvTypography: Typography = BaseTypography.scaledBy(1.3f)

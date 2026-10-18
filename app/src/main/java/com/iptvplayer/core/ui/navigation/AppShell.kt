@@ -148,7 +148,8 @@ private fun AppNavigationRail(
                     )
                 },
                 label = { Text(stringResource(destination.labelRes)) },
-                alwaysShowLabel = true,
+                // Apple TV style: icons only, label appears on focus.
+                alwaysShowLabel = false,
             )
         }
     }
