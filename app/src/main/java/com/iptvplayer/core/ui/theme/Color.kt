@@ -8,10 +8,10 @@ import androidx.compose.ui.graphics.Color
  * well from across a living room.
  */
 internal object Palette {
-    // Primary accent ("broadcast" blue)
-    val Azure = Color(0xFF3EA6FF)
-    val AzureDeep = Color(0xFF0E4C7A)
-    val AzureSoft = Color(0xFF9FD4FF)
+    // Primary accent (Apple-style vibrant blue)
+    val Azure = Color(0xFF0A84FF)
+    val AzureDeep = Color(0xFF0040DD)
+    val AzureSoft = Color(0xFF64B5FF)
 
     // Secondary: amber for time / programme data
     val Amber = Color(0xFFFFB454)
@@ -28,16 +28,16 @@ internal object Palette {
     val Green = Color(0xFF6BD39A)
     val GreenDeep = Color(0xFF123B27)
 
-    // Dark neutrals
-    val Ink = Color(0xFF080B10)
-    val Night = Color(0xFF0A0D12)
-    val NightSoft = Color(0xFF101623)
-    val Slate = Color(0xFF171E2C)
-    val SlateHigh = Color(0xFF1E2735)
-    val Outline = Color(0xFF3A4354)
-    val OutlineSoft = Color(0xFF262E3C)
-    val TextPrimary = Color(0xFFE8ECF4)
-    val TextSecondary = Color(0xFFA7B2C4)
+    // Dark neutrals (Apple TV: near-black with subtle elevation)
+    val Ink = Color(0xFF000000)
+    val Night = Color(0xFF0A0A0A)
+    val NightSoft = Color(0xFF1C1C1E)
+    val Slate = Color(0xFF2C2C2E)
+    val SlateHigh = Color(0xFF3A3A3C)
+    val Outline = Color(0xFF38383A)
+    val OutlineSoft = Color(0xFF2C2C2E)
+    val TextPrimary = Color(0xFFFFFFFF)
+    val TextSecondary = Color(0xFFEBEBF5) // 60% in Apple's spec, approximated
 
     // Light neutrals (light theme for phones)
     val Paper = Color(0xFFF6F8FC)

@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
  */
 fun Modifier.tvFocusable(
     shape: Shape,
-    scale: Float = 1.05f,
+    scale: Float = 1.1f,
     borderWidth: Dp = 2.dp,
     borderColor: Color = Color.Unspecified,
 ): Modifier = composed {

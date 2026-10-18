@@ -200,5 +200,5 @@ private fun PosterGrid(
 }
 
 private val RAIL_WIDTH = 240.dp
-private val TV_CELL_WIDTH = 176.dp
+private val TV_CELL_WIDTH = 200.dp
 private val PHONE_CELL_WIDTH = 132.dp
