@@ -305,9 +305,9 @@ fun PlayerScreen(
                 bufferedPosition = bufferedPosition,
                 onSeek = viewModel::seekTo,
                 onBack = onBack,
-                onPrevious = { keepAlive(); viewModel.previous() },
+                onPrevious = { keepAlive(); viewModel.previous(); channelListOpen = true },
                 onPlayPause = { keepAlive(); viewModel.togglePlayPause() },
-                onNext = { keepAlive(); viewModel.next() },
+                onNext = { keepAlive(); viewModel.next(); channelListOpen = true },
                 onChannels = {
                     keepAlive()
                     channelListOpen = true

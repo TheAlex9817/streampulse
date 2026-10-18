@@ -88,11 +88,6 @@ fun LiveTvScreen(
         )
     }
 
-    // Featured channel hero on TV: the first channel of the current list with
-    // its now-playing programme. Phones skip it — the channel list is the point.
-    val featured = if (isTv && channels.itemCount > 0) channels.peek(0) else null
-    val featuredProgram = featured?.nowPlayingIn(nowPlaying)
-
     when {
         channelCount == null -> LoadingBox(modifier)
 
@@ -111,19 +106,7 @@ fun LiveTvScreen(
             modifier = modifier,
         )
 
-        isTv -> Column(modifier = modifier.fillMaxSize()) {
-            if (featured != null) {
-                HeroBanner(
-                    stream = featured,
-                    subtitle = featuredProgram?.title,
-                    onPlay = { openChannel(featured) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        isTv -> Row(modifier = modifier.fillMaxSize()) {
             CategoryRail(
                 categories = categories,
                 selectedId = filters.categoryId,
@@ -158,7 +141,6 @@ fun LiveTvScreen(
                     modifier = Modifier.weight(1f),
                 )
             }
-        }
         }
 
         else -> Column(modifier = modifier.fillMaxSize()) {
