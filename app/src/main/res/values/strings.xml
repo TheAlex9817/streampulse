@@ -172,6 +172,8 @@
     <string name="settings_playback">Playback</string>
     <string name="settings_hardware_decoding">Hardware decoding</string>
     <string name="settings_hardware_decoding_summary">Turn it off if some channels show a black screen or artefacts.</string>
+    <string name="settings_low_latency">Low latency mode</string>
+    <string name="settings_low_latency_summary">Aggressive buffers for fast zapping (TiViMate-style). Less rebuffer resilience on slow networks.</string>
     <string name="settings_buffer">Buffer</string>
     <string name="settings_buffer_summary">Higher is more stable, lower starts faster.</string>
     <string name="settings_buffer_value">%1$s s</string>

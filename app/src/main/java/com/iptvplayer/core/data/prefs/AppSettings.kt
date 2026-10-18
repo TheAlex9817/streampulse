@@ -14,6 +14,8 @@ data class AppSettings(
     val useHardwareDecoding: Boolean = true,
     /** ExoPlayer buffer, in milliseconds. */
     val bufferSizeMs: Int = 1500,
+    /** Use aggressive (TiViMate-style) buffers for fast zapping. */
+    val lowLatencyMode: Boolean = false,
     /** Empty means "use the app default". */
     val userAgent: String = "",
     val outputFormat: OutputFormat = OutputFormat.TS,

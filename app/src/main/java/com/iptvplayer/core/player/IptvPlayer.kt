@@ -9,6 +9,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -45,6 +47,7 @@ import java.util.Locale
 class IptvPlayer(
     private val context: Context,
     private val httpClient: OkHttpClient,
+    private val cache: Cache,
     private val userAgent: String,
     private val settings: AppSettings,
 ) {
@@ -111,8 +114,13 @@ class IptvPlayer(
         .setTrackSelector(trackSelector)
         .setMediaSourceFactory(
             DefaultMediaSourceFactory(
-                OkHttpDataSource.Factory(httpClient)
-                    .setDefaultRequestProperties(mapOf("User-Agent" to userAgent)),
+                CacheDataSource.Factory().apply {
+                    setCache(cache!!)
+                    setUpstreamDataSourceFactory(
+                        OkHttpDataSource.Factory(httpClient)
+                            .setDefaultRequestProperties(mapOf("User-Agent" to userAgent)),
+                    )
+                },
             ),
         )
         .setLoadControl(loadControl())
@@ -215,14 +223,36 @@ class IptvPlayer(
     }
 
     private fun loadControl(): DefaultLoadControl {
-        val buffer = settings.bufferSizeMs.coerceIn(500, 10_000)
+        // TiViMate-style aggressive buffers for fast zapping, or the user's
+        // stable profile. Low latency trades rebuffer resilience for startup
+        // speed, which is the right call while zapping through a 20k list.
+        val minBufferMs: Int
+        val maxBufferMs: Int
+        val playbackMs: Int
+        val rebufferMs: Int
+        if (settings.lowLatencyMode) {
+            minBufferMs = 1_000
+            maxBufferMs = 2_500
+            playbackMs = 500
+            rebufferMs = 1_000
+        } else {
+            val buffer = settings.bufferSizeMs.coerceIn(500, 10_000)
+            minBufferMs = buffer
+            maxBufferMs = maxOf(buffer * 4, 20_000)
+            playbackMs = maxOf(buffer / 3, 300)
+            rebufferMs = maxOf(buffer / 2, 500)
+        }
+        // Small back buffer in stable mode keeps a few seconds available for
+        // quick rewind; low-latency mode stays at 0 to save memory.
+        val backBufferMs = if (settings.lowLatencyMode) 0 else 15_000
         return DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ buffer,
-                /* maxBufferMs = */ maxOf(buffer * 4, 20_000),
-                /* bufferForPlaybackMs = */ maxOf(buffer / 3, 300),
-                /* bufferForPlaybackAfterRebufferMs = */ maxOf(buffer / 2, 500),
+                /* minBufferMs = */ minBufferMs,
+                /* maxBufferMs = */ maxBufferMs,
+                /* bufferForPlaybackMs = */ playbackMs,
+                /* bufferForPlaybackAfterRebufferMs = */ rebufferMs,
             )
+            .setBackBuffer(backBufferMs, false)
             .build()
     }
 

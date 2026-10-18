@@ -80,6 +80,12 @@ fun SettingsScreen(
                 checked = settings.useHardwareDecoding,
                 onCheckedChange = viewModel::setHardwareDecoding,
             )
+            SwitchRow(
+                title = stringResource(R.string.settings_low_latency),
+                summary = stringResource(R.string.settings_low_latency_summary),
+                checked = settings.lowLatencyMode,
+                onCheckedChange = viewModel::setLowLatencyMode,
+            )
             SliderRow(
                 title = stringResource(R.string.settings_buffer),
                 summary = stringResource(R.string.settings_buffer_summary),

@@ -1,6 +1,7 @@
 package com.iptvplayer.core.player
 
 import android.content.Context
+import androidx.media3.datasource.cache.Cache
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.di.PlaybackClient
 import com.iptvplayer.core.data.remote.UserAgentHolder
@@ -19,6 +20,7 @@ import javax.inject.Singleton
 class IptvPlayerFactory @Inject constructor(
     @ApplicationContext private val context: Context,
     @PlaybackClient private val httpClient: OkHttpClient,
+    private val cache: Cache,
     private val userAgentHolder: UserAgentHolder,
     private val settingsRepository: SettingsRepository,
 ) {
@@ -28,6 +30,7 @@ class IptvPlayerFactory @Inject constructor(
         return IptvPlayer(
             context = context,
             httpClient = httpClient,
+            cache = cache,
             userAgent = userAgentHolder.effective(),
             settings = settings,
         )

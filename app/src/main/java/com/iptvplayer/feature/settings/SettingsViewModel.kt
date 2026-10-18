@@ -37,6 +37,9 @@ class SettingsViewModel @Inject constructor(
     fun setHardwareDecoding(value: Boolean) =
         update { settingsRepository.setHardwareDecoding(value) }
 
+    fun setLowLatencyMode(value: Boolean) =
+        update { settingsRepository.setLowLatencyMode(value) }
+
     fun setBufferSeconds(value: Float) =
         update { settingsRepository.setBufferSize((value * 1000).toInt()) }
 
