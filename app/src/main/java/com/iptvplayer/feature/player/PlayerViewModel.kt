@@ -17,6 +17,7 @@ import com.iptvplayer.core.player.PlaybackStatus
 import com.iptvplayer.core.player.PlayerState
 import com.iptvplayer.core.ui.navigation.PlayerEpisodeRoute
 import com.iptvplayer.core.ui.navigation.PlayerRoute
+import com.iptvplayer.core.work.RecordingManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +43,7 @@ class PlayerViewModel @Inject constructor(
     private val catalog: CatalogRepository,
     private val epg: EpgRepository,
     private val series: SeriesRepository,
+    private val recording: RecordingManager,
     private val playerFactory: IptvPlayerFactory,
 ) : ViewModel() {
 
@@ -59,6 +61,21 @@ class PlayerViewModel @Inject constructor(
     /** Name of the series the current episode belongs to; null while playing a stream. */
     private val _seriesTitle = MutableStateFlow<String?>(null)
     val seriesTitle: StateFlow<String?> = _seriesTitle.asStateFlow()
+
+    private val _isRecording = MutableStateFlow(false)
+    val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
+
+    fun toggleRecording() {
+        val current = _stream.value
+        if (current == null) return
+        if (recording.isRecording) {
+            recording.stop()
+            _isRecording.value = false
+        } else {
+            recording.start(current)
+            _isRecording.value = true
+        }
+    }
 
     /** Every episode of the series being watched: the zap queue. */
     private val _episodeList = MutableStateFlow<List<Episode>>(emptyList())

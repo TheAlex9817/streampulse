@@ -51,6 +51,11 @@
     <string name="favourite_toggle">Favourite</string>
     <string name="favourite_filter">Favourites</string>
 
+    <!-- Recording -->
+    <string name="recording_start">Start recording</string>
+    <string name="recording_stop">Stop recording</string>
+    <string name="recording_started">Recording started</string>
+
     <!-- Favourites -->
     <!-- Reminders -->
     <string name="reminder_channel_name">Reminders</string>
@@ -195,6 +200,8 @@
     <string name="settings_user_agent_summary">Some providers block unknown players. Empty uses the app default.</string>
     <string name="settings_reminders">Reminders</string>
     <string name="settings_reminders_empty">No reminders set.</string>
+    <string name="settings_recordings">Recordings</string>
+    <string name="settings_recordings_empty">No recordings yet.</string>
     <string name="settings_maintenance">Maintenance</string>
     <string name="settings_refresh_now">Refresh all playlists</string>
     <string name="settings_sync_guide_now">Sync the guide now</string>

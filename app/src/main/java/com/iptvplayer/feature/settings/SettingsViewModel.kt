@@ -7,6 +7,7 @@ import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.prefs.ThemeMode
 import com.iptvplayer.core.data.repo.ReminderRepository
+import com.iptvplayer.core.work.RecordingManager
 import com.iptvplayer.core.work.SyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,6 +21,7 @@ class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val syncScheduler: SyncScheduler,
     private val reminderRepo: ReminderRepository,
+    private val recording: RecordingManager,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsRepository.settings
@@ -27,6 +29,17 @@ class SettingsViewModel @Inject constructor(
 
     val reminders: StateFlow<List<com.iptvplayer.core.data.model.Reminder>> = reminderRepo.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val recordings: StateFlow<List<java.io.File>> = kotlinx.coroutines.flow.flow {
+        while (true) {
+            emit(recording.recordings())
+            kotlinx.coroutines.delay(2_000L)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    fun deleteRecording(file: java.io.File) {
+        recording.delete(file)
+    }
 
     fun cancelReminder(id: Long) {
         viewModelScope.launch { reminderRepo.cancel(id) }

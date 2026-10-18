@@ -208,6 +208,44 @@ fun SettingsScreen(
             )
         }
 
+        SettingsSection(stringResource(R.string.settings_recordings)) {
+            val recordings by viewModel.recordings.collectAsStateWithLifecycle()
+            if (recordings.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_recordings_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    recordings.forEach { file ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = file.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${file.length() / 1024} KB",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { viewModel.deleteRecording(file) }) {
+                                Text(stringResource(R.string.action_delete))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         SettingsSection(stringResource(R.string.settings_maintenance)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextButton(onClick = viewModel::refreshAll) {

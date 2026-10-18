@@ -32,8 +32,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.AspectRatio
@@ -119,6 +121,7 @@ fun PlayerScreen(
     val episode by viewModel.episode.collectAsStateWithLifecycle()
     val episodeList by viewModel.episodeList.collectAsStateWithLifecycle()
     val seriesTitle by viewModel.seriesTitle.collectAsStateWithLifecycle()
+    val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(true) }
     var channelListOpen by remember { mutableStateOf(false) }
@@ -268,6 +271,8 @@ fun PlayerScreen(
                 aspectRatio = aspectRatio,
                 canZap = pickerEntries.size > 1,
                 canPick = pickerEntries.isNotEmpty(),
+                isRecording = isRecording,
+                onRecord = viewModel::toggleRecording,
                 onBack = onBack,
                 onPrevious = { keepAlive(); viewModel.previous() },
                 onPlayPause = { keepAlive(); viewModel.togglePlayPause() },
@@ -324,6 +329,8 @@ private fun PlayerOverlay(
     aspectRatio: com.iptvplayer.core.player.AspectRatioMode,
     canZap: Boolean,
     canPick: Boolean,
+    isRecording: Boolean,
+    onRecord: () -> Unit,
     onBack: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
@@ -414,6 +421,8 @@ private fun PlayerOverlay(
             aspectRatioLabel = stringResource(aspectRatio.labelRes()),
             canZap = canZap,
             canPick = canPick,
+            isRecording = isRecording,
+            onRecord = onRecord,
             onPrevious = onPrevious,
             onPlayPause = onPlayPause,
             onNext = onNext,
@@ -500,6 +509,8 @@ private fun PlayerControls(
     aspectRatioLabel: String,
     canZap: Boolean,
     canPick: Boolean,
+    isRecording: Boolean,
+    onRecord: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -557,6 +568,18 @@ private fun PlayerControls(
                     contentDescription = stringResource(R.string.player_channel_list),
                 )
             }
+        }
+        IconButton(
+            onClick = onRecord,
+            modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
+        ) {
+            Icon(
+                imageVector = if (isRecording) Icons.Filled.Stop else Icons.Filled.FiberManualRecord,
+                contentDescription = stringResource(
+                    if (isRecording) R.string.recording_stop else R.string.recording_start,
+                ),
+                tint = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            )
         }
         IconButton(
             onClick = onAspectRatio,
