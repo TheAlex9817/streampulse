@@ -10,6 +10,7 @@ import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.data.repo.EpgRepository
 import com.iptvplayer.core.data.repo.PlaylistRepository
+import com.iptvplayer.core.data.repo.ReminderRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -56,9 +57,13 @@ class GuideViewModel @Inject constructor(
     private val catalog: CatalogRepository,
     private val playlists: PlaylistRepository,
     private val epg: EpgRepository,
+    private val reminderRepo: ReminderRepository,
 ) : ViewModel() {
 
     val playlistList: StateFlow<List<Playlist>> = playlists.observePlaylists()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyList())
+
+    val reminders: StateFlow<List<com.iptvplayer.core.data.model.Reminder>> = reminderRepo.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyList())
 
     private val _filters = MutableStateFlow(GuideFilters())
@@ -79,6 +84,29 @@ class GuideViewModel @Inject constructor(
 
     fun selectDay(offset: Int) {
         _filters.update { it.copy(dayOffset = offset) }
+    }
+
+    fun setReminder(stream: Stream, program: EpgProgram) {
+        val key = stream.epgKey ?: return
+        viewModelScope.launch {
+            reminderRepo.add(
+                com.iptvplayer.core.data.model.Reminder(
+                    playlistId = stream.playlistId,
+                    uid = stream.uid,
+                    xmltvChannelId = key,
+                    title = program.title,
+                    startUtc = program.startUtc,
+                    fireAt = program.startUtc - REMINDER_LEAD_MS,
+                ),
+            )
+        }
+    }
+
+    fun cancelReminder(stream: Stream, program: EpgProgram) {
+        val key = stream.epgKey ?: return
+        viewModelScope.launch {
+            reminderRepo.cancelByKey(stream.playlistId, stream.uid, key, program.startUtc)
+        }
     }
 
     fun syncGuide() {
@@ -167,5 +195,6 @@ class GuideViewModel @Inject constructor(
         const val SUBSCRIPTION_TIMEOUT = 5_000L
         const val DAY_MS = 86_400_000L
         const val ERROR_MESSAGE = "The guide could not be downloaded"
+        const val REMINDER_LEAD_MS = 5 * 60 * 1000L
     }
 }

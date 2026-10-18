@@ -11,19 +11,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.iptvplayer.R
 import com.iptvplayer.core.ui.modifier.tvFocusable
 
 /** Standard artwork ratio: posters are cut this way by every provider. */
@@ -43,6 +47,8 @@ fun PosterCard(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     placeholderIcon: ImageVector = Icons.Outlined.Movie,
+    isFavourite: Boolean = false,
+    onToggleFavourite: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(12.dp)
     Column(
@@ -75,6 +81,21 @@ fun PosterCard(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
                 )
+            }
+            if (onToggleFavourite != null) {
+                androidx.compose.material3.IconButton(
+                    onClick = onToggleFavourite,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isFavourite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                        contentDescription = stringResource(R.string.favourite_toggle),
+                        tint = if (isFavourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
         Text(

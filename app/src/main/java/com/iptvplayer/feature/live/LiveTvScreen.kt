@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
@@ -30,6 +31,7 @@ import com.iptvplayer.core.ui.components.CategoryChips
 import com.iptvplayer.core.ui.components.CategoryRail
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
+import com.iptvplayer.core.ui.components.FavouritesFilterChip
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.components.PlaylistChips
 import com.iptvplayer.core.ui.theme.LocalIsTv
@@ -47,6 +49,7 @@ fun LiveTvScreen(
     val filters by viewModel.filters.collectAsStateWithLifecycle()
     val nowPlaying by viewModel.nowPlaying.collectAsStateWithLifecycle()
     val channelCount by viewModel.channelCount.collectAsStateWithLifecycle()
+    val favouriteUids by viewModel.favouriteUids.collectAsStateWithLifecycle()
     val channels = viewModel.channels.collectAsLazyPagingItems()
 
     val openChannel: (Stream) -> Unit = { stream -> onOpenStream(stream, filters.categoryId) }
@@ -111,6 +114,11 @@ fun LiveTvScreen(
             )
             VerticalDivider()
             Column(modifier = Modifier.weight(1f)) {
+                FavouritesFilterChip(
+                    selected = filters.favouritesOnly,
+                    onToggle = viewModel::toggleFavouritesOnly,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
                 if (playlists.size > 1) {
                     PlaylistChips(
                         playlists = playlists,
@@ -122,7 +130,9 @@ fun LiveTvScreen(
                 ChannelList(
                     items = channels,
                     nowPlaying = nowPlaying,
+                    favouriteUids = favouriteUids,
                     onChannelClick = openChannel,
+                    onToggleFavourite = viewModel::toggleFavourite,
                     onMapEpg = { stream -> mappingStream = stream },
                     modifier = Modifier.weight(1f),
                 )
@@ -130,6 +140,11 @@ fun LiveTvScreen(
         }
 
         else -> Column(modifier = modifier.fillMaxSize()) {
+            FavouritesFilterChip(
+                selected = filters.favouritesOnly,
+                onToggle = viewModel::toggleFavouritesOnly,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
             if (playlists.size > 1) {
                 PlaylistChips(
                     playlists = playlists,
@@ -147,7 +162,9 @@ fun LiveTvScreen(
             ChannelList(
                 items = channels,
                 nowPlaying = nowPlaying,
+                favouriteUids = favouriteUids,
                 onChannelClick = openChannel,
+                onToggleFavourite = viewModel::toggleFavourite,
                 onMapEpg = { stream -> mappingStream = stream },
                 modifier = Modifier.weight(1f),
             )
@@ -159,7 +176,9 @@ fun LiveTvScreen(
 private fun ChannelList(
     items: LazyPagingItems<Stream>,
     nowPlaying: Map<String, EpgProgram>,
+    favouriteUids: Set<String>,
     onChannelClick: (Stream) -> Unit,
+    onToggleFavourite: (Stream) -> Unit,
     onMapEpg: (Stream) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -191,6 +210,8 @@ private fun ChannelList(
                         program = stream.nowPlayingIn(nowPlaying),
                         onClick = { onChannelClick(stream) },
                         onMapEpg = onMapEpg,
+                        isFavourite = stream.uid in favouriteUids,
+                        onToggleFavourite = { onToggleFavourite(stream) },
                     )
                 }
             }

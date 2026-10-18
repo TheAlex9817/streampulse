@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -29,6 +30,7 @@ import com.iptvplayer.core.ui.components.CategoryChips
 import com.iptvplayer.core.ui.components.CategoryRail
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
+import com.iptvplayer.core.ui.components.FavouritesFilterChip
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.components.PlaylistChips
 import com.iptvplayer.core.ui.components.PosterCard
@@ -56,6 +58,7 @@ fun CatalogGridScreen(
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
     val count by viewModel.itemCount.collectAsStateWithLifecycle()
+    val favouriteUids by viewModel.favouriteUids.collectAsStateWithLifecycle()
     val paged = viewModel.items.collectAsLazyPagingItems()
 
     val open: (Stream) -> Unit = { stream -> onOpen(stream, filters.categoryId) }
@@ -92,6 +95,11 @@ fun CatalogGridScreen(
             )
             VerticalDivider()
             Column(modifier = Modifier.weight(1f)) {
+                FavouritesFilterChip(
+                    selected = filters.favouritesOnly,
+                    onToggle = viewModel::toggleFavouritesOnly,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
                 if (playlists.size > 1) {
                     PlaylistChips(
                         playlists = playlists,
@@ -102,6 +110,8 @@ fun CatalogGridScreen(
                 }
                 PosterGrid(
                     paged = paged,
+                    favouriteUids = favouriteUids,
+                    onToggleFavourite = viewModel::toggleFavourite,
                     minCellWidth = TV_CELL_WIDTH,
                     onOpen = open,
                     modifier = Modifier.weight(1f),
@@ -110,6 +120,11 @@ fun CatalogGridScreen(
         }
 
         else -> Column(modifier = modifier.fillMaxSize()) {
+            FavouritesFilterChip(
+                selected = filters.favouritesOnly,
+                onToggle = viewModel::toggleFavouritesOnly,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
             if (playlists.size > 1) {
                 PlaylistChips(
                     playlists = playlists,
@@ -126,6 +141,8 @@ fun CatalogGridScreen(
             )
             PosterGrid(
                 paged = paged,
+                favouriteUids = favouriteUids,
+                onToggleFavourite = viewModel::toggleFavourite,
                 minCellWidth = PHONE_CELL_WIDTH,
                 onOpen = open,
                 modifier = Modifier.weight(1f),
@@ -137,6 +154,8 @@ fun CatalogGridScreen(
 @Composable
 private fun PosterGrid(
     paged: LazyPagingItems<Stream>,
+    favouriteUids: Set<String>,
+    onToggleFavourite: (Stream) -> Unit,
     minCellWidth: Dp,
     onOpen: (Stream) -> Unit,
     modifier: Modifier = Modifier,
@@ -171,6 +190,8 @@ private fun PosterGrid(
                         title = stream.displayName,
                         posterUrl = stream.logoUrl,
                         onClick = { onOpen(stream) },
+                        isFavourite = stream.uid in favouriteUids,
+                        onToggleFavourite = { onToggleFavourite(stream) },
                     )
                 }
             }

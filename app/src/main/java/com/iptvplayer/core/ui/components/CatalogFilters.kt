@@ -6,18 +6,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.iptvplayer.R
 import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.ui.modifier.tvFocusable
@@ -152,4 +159,29 @@ fun PlaylistChips(
             )
         }
     }
+}
+
+/**
+ * A single chip that toggles "favourites only" filtering. Shown above the
+ * category filter so it applies to whatever category is selected.
+ */
+@Composable
+fun FavouritesFilterChip(
+    selected: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onToggle,
+        label = { Text(stringResource(R.string.favourite_filter)) },
+        leadingIcon = {
+            Icon(
+                imageVector = if (selected) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+        },
+        modifier = modifier,
+    )
 }

@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -49,6 +51,8 @@ fun ChannelRow(
     highlighted: Boolean = false,
     showProgress: Boolean = true,
     onMapEpg: ((Stream) -> Unit)? = null,
+    isFavourite: Boolean = false,
+    onToggleFavourite: (() -> Unit)? = null,
 ) = ChannelRow(
     name = stream.displayName,
     logoUrl = stream.logoUrl,
@@ -59,6 +63,8 @@ fun ChannelRow(
     highlighted = highlighted,
     showProgress = showProgress,
     onMapEpg = onMapEpg?.let { cb -> { cb(stream) } },
+    isFavourite = isFavourite,
+    onToggleFavourite = onToggleFavourite,
 )
 
 /**
@@ -76,6 +82,8 @@ fun ChannelRow(
     highlighted: Boolean = false,
     showProgress: Boolean = true,
     onMapEpg: (() -> Unit)? = null,
+    isFavourite: Boolean = false,
+    onToggleFavourite: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(12.dp)
     val now = System.currentTimeMillis()
@@ -126,6 +134,22 @@ fun ChannelRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
                 )
+            }
+            if (onToggleFavourite != null) {
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = onToggleFavourite,
+                    modifier = Modifier.tvFocusable(
+                        RoundedCornerShape(8.dp),
+                        borderColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = if (isFavourite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                        contentDescription = stringResource(R.string.favourite_toggle),
+                        tint = if (isFavourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (onMapEpg != null) {
                 Spacer(Modifier.width(8.dp))

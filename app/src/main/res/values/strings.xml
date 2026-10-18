@@ -47,6 +47,19 @@
     <string name="epg_map_filter">Filter guide channels…</string>
     <string name="epg_map_clear">Clear mapping</string>
 
+    <!-- Favourites -->
+    <string name="favourite_toggle">Favourite</string>
+    <string name="favourite_filter">Favourites</string>
+
+    <!-- Favourites -->
+    <!-- Reminders -->
+    <string name="reminder_channel_name">Reminders</string>
+    <string name="reminder_channel_desc">Notifications for programmes you asked to be reminded about.</string>
+    <string name="reminder_fires">%1$s is about to start.</string>
+    <string name="reminder_set">Remind me</string>
+    <string name="reminder_cancel">Cancel reminder</string>
+    <string name="reminder_set_done">Reminder set.</string>
+
     <!-- Movies -->
     <string name="movies_all_categories">All movies</string>
     <string name="movies_empty_title">No movies</string>
@@ -178,6 +191,8 @@
     <string name="settings_network">Network</string>
     <string name="settings_user_agent">User-Agent</string>
     <string name="settings_user_agent_summary">Some providers block unknown players. Empty uses the app default.</string>
+    <string name="settings_reminders">Reminders</string>
+    <string name="settings_reminders_empty">No reminders set.</string>
     <string name="settings_maintenance">Maintenance</string>
     <string name="settings_refresh_now">Refresh all playlists</string>
     <string name="settings_sync_guide_now">Sync the guide now</string>

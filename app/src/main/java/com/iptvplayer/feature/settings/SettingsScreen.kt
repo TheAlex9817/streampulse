@@ -30,11 +30,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iptvplayer.BuildConfig
 import com.iptvplayer.R
+import com.iptvplayer.core.common.TimeFormat
+import com.iptvplayer.core.data.model.Reminder
 import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.ThemeMode
 
@@ -144,6 +147,45 @@ fun SettingsScreen(
                 selected = settings.keepEpgHistoryHours,
                 onSelect = viewModel::setKeepEpgHistoryHours,
             )
+        }
+
+        SettingsSection(stringResource(R.string.settings_reminders)) {
+            val reminders by viewModel.reminders.collectAsStateWithLifecycle()
+            if (reminders.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_reminders_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    reminders.forEach { reminder ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = reminder.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = TimeFormat.dayLabel(reminder.startUtc) + " · " +
+                                        TimeFormat.time(reminder.startUtc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { viewModel.cancelReminder(reminder.id) }) {
+                                Text(stringResource(R.string.reminder_cancel))
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         SettingsSection(stringResource(R.string.settings_network)) {

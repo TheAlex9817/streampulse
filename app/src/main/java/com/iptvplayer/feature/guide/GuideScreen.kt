@@ -114,13 +114,23 @@ fun GuideScreen(
         }
     }
 
+    val reminders by viewModel.reminders.collectAsStateWithLifecycle()
     selected?.let { (stream, program) ->
+        val isReminded = reminders.any {
+            it.playlistId == stream.playlistId && it.uid == stream.uid &&
+                it.xmltvChannelId == stream.epgKey && it.startUtc == program.startUtc
+        }
         ProgramDialog(
             stream = stream,
             program = program,
+            isReminded = isReminded,
             onWatch = {
                 selected = null
                 onOpenStream(stream)
+            },
+            onToggleReminder = {
+                if (isReminded) viewModel.cancelReminder(stream, program)
+                else viewModel.setReminder(stream, program)
             },
             onDismiss = { selected = null },
         )
@@ -356,7 +366,9 @@ private fun ProgramCell(
 private fun ProgramDialog(
     stream: Stream,
     program: EpgProgram,
+    isReminded: Boolean,
     onWatch: () -> Unit,
+    onToggleReminder: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -392,8 +404,17 @@ private fun ProgramDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_close))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onToggleReminder) {
+                    Text(
+                        stringResource(
+                            if (isReminded) R.string.reminder_cancel else R.string.reminder_set,
+                        ),
+                    )
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.action_close))
+                }
             }
         },
     )
