@@ -41,6 +41,11 @@ import com.iptvplayer.core.ui.modifier.tvFocusable
  *
  * The row is deliberately dense — a playlist can hold thousands of channels and
  * the user needs to scan them fast.
+ *
+ * On TV the main content (logo + name + programme) is one focusable element that
+ * plays the channel, while the star and EPG-map buttons are separate focusable
+ * elements so D-pad navigation can reach them. On touch the whole row still
+ * behaves as a single tappable surface.
  */
 @Composable
 fun ChannelRow(
@@ -92,7 +97,6 @@ fun ChannelRow(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 2.dp)
-            .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
             .clip(shape)
             .background(
                 when {
@@ -100,7 +104,6 @@ fun ChannelRow(
                     else -> MaterialTheme.colorScheme.surfaceContainerLow
                 },
             )
-            .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -112,28 +115,37 @@ fun ChannelRow(
                     modifier = Modifier.width(40.dp),
                 )
             }
-            ChannelLogo(
-                url = logoUrl,
-                contentDescription = name,
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = name,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            // Main content: focusable + clickable for playing the channel.
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
+                    .clickable(onClick = onClick),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ChannelLogo(
+                    url = logoUrl,
+                    contentDescription = name,
                 )
-                Text(
-                    text = program?.let { "${it.title}  ·  ${TimeFormat.range(it.startUtc, it.endUtc)}" }
-                        ?: stringResource(R.string.live_no_guide),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = program?.let { "${it.title}  ·  ${TimeFormat.range(it.startUtc, it.endUtc)}" }
+                            ?: stringResource(R.string.live_no_guide),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
             }
             if (onToggleFavourite != null) {
                 Spacer(Modifier.width(8.dp))
