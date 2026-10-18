@@ -35,6 +35,9 @@ XMLTV address field.
 | Series | Poster grid, then a detail screen with seasons and episodes. Episodes are fetched lazily from the provider the first time a series is opened and cached, so importing a 5k-series playlist does not mean thousands of requests. Flat M3U series (a single stream) degrade to a play action instead of pretending to have episodes. |
 | Player tuning | Low latency mode (Settings) switches to TiViMate-style aggressive buffers (1 s min / 2.5 s max) for fast zapping; stable mode keeps the user-configurable buffer. 8 s connect timeout for fail-fast zapping, 100 MB on-disk cache for VOD (re-play and seeking no longer re-download), HTTP/2 multiplexing via OkHttp. |
 | Timeshift | Rewind within the back buffer (120 s in stable mode) via a seek bar in the player overlay for live streams. Pause/resume already supported. |
+| Recording | Record the current stream to a file from the player overlay (a Record toggle). Recordings are listed in Settings with size and delete. |
+| Profiles | Multiple user profiles with name, avatar and optional 4-digit PIN. Manage them from Settings → Profiles. |
+| Parental PIN | A 4-digit PIN can be set in Settings. |
 | Guide | XMLTV grid (channels as rows, one scroll for the whole grid), opens scrolled to "now" with live progress, day picker, manual "Sync guide". |
 | EPG import | Streaming parser: gzip and BOM aware, imports in batches, keeps a configurable window of days. |
 | EPG mapping | When a channel's tvg-id does not match the guide, tap the edit icon on its row to bind it to one of the XMLTV ids present in the imported guide; clear the mapping any time. The now/next label refreshes immediately. |
@@ -47,10 +50,10 @@ XMLTV address field.
 
 ## Not in this slice
 
-Planned next, in rough order: profiles and parental PIN, Stalker portals,
-backup/restore, Chromecast and VPN. Local playlist **files** are also out: the
-add-playlist screen accepts links (`http`/`https`) only. Full DVR (rewind hours)
-and proper container muxing are also out for now.
+Planned next, in rough order: Stalker portals, backup/restore, Chromecast and VPN.
+Local playlist **files** are also out: the add-playlist screen accepts links
+(`http`/`https`) only. Full DVR (rewind hours) and proper container muxing are
+also out for now.
 
 ## Architecture
 
