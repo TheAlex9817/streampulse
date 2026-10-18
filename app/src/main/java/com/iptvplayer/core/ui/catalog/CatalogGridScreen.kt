@@ -98,7 +98,7 @@ fun CatalogGridScreen(
             )
             VerticalDivider()
             Column(modifier = Modifier.weight(1f)) {
-                paged.peek(0)?.let { hero: Stream ->
+                if (paged.itemCount > 0) paged.peek(0)?.let { hero: Stream ->
                     HeroBanner(
                         stream = hero,
                         onPlay = { onOpen(hero, filters.categoryId) },
@@ -131,7 +131,7 @@ fun CatalogGridScreen(
         }
 
         else -> Column(modifier = modifier.fillMaxSize()) {
-            paged.peek(0)?.let { hero: Stream ->
+            if (paged.itemCount > 0) paged.peek(0)?.let { hero: Stream ->
                 HeroBanner(
                     stream = hero,
                     onPlay = { onOpen(hero, filters.categoryId) },

@@ -90,7 +90,7 @@ fun LiveTvScreen(
 
     // Featured channel hero on TV: the first channel of the current list with
     // its now-playing programme. Phones skip it — the channel list is the point.
-    val featured = if (isTv) channels.peek(0) else null
+    val featured = if (isTv && channels.itemCount > 0) channels.peek(0) else null
     val featuredProgram = featured?.nowPlayingIn(nowPlaying)
 
     when {
