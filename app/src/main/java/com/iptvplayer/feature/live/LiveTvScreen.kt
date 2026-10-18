@@ -76,8 +76,7 @@ fun LiveTvScreen(
         }
     }
 
-    if (mappingStream != null) {
-        val stream = mappingStream!!
+    mappingStream?.let { stream ->
         EpgMappingDialog(
             stream = stream,
             availableChannels = availableChannels,
