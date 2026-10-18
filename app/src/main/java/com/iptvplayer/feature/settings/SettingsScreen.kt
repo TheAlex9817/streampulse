@@ -308,6 +308,18 @@ fun SettingsScreen(
             }
         }
 
+        SettingsSection(stringResource(R.string.settings_vpn)) {
+            val context = LocalContext.current
+            val vpnActive = com.iptvplayer.core.common.VpnDetector.isActive(context)
+            Text(
+                text = stringResource(
+                    if (vpnActive) R.string.settings_vpn_active else R.string.settings_vpn_inactive,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
         SettingsSection(stringResource(R.string.settings_maintenance)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextButton(onClick = viewModel::refreshAll) {

@@ -79,6 +79,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.mediarouter.app.MediaRouteButton
+import androidx.mediarouter.media.MediaControlIntent
+import androidx.mediarouter.media.MediaRouteSelector
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -379,7 +382,7 @@ private fun PlayerOverlay(
                 stream != null -> {
                     ChannelLogo(url = stream.logoUrl, contentDescription = null, size = 36.dp)
                     Spacer(Modifier.width(12.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stream.displayName,
                             style = MaterialTheme.typography.titleMedium,
@@ -395,6 +398,16 @@ private fun PlayerOverlay(
                             )
                         }
                     }
+                    AndroidView(
+                        factory = { ctx ->
+                            MediaRouteButton(ctx).apply {
+                                routeSelector = MediaRouteSelector.Builder()
+                                    .addControlCategory(MediaControlIntent.CATEGORY_LIVE_VIDEO)
+                                    .build()
+                            }
+                        },
+                        modifier = Modifier.size(40.dp),
+                    )
                 }
 
                 episode != null -> Column {

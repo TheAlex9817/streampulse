@@ -101,6 +101,9 @@ dependencies {
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.ui)
     implementation(libs.media3.datasource.okhttp)
+    implementation(libs.media3.cast)
+    implementation(libs.play.services.cast.framework)
+    implementation(libs.mediarouter)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

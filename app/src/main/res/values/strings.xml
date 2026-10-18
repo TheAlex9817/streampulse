@@ -223,6 +223,9 @@
     <string name="settings_backup">Backup &amp; restore</string>
     <string name="settings_backup_export">Export</string>
     <string name="settings_backup_import">Import</string>
+    <string name="settings_vpn">VPN</string>
+    <string name="settings_vpn_active">A VPN is active.</string>
+    <string name="settings_vpn_inactive">No VPN detected.</string>
     <string name="settings_maintenance">Maintenance</string>
     <string name="settings_refresh_now">Refresh all playlists</string>
     <string name="settings_sync_guide_now">Sync the guide now</string>

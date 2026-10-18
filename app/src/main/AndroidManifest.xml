@@ -41,6 +41,11 @@
                 tools:node="remove" />
         </provider>
 
+        <!-- Chromecast -->
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="com.iptvplayer.CastOptionsProvider" />
+
         <activity
             android:name=".MainActivity"
             android:banner="@drawable/tv_banner"
