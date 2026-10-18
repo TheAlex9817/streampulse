@@ -3,22 +3,26 @@ package com.iptvplayer.feature.player
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.data.repo.EpgRepository
+import com.iptvplayer.core.data.repo.SeriesRepository
 import com.iptvplayer.core.player.AspectRatioMode
 import com.iptvplayer.core.player.IptvPlayer
 import com.iptvplayer.core.player.IptvPlayerFactory
 import com.iptvplayer.core.player.PlaybackStatus
 import com.iptvplayer.core.player.PlayerState
+import com.iptvplayer.core.ui.navigation.PlayerEpisodeRoute
 import com.iptvplayer.core.ui.navigation.PlayerRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,20 +33,36 @@ import javax.inject.Inject
  * Owns the player instance of the playback screen.
  *
  * Zapping happens here and not in the navigation graph: switching channels must
- * feel instant and must not push a new entry on the back stack.
+ * feel instant and must not push a new entry on the back stack. The same applies
+ * to series: the queue becomes the episode list of the series being watched.
  */
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val catalog: CatalogRepository,
     private val epg: EpgRepository,
+    private val series: SeriesRepository,
     private val playerFactory: IptvPlayerFactory,
 ) : ViewModel() {
 
-    private val route: PlayerRoute = savedStateHandle.toRoute()
+    private val streamRoute: PlayerRoute? = runCatching { savedStateHandle.toRoute<PlayerRoute>() }
+        .getOrNull()
+    private val episodeRoute: PlayerEpisodeRoute? =
+        runCatching { savedStateHandle.toRoute<PlayerEpisodeRoute>() }.getOrNull()
 
     private val _stream = MutableStateFlow<Stream?>(null)
     val stream: StateFlow<Stream?> = _stream.asStateFlow()
+
+    private val _episode = MutableStateFlow<Episode?>(null)
+    val episode: StateFlow<Episode?> = _episode.asStateFlow()
+
+    /** Name of the series the current episode belongs to; null while playing a stream. */
+    private val _seriesTitle = MutableStateFlow<String?>(null)
+    val seriesTitle: StateFlow<String?> = _seriesTitle.asStateFlow()
+
+    /** Every episode of the series being watched: the zap queue. */
+    private val _episodeList = MutableStateFlow<List<Episode>>(emptyList())
+    val episodeList: StateFlow<List<Episode>> = _episodeList.asStateFlow()
 
     private val _player = MutableStateFlow<IptvPlayer?>(null)
     val player: StateFlow<IptvPlayer?> = _player.asStateFlow()
@@ -70,7 +90,18 @@ class PlayerViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            val start = catalog.channel(route.streamId)
+            val episodeId = episodeRoute?.episodeId
+            if (episodeId != null) {
+                val episode = series.episode(episodeId)
+                if (episode == null) {
+                    _playback.value = PlayerState(status = PlaybackStatus.Failed(""))
+                } else {
+                    switchToEpisode(episode)
+                }
+                return@launch
+            }
+
+            val start = streamRoute?.let { catalog.channel(it.streamId) }
             if (start == null) {
                 _playback.value = PlayerState(status = PlaybackStatus.Failed(""))
             } else {
@@ -86,6 +117,11 @@ class PlayerViewModel @Inject constructor(
     fun zapTo(target: Stream) {
         if (target.id == _stream.value?.id) return
         viewModelScope.launch { switchTo(target) }
+    }
+
+    fun zapToEpisode(target: Episode) {
+        if (target.id == _episode.value?.id) return
+        viewModelScope.launch { switchToEpisode(target) }
     }
 
     fun togglePlayPause() {
@@ -131,6 +167,11 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun zap(offset: Int) {
+        val episodes = _episodeList.value
+        if (episodes.isNotEmpty()) {
+            zapEpisode(episodes, offset)
+            return
+        }
         val list = _channelList.value
         val current = _stream.value ?: return
         if (list.size < 2) return
@@ -138,6 +179,15 @@ class PlayerViewModel @Inject constructor(
         if (index < 0) return
         val target = list[(index + offset + list.size) % list.size]
         viewModelScope.launch { switchTo(target) }
+    }
+
+    private fun zapEpisode(episodes: List<Episode>, offset: Int) {
+        val current = _episode.value ?: return
+        if (episodes.size < 2) return
+        val index = episodes.indexOfFirst { it.id == current.id }
+        if (index < 0) return
+        val target = episodes[(index + offset + episodes.size) % episodes.size]
+        viewModelScope.launch { switchToEpisode(target) }
     }
 
     private suspend fun switchTo(target: Stream) = switchLock.withLock {
@@ -151,15 +201,28 @@ class PlayerViewModel @Inject constructor(
             _next.value = upcoming
         }
         viewModelScope.launch {
-            val channels = catalog.channelsOf(target.playlistId, StreamKind.LIVE)
+            val channels = catalog.channelsOf(target.playlistId, target.kind)
             // Zapping follows the list the user was browsing: the whole playlist
             // when no category is selected, otherwise just that category.
             _channelList.value = channels.filter {
-                route.categoryId == null || it.categoryId == route.categoryId
+                streamRoute?.categoryId == null || it.categoryId == streamRoute.categoryId
             }
         }
 
         player().play(target)
+    }
+
+    private suspend fun switchToEpisode(target: Episode) = switchLock.withLock {
+        _episode.value = target
+        _now.value = null
+        _next.value = null
+
+        viewModelScope.launch {
+            _seriesTitle.value = catalog.channel(target.streamId)?.displayName
+            _episodeList.value = series.episodes(target.streamId).first()
+        }
+
+        player().play(target.streamUrl, StreamKind.SERIES)
     }
 
     private suspend fun player(): IptvPlayer = playerLock.withLock {

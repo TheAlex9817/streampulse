@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -82,14 +83,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.PlayerView
 import com.iptvplayer.R
 import com.iptvplayer.core.common.TimeFormat
+import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.LocalExtraColors
 import com.iptvplayer.core.ui.theme.LocalIsTv
 import com.iptvplayer.feature.live.ChannelLogo
-import com.iptvplayer.feature.live.ChannelRow
 import kotlinx.coroutines.delay
 
 /**
@@ -114,6 +116,9 @@ fun PlayerScreen(
     val now by viewModel.now.collectAsStateWithLifecycle()
     val next by viewModel.next.collectAsStateWithLifecycle()
     val channels by viewModel.channelList.collectAsStateWithLifecycle()
+    val episode by viewModel.episode.collectAsStateWithLifecycle()
+    val episodeList by viewModel.episodeList.collectAsStateWithLifecycle()
+    val seriesTitle by viewModel.seriesTitle.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(true) }
     var channelListOpen by remember { mutableStateOf(false) }
@@ -126,6 +131,31 @@ fun PlayerScreen(
 
     // Using any control restarts the auto-hide countdown.
     val keepAlive: () -> Unit = { interaction++ }
+
+    // The picker lists whatever the current queue is: channels while playing a
+    // stream, episodes while watching a series.
+    val episodesMode = episode != null || episodeList.isNotEmpty()
+    val pickerEntries = if (episodesMode) {
+        episodeList.map { item ->
+            PickerEntry(
+                id = item.id,
+                title = item.title,
+                subtitle = episodeLabel(item),
+                logoUrl = item.logoUrl,
+            )
+        }
+    } else {
+        channels.map { channel ->
+            PickerEntry(
+                id = channel.id,
+                title = channel.displayName,
+                subtitle = channel.channelNumber?.let {
+                    stringResource(R.string.player_channel_number, it)
+                },
+                logoUrl = channel.logoUrl,
+            )
+        }
+    }
 
     // The overlay fades out on its own while playing, and stays put on errors.
     LaunchedEffect(controlsVisible, interaction, playing, failed) {
@@ -230,10 +260,14 @@ fun PlayerScreen(
         ) {
             PlayerOverlay(
                 stream = stream,
+                episode = episode,
+                seriesTitle = seriesTitle,
                 now = now,
                 next = next,
                 playing = playing,
                 aspectRatio = aspectRatio,
+                canZap = pickerEntries.size > 1,
+                canPick = pickerEntries.isNotEmpty(),
                 onBack = onBack,
                 onPrevious = { keepAlive(); viewModel.previous() },
                 onPlayPause = { keepAlive(); viewModel.togglePlayPause() },
@@ -259,11 +293,18 @@ fun PlayerScreen(
 
         if (channelListOpen) {
             ChannelOverlay(
-                channels = channels,
-                currentId = stream?.id,
+                entries = pickerEntries,
+                currentId = episode?.id ?: stream?.id,
+                title = stringResource(
+                    if (episodesMode) R.string.player_episode_list else R.string.player_channel_list,
+                ),
                 isTv = isTv,
-                onSelect = { selected ->
-                    viewModel.zapTo(selected)
+                onSelect = { selectedId ->
+                    if (episodesMode) {
+                        episodeList.firstOrNull { it.id == selectedId }?.let(viewModel::zapToEpisode)
+                    } else {
+                        channels.firstOrNull { it.id == selectedId }?.let(viewModel::zapTo)
+                    }
                     channelListOpen = false
                 },
                 onDismiss = { channelListOpen = false },
@@ -275,10 +316,14 @@ fun PlayerScreen(
 @Composable
 private fun PlayerOverlay(
     stream: Stream?,
+    episode: Episode?,
+    seriesTitle: String?,
     now: EpgProgram?,
     next: EpgProgram?,
     playing: Boolean,
     aspectRatio: com.iptvplayer.core.player.AspectRatioMode,
+    canZap: Boolean,
+    canPick: Boolean,
     onBack: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
@@ -313,37 +358,62 @@ private fun PlayerOverlay(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            if (stream != null) {
-                ChannelLogo(url = stream.logoUrl, contentDescription = null, size = 36.dp)
-                Spacer(Modifier.width(12.dp))
-                Column {
+            when {
+                stream != null -> {
+                    ChannelLogo(url = stream.logoUrl, contentDescription = null, size = 36.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = stream.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        stream.channelNumber?.let { number ->
+                            Text(
+                                text = stringResource(R.string.player_channel_number, number),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.7f),
+                            )
+                        }
+                    }
+                }
+
+                episode != null -> Column {
+                    seriesTitle?.let { name ->
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Text(
-                        text = stream.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        text = "${episodeLabel(episode)}  ·  ${episode.title}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.7f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    stream.channelNumber?.let { number ->
-                        Text(
-                            text = stringResource(R.string.player_channel_number, number),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.7f),
-                        )
-                    }
                 }
             }
         }
 
         Spacer(Modifier.weight(1f))
 
-        NowNextCard(now = now, next = next)
-
-        Spacer(Modifier.height(12.dp))
+        // Programme information only means something while watching a channel.
+        if (stream?.kind == StreamKind.LIVE) {
+            NowNextCard(now = now, next = next)
+            Spacer(Modifier.height(12.dp))
+        }
 
         PlayerControls(
             playing = playing,
             aspectRatioLabel = stringResource(aspectRatio.labelRes()),
+            canZap = canZap,
+            canPick = canPick,
             onPrevious = onPrevious,
             onPlayPause = onPlayPause,
             onNext = onNext,
@@ -352,6 +422,15 @@ private fun PlayerOverlay(
         )
     }
 }
+
+/** "S2 E5" for a normal season, "E5" for specials. */
+@Composable
+private fun episodeLabel(episode: Episode): String =
+    if (episode.season > 0) {
+        stringResource(R.string.series_episode_label, episode.season, episode.episodeNumber)
+    } else {
+        stringResource(R.string.series_episode_number, episode.episodeNumber)
+    }
 
 @Composable
 private fun NowNextCard(
@@ -419,6 +498,8 @@ private fun NowNextCard(
 private fun PlayerControls(
     playing: Boolean,
     aspectRatioLabel: String,
+    canZap: Boolean,
+    canPick: Boolean,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -429,14 +510,17 @@ private fun PlayerControls(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        IconButton(
-            onClick = onPrevious,
-            modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.SkipPrevious,
-                contentDescription = stringResource(R.string.player_previous_channel),
-            )
+        // A single-item queue has nothing to skip to: the buttons would be dead.
+        if (canZap) {
+            IconButton(
+                onClick = onPrevious,
+                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.SkipPrevious,
+                    contentDescription = stringResource(R.string.player_previous_channel),
+                )
+            }
         }
         FilledIconButton(
             onClick = onPlayPause,
@@ -451,24 +535,28 @@ private fun PlayerControls(
                 ),
             )
         }
-        IconButton(
-            onClick = onNext,
-            modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.SkipNext,
-                contentDescription = stringResource(R.string.player_next_channel),
-            )
+        if (canZap) {
+            IconButton(
+                onClick = onNext,
+                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.SkipNext,
+                    contentDescription = stringResource(R.string.player_next_channel),
+                )
+            }
         }
         Spacer(Modifier.width(16.dp))
-        IconButton(
-            onClick = onChannels,
-            modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.LiveTv,
-                contentDescription = stringResource(R.string.player_channel_list),
-            )
+        if (canPick) {
+            IconButton(
+                onClick = onChannels,
+                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.LiveTv,
+                    contentDescription = stringResource(R.string.player_channel_list),
+                )
+            }
         }
         IconButton(
             onClick = onAspectRatio,
@@ -546,21 +634,25 @@ private fun PlayerErrorOverlay(
 }
 
 /**
- * Channel picker shown over the video, scrolled to the channel being watched.
+ * Picker shown over the video, scrolled to the item being watched.
+ *
+ * It lists channels or episodes depending on what is playing, which is why it
+ * takes plain [PickerEntry] values instead of streams or episodes.
  */
 @Composable
 private fun ChannelOverlay(
-    channels: List<Stream>,
+    entries: List<PickerEntry>,
     currentId: Long?,
+    title: String,
     isTv: Boolean,
-    onSelect: (Stream) -> Unit,
+    onSelect: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val listState = rememberLazyListState()
     val currentItem = remember { FocusRequester() }
-    val currentIndex = remember(channels, currentId) { channels.indexOfFirst { it.id == currentId } }
+    val currentIndex = remember(entries, currentId) { entries.indexOfFirst { it.id == currentId } }
 
-    LaunchedEffect(channels, currentIndex) {
+    LaunchedEffect(entries, currentIndex) {
         if (currentIndex >= 0) {
             listState.scrollToItem((currentIndex - 2).coerceAtLeast(0))
             withFrameNanos { }
@@ -598,7 +690,7 @@ private fun ChannelOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = stringResource(R.string.player_channel_list),
+                        text = title,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
@@ -613,15 +705,13 @@ private fun ChannelOverlay(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     itemsIndexed(
-                        items = channels,
-                        key = { _, channel -> channel.id },
-                    ) { index, channel ->
-                        ChannelRow(
-                            stream = channel,
-                            program = null,
-                            onClick = { onSelect(channel) },
-                            highlighted = channel.id == currentId,
-                            showProgress = false,
+                        items = entries,
+                        key = { _, entry -> entry.id },
+                    ) { index, entry ->
+                        PickerRow(
+                            entry = entry,
+                            highlighted = entry.id == currentId,
+                            onClick = { onSelect(entry.id) },
                             modifier = if (index == currentIndex) {
                                 Modifier.focusRequester(currentItem)
                             } else {
@@ -634,6 +724,64 @@ private fun ChannelOverlay(
         }
     }
 }
+
+/** One row of the player picker, whatever it is listing. */
+@Composable
+private fun PickerRow(
+    entry: PickerEntry,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
+            .clip(shape)
+            .background(
+                if (highlighted) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        ChannelLogo(url = entry.logoUrl, contentDescription = null)
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (entry.subtitle != null) {
+                Text(
+                    text = entry.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+/** A row of the player picker: a channel or an episode, already formatted. */
+private data class PickerEntry(
+    val id: Long,
+    val title: String,
+    val subtitle: String?,
+    val logoUrl: String?,
+)
 
 private fun com.iptvplayer.core.player.AspectRatioMode.labelRes(): Int = when (this) {
     com.iptvplayer.core.player.AspectRatioMode.Fit -> R.string.player_aspect_fit

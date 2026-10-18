@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -89,8 +90,7 @@ class IptvPlayer(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val stream = currentStream
-            if (stream != null && attemptIndex < attempts.size - 1) {
+            if (current != null && attemptIndex < attempts.size - 1) {
                 // The stream is probably not what the URL suggested: try the next
                 // container before giving up.
                 attemptIndex++
@@ -122,13 +122,19 @@ class IptvPlayer(
             player.addListener(playerListener)
         }
 
-    private var currentStream: Stream? = null
+    private var current: Playable? = null
     private var attempts: List<String?> = emptyList()
     private var attemptIndex = 0
 
-    fun play(stream: Stream, mimeHint: String? = null) {
-        currentStream = stream
-        attempts = mimeHint?.let { listOf(it) } ?: attemptsFor(stream)
+    fun play(stream: Stream, mimeHint: String? = null) = play(stream.streamUrl, stream.kind, mimeHint)
+
+    /**
+     * Same as [play] for callers that only hold the pieces: a series episode is
+     * not a stream, it is its own row in the database.
+     */
+    fun play(url: String, kind: StreamKind, mimeHint: String? = null) {
+        current = Playable(url, kind)
+        attempts = mimeHint?.let { listOf(it) } ?: attemptsFor(url, kind)
         attemptIndex = 0
         prepare(attempts.first())
     }
@@ -139,13 +145,13 @@ class IptvPlayer(
 
     /** Manual retry from the error overlay, restarting the whole ladder. */
     fun retry() {
-        val stream = currentStream ?: return
+        val source = current ?: return
         attemptIndex = 0
-        prepare(attempts.firstOrNull() ?: attemptsFor(stream).first())
+        prepare(attempts.firstOrNull() ?: attemptsFor(source.url, source.kind).first())
     }
 
     fun retryNextSource() {
-        val stream = currentStream ?: return
+        if (current == null) return
         if (attemptIndex < attempts.size - 1) {
             attemptIndex++
             prepare(attempts[attemptIndex])
@@ -161,7 +167,7 @@ class IptvPlayer(
     }
 
     private fun prepare(mimeHint: String?) {
-        val stream = currentStream ?: return
+        val source = current ?: return
         _state.update {
             it.copy(
                 status = PlaybackStatus.Buffering,
@@ -170,7 +176,7 @@ class IptvPlayer(
             )
         }
         val item = MediaItem.Builder()
-            .setUri(stream.streamUrl)
+            .setUri(source.url)
             .apply { if (mimeHint != null) setMimeType(mimeHint) }
             .build()
         exoPlayer.setMediaItem(item)
@@ -182,9 +188,9 @@ class IptvPlayer(
      * First guess comes from the URL extension; the rest are the other ways the
      * same stream is commonly served.
      */
-    private fun attemptsFor(stream: Stream): List<String?> {
-        val path = stream.streamUrl.substringBefore('?').lowercase()
-        val isMovie = stream.kind != com.iptvplayer.core.data.model.StreamKind.LIVE
+    private fun attemptsFor(url: String, kind: StreamKind): List<String?> {
+        val path = url.substringBefore('?').lowercase()
+        val isMovie = kind != StreamKind.LIVE
         return when {
             path.endsWith(".m3u8") -> listOf(MimeTypes.APPLICATION_M3U8, MimeTypes.VIDEO_MP2T)
             path.endsWith(".ts") -> listOf(MimeTypes.VIDEO_MP2T, MimeTypes.APPLICATION_M3U8)
@@ -192,6 +198,9 @@ class IptvPlayer(
             else -> listOf(null, MimeTypes.VIDEO_MP2T, MimeTypes.APPLICATION_M3U8)
         }
     }
+
+    /** What the attempt ladder is currently walking: a URL and what kind it is. */
+    private data class Playable(val url: String, val kind: StreamKind)
 
     private fun buildTrackParameters(): TrackSelectionParameters {
         val preferredAudio = settings.preferredAudioLanguage
