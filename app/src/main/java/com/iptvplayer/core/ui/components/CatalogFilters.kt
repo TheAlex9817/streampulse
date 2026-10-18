@@ -1,0 +1,155 @@
+package com.iptvplayer.core.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.iptvplayer.core.data.model.Category
+import com.iptvplayer.core.data.model.Playlist
+import com.iptvplayer.core.ui.modifier.tvFocusable
+
+/**
+ * Category and playlist filters, shared by every browsing screen (live TV,
+ * movies, series).
+ *
+ * Televisions get a vertical column — it is the fastest way to move around with
+ * a remote — while phones get chips, which need no screen estate.
+ */
+
+@Composable
+fun CategoryRail(
+    categories: List<Category>,
+    selectedId: Long?,
+    allLabel: String,
+    onSelect: (Long?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        item(key = "all") {
+            CategoryRailItem(
+                label = allLabel,
+                selected = selectedId == null,
+                onClick = { onSelect(null) },
+            )
+        }
+        items(categories, key = { it.id }) { category ->
+            CategoryRailItem(
+                label = category.name,
+                selected = category.id == selectedId,
+                onClick = { onSelect(category.id) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CategoryRailItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Text(
+        text = label,
+        style = MaterialTheme.typography.titleSmall,
+        color = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
+            .clip(shape)
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    )
+}
+
+@Composable
+fun CategoryChips(
+    categories: List<Category>,
+    selectedId: Long?,
+    allLabel: String,
+    onSelect: (Long?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "all") {
+            FilterChip(
+                selected = selectedId == null,
+                onClick = { onSelect(null) },
+                label = { Text(allLabel) },
+            )
+        }
+        items(categories, key = { it.id }) { category ->
+            FilterChip(
+                selected = category.id == selectedId,
+                onClick = { onSelect(category.id) },
+                label = { Text(category.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            )
+        }
+    }
+}
+
+/** Only shown when a second playlist exists: with one playlist the filter is noise. */
+@Composable
+fun PlaylistChips(
+    playlists: List<Playlist>,
+    selectedId: Long?,
+    allLabel: String,
+    onSelect: (Long?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "all") {
+            FilterChip(
+                selected = selectedId == null,
+                onClick = { onSelect(null) },
+                label = { Text(allLabel) },
+            )
+        }
+        items(playlists, key = { it.id }) { playlist ->
+            FilterChip(
+                selected = playlist.id == selectedId,
+                onClick = { onSelect(playlist.id) },
+                label = { Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            )
+        }
+    }
+}

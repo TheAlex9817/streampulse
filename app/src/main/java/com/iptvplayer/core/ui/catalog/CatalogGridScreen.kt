@@ -1,0 +1,183 @@
+package com.iptvplayer.core.ui.catalog
+
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
+import com.iptvplayer.R
+import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.ui.components.CategoryChips
+import com.iptvplayer.core.ui.components.CategoryRail
+import com.iptvplayer.core.ui.components.EmptyState
+import com.iptvplayer.core.ui.components.ErrorState
+import com.iptvplayer.core.ui.components.LoadingBox
+import com.iptvplayer.core.ui.components.PlaylistChips
+import com.iptvplayer.core.ui.components.PosterCard
+import com.iptvplayer.core.ui.theme.LocalIsTv
+
+/**
+ * Browsing screen for a poster catalogue (movies, series).
+ *
+ * It is shared by both features because they only differ in wording, artwork and
+ * what a click does. Televisions get a category column, phones get chips.
+ */
+@Composable
+fun CatalogGridScreen(
+    viewModel: CatalogBrowserViewModel,
+    emptyIcon: ImageVector,
+    @StringRes emptyTitle: Int,
+    @StringRes emptyBody: Int,
+    @StringRes allCategoriesLabel: Int,
+    onAddPlaylist: () -> Unit,
+    onOpen: (Stream, Long?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isTv = LocalIsTv.current
+    val playlists by viewModel.playlistList.collectAsStateWithLifecycle()
+    val categories by viewModel.categories.collectAsStateWithLifecycle()
+    val filters by viewModel.filters.collectAsStateWithLifecycle()
+    val count by viewModel.itemCount.collectAsStateWithLifecycle()
+    val paged = viewModel.items.collectAsLazyPagingItems()
+
+    val open: (Stream) -> Unit = { stream -> onOpen(stream, filters.categoryId) }
+    val allCategories = stringResource(allCategoriesLabel)
+
+    when {
+        count == null -> LoadingBox(modifier)
+
+        playlists.isEmpty() -> EmptyState(
+            title = stringResource(R.string.state_no_playlist_title),
+            message = stringResource(R.string.state_no_playlist_body),
+            icon = emptyIcon,
+            actionLabel = stringResource(R.string.action_add_playlist),
+            onAction = onAddPlaylist,
+            modifier = modifier,
+        )
+
+        count == 0 -> EmptyState(
+            title = stringResource(emptyTitle),
+            message = stringResource(emptyBody),
+            icon = emptyIcon,
+            modifier = modifier,
+        )
+
+        isTv -> Row(modifier = modifier.fillMaxSize()) {
+            CategoryRail(
+                categories = categories,
+                selectedId = filters.categoryId,
+                allLabel = allCategories,
+                onSelect = viewModel::selectCategory,
+                modifier = Modifier
+                    .width(RAIL_WIDTH)
+                    .fillMaxHeight(),
+            )
+            VerticalDivider()
+            Column(modifier = Modifier.weight(1f)) {
+                if (playlists.size > 1) {
+                    PlaylistChips(
+                        playlists = playlists,
+                        selectedId = filters.playlistId,
+                        allLabel = stringResource(R.string.live_all_playlists),
+                        onSelect = viewModel::selectPlaylist,
+                    )
+                }
+                PosterGrid(
+                    paged = paged,
+                    minCellWidth = TV_CELL_WIDTH,
+                    onOpen = open,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        else -> Column(modifier = modifier.fillMaxSize()) {
+            if (playlists.size > 1) {
+                PlaylistChips(
+                    playlists = playlists,
+                    selectedId = filters.playlistId,
+                    allLabel = stringResource(R.string.live_all_playlists),
+                    onSelect = viewModel::selectPlaylist,
+                )
+            }
+            CategoryChips(
+                categories = categories,
+                selectedId = filters.categoryId,
+                allLabel = allCategories,
+                onSelect = viewModel::selectCategory,
+            )
+            PosterGrid(
+                paged = paged,
+                minCellWidth = PHONE_CELL_WIDTH,
+                onOpen = open,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PosterGrid(
+    paged: LazyPagingItems<Stream>,
+    minCellWidth: Dp,
+    onOpen: (Stream) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val refresh = paged.loadState.refresh
+    when {
+        refresh is LoadState.Loading -> LoadingBox(modifier)
+
+        refresh is LoadState.Error -> ErrorState(
+            message = refresh.error.message ?: stringResource(R.string.state_error),
+            onRetry = { paged.retry() },
+            retryLabel = stringResource(R.string.action_retry),
+            modifier = modifier,
+        )
+
+        paged.itemCount == 0 -> EmptyState(
+            title = stringResource(R.string.state_empty),
+            modifier = modifier,
+        )
+
+        else -> LazyVerticalGrid(
+            columns = GridCells.Adaptive(minCellWidth),
+            modifier = modifier.fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(count = paged.itemCount, key = paged.itemKey { it.id }) { index ->
+                val stream = paged[index]
+                if (stream != null) {
+                    PosterCard(
+                        title = stream.displayName,
+                        posterUrl = stream.logoUrl,
+                        onClick = { onOpen(stream) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val RAIL_WIDTH = 240.dp
+private val TV_CELL_WIDTH = 176.dp
+private val PHONE_CELL_WIDTH = 132.dp

@@ -27,8 +27,15 @@ data class AddPlaylistUiState(
     val detected: PlaylistType? = null,
     val importing: Boolean = false,
     /** Set once the import succeeded; the screen switches to its confirmation view. */
-    val importedChannels: Int? = null,
+    val imported: ImportSummary? = null,
     val error: String? = null,
+)
+
+/** What one import brought in, shown on the confirmation panel. */
+data class ImportSummary(
+    val live: Int,
+    val movies: Int,
+    val series: Int,
 )
 
 @HiltViewModel
@@ -75,12 +82,19 @@ class AddPlaylistViewModel @Inject constructor(
                 )
             }
                 .onSuccess { id ->
-                    val imported = playlists.playlist(id)
+                    val playlist = playlists.playlist(id)
                     settings.setLastPlaylist(id)
                     // The guide is big: it is downloaded in the background.
                     syncScheduler.syncGuideNow(id)
                     _state.update {
-                        it.copy(importing = false, importedChannels = imported?.liveCount ?: 0)
+                        it.copy(
+                            importing = false,
+                            imported = ImportSummary(
+                                live = playlist?.liveCount ?: 0,
+                                movies = playlist?.movieCount ?: 0,
+                                series = playlist?.seriesCount ?: 0,
+                            ),
+                        )
                     }
                 }
                 .onFailure { failure ->

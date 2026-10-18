@@ -6,12 +6,16 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.iptvplayer.R
 import kotlinx.serialization.Serializable
@@ -20,6 +24,12 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data object LiveRoute
+
+@Serializable
+data object MoviesRoute
+
+@Serializable
+data object SeriesRoute
 
 @Serializable
 data object GuideRoute
@@ -49,16 +59,42 @@ data class PlayerRoute(
     val categoryId: Long? = null,
 )
 
-/** Destinations that get an entry in the navigation bar / rail. */
+/**
+ * Playback of one episode of a series. Episodes are not streams: they are stored
+ * separately and only exist for providers that publish a series tree (Xtream),
+ * which is why they get their own route.
+ */
+@Serializable
+data class PlayerEpisodeRoute(
+    val episodeId: Long,
+)
+
+/** The episode list of one series: seasons, episodes and the play actions. */
+@Serializable
+data class SeriesDetailRoute(
+    val seriesId: Long,
+)
+
+/**
+ * Destinations that get an entry in the navigation bar / rail.
+ *
+ * [primary] marks the sections a viewer switches between while watching: they own
+ * the bottom bar on phones. The rest are configuration, and live one level up on
+ * phones (rail entries on TV, top bar actions otherwise) so the bar never has to
+ * squeeze seven items onto a phone screen.
+ */
 enum class TopLevelDestination(
     val route: Any,
     @StringRes val labelRes: Int,
     val icon: ImageVector,
     val selectedIcon: ImageVector,
+    val primary: Boolean = false,
 ) {
-    Live(LiveRoute, R.string.nav_live, Icons.Outlined.LiveTv, Icons.Filled.LiveTv),
-    Guide(GuideRoute, R.string.nav_guide, Icons.Outlined.DateRange, Icons.Filled.DateRange),
-    Search(SearchRoute, R.string.nav_search, Icons.Outlined.Search, Icons.Filled.Search),
+    Live(LiveRoute, R.string.nav_live, Icons.Outlined.LiveTv, Icons.Filled.LiveTv, primary = true),
+    Movies(MoviesRoute, R.string.nav_movies, Icons.Outlined.Movie, Icons.Filled.Movie, primary = true),
+    Series(SeriesRoute, R.string.nav_series, Icons.Outlined.VideoLibrary, Icons.Filled.VideoLibrary, primary = true),
+    Guide(GuideRoute, R.string.nav_guide, Icons.Outlined.DateRange, Icons.Filled.DateRange, primary = true),
+    Search(SearchRoute, R.string.nav_search, Icons.Outlined.Search, Icons.Filled.Search, primary = true),
     Playlists(
         PlaylistsRoute,
         R.string.nav_playlists,

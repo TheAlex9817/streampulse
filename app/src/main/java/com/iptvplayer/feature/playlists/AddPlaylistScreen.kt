@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -39,9 +40,10 @@ fun AddPlaylistScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    if (state.importedChannels != null) {
+    val summary = state.imported
+    if (summary != null) {
         ImportedPanel(
-            channels = state.importedChannels ?: 0,
+            summary = summary,
             onDone = onFinished,
             modifier = modifier,
         )
@@ -170,7 +172,7 @@ fun AddPlaylistScreen(
 
 @Composable
 private fun ImportedPanel(
-    channels: Int,
+    summary: ImportSummary,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -187,11 +189,45 @@ private fun ImportedPanel(
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = stringResource(R.string.add_playlist_done_body, channels),
+            text = pluralStringResource(
+                R.plurals.playlist_channels_imported,
+                summary.live,
+                summary.live,
+            ),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp),
         )
+        // Movies and series are optional: a live-only playlist has none, and a
+        // zero line would only add noise.
+        val extras = buildList {
+            if (summary.movies > 0) {
+                add(
+                    pluralStringResource(
+                        R.plurals.playlist_movies_imported,
+                        summary.movies,
+                        summary.movies,
+                    ),
+                )
+            }
+            if (summary.series > 0) {
+                add(
+                    pluralStringResource(
+                        R.plurals.playlist_series_imported,
+                        summary.series,
+                        summary.series,
+                    ),
+                )
+            }
+        }
+        if (extras.isNotEmpty()) {
+            Text(
+                text = extras.joinToString("  ·  "),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
         Button(
             onClick = onDone,
             modifier = Modifier.padding(top = 24.dp),

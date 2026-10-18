@@ -4,17 +4,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -22,6 +28,7 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.iptvplayer.R
 import com.iptvplayer.core.ui.theme.LocalIsTv
 
 /** Above this width the navigation bar becomes a side rail. */
@@ -33,6 +40,10 @@ private const val RAIL_MIN_WIDTH_DP = 720
  * The layout is deliberately fixed (rail, then the nav host, then the bar) so the
  * navigation state survives when the chrome appears or disappears — notably when
  * the player takes over the whole screen.
+ *
+ * Phones only get the viewing sections in the bar; playlists and settings are
+ * configuration, so they move to the top bar instead of squeezing seven items
+ * onto a phone screen. Televisions get everything in the rail.
  */
 @Composable
 fun AppShell(modifier: Modifier = Modifier) {
@@ -40,7 +51,7 @@ fun AppShell(modifier: Modifier = Modifier) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val useRail = LocalIsTv.current || LocalConfiguration.current.screenWidthDp >= RAIL_MIN_WIDTH_DP
-    val inPlayer = currentDestination?.hasRoute(PlayerRoute::class) == true
+    val inPlayer = currentDestination.isPlayer()
 
     val onSelect: (TopLevelDestination) -> Unit = { destination ->
         navController.navigateTopLevel(destination)
@@ -53,17 +64,25 @@ fun AppShell(modifier: Modifier = Modifier) {
     ) {
         if (useRail && !inPlayer) {
             AppNavigationRail(
+                destinations = TopLevelDestination.entries,
                 currentDestination = currentDestination,
                 onSelect = onSelect,
             )
         }
         Column(modifier = Modifier.weight(1f)) {
+            if (!useRail && !inPlayer) {
+                AppTopBar(
+                    currentDestination = currentDestination,
+                    onSelect = onSelect,
+                )
+            }
             AppNavHost(
                 navController = navController,
                 modifier = Modifier.weight(1f),
             )
             if (!useRail && !inPlayer) {
                 AppNavigationBar(
+                    destinations = TopLevelDestination.entries.filter { it.primary },
                     currentDestination = currentDestination,
                     onSelect = onSelect,
                 )
@@ -72,13 +91,52 @@ fun AppShell(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Phone header: the section being viewed, plus the configuration screens that do
+ * not fit in the bottom bar.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppTopBar(
+    currentDestination: NavDestination?,
+    onSelect: (TopLevelDestination) -> Unit,
+) {
+    val section = TopLevelDestination.entries.firstOrNull { currentDestination.isOn(it) }
+    TopAppBar(
+        title = {
+            Text(
+                text = section?.let { stringResource(it.labelRes) } ?: stringResource(R.string.app_name),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        actions = {
+            TopLevelDestination.entries.filterNot { it.primary }.forEach { destination ->
+                val selected = currentDestination.isOn(destination)
+                IconButton(onClick = { onSelect(destination) }) {
+                    Icon(
+                        imageVector = if (selected) destination.selectedIcon else destination.icon,
+                        contentDescription = stringResource(destination.labelRes),
+                        tint = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            LocalContentColor.current
+                        },
+                    )
+                }
+            }
+        },
+    )
+}
+
 @Composable
 private fun AppNavigationRail(
+    destinations: List<TopLevelDestination>,
     currentDestination: NavDestination?,
     onSelect: (TopLevelDestination) -> Unit,
 ) {
     NavigationRail {
-        TopLevelDestination.entries.forEach { destination ->
+        destinations.forEach { destination ->
             val selected = currentDestination.isOn(destination)
             NavigationRailItem(
                 selected = selected,
@@ -98,11 +156,12 @@ private fun AppNavigationRail(
 
 @Composable
 private fun AppNavigationBar(
+    destinations: List<TopLevelDestination>,
     currentDestination: NavDestination?,
     onSelect: (TopLevelDestination) -> Unit,
 ) {
     NavigationBar {
-        TopLevelDestination.entries.forEach { destination ->
+        destinations.forEach { destination ->
             val selected = currentDestination.isOn(destination)
             NavigationBarItem(
                 selected = selected,
@@ -130,3 +189,7 @@ private fun NavHostController.navigateTopLevel(destination: TopLevelDestination)
 
 private fun NavDestination?.isOn(destination: TopLevelDestination): Boolean =
     this?.hierarchy?.any { it.hasRoute(destination.route::class) } == true
+
+/** Both playback routes take over the screen: live channels and series episodes. */
+private fun NavDestination?.isPlayer(): Boolean =
+    this?.hasRoute(PlayerRoute::class) == true || this?.hasRoute(PlayerEpisodeRoute::class) == true

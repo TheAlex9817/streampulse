@@ -7,10 +7,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import com.iptvplayer.feature.guide.GuideScreen
 import com.iptvplayer.feature.live.LiveTvScreen
+import com.iptvplayer.feature.movies.MoviesScreen
 import com.iptvplayer.feature.player.PlayerScreen
 import com.iptvplayer.feature.playlists.AddPlaylistScreen
 import com.iptvplayer.feature.playlists.PlaylistsScreen
 import com.iptvplayer.feature.search.SearchScreen
+import com.iptvplayer.feature.series.SeriesDetailScreen
+import com.iptvplayer.feature.series.SeriesScreen
 import com.iptvplayer.feature.settings.SettingsScreen
 
 @Composable
@@ -29,6 +32,30 @@ fun AppNavHost(
                     navController.navigate(PlayerRoute(stream.id, categoryId))
                 },
                 onAddPlaylist = { navController.navigate(AddPlaylistRoute) },
+            )
+        }
+
+        composable<MoviesRoute> {
+            MoviesScreen(
+                onOpenStream = { stream, categoryId ->
+                    navController.navigate(PlayerRoute(stream.id, categoryId))
+                },
+                onAddPlaylist = { navController.navigate(AddPlaylistRoute) },
+            )
+        }
+
+        composable<SeriesRoute> {
+            SeriesScreen(
+                onOpenSeries = { series -> navController.navigate(SeriesDetailRoute(series.id)) },
+                onAddPlaylist = { navController.navigate(AddPlaylistRoute) },
+            )
+        }
+
+        composable<SeriesDetailRoute> {
+            SeriesDetailScreen(
+                onPlayEpisode = { episode -> navController.navigate(PlayerEpisodeRoute(episode.id)) },
+                onPlayStream = { stream -> navController.navigate(PlayerRoute(stream.id)) },
+                onBack = { navController.popBackStack() },
             )
         }
 
@@ -64,6 +91,10 @@ fun AppNavHost(
         }
 
         composable<PlayerRoute> {
+            PlayerScreen(onBack = { navController.popBackStack() })
+        }
+
+        composable<PlayerEpisodeRoute> {
             PlayerScreen(onBack = { navController.popBackStack() })
         }
     }
