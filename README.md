@@ -43,6 +43,8 @@ XMLTV address field.
 | EPG mapping | When a channel's tvg-id does not match the guide, tap the edit icon on its row to bind it to one of the XMLTV ids present in the imported guide; clear the mapping any time. The now/next label refreshes immediately. |
 | Search | Channels, movies and series by name, plus programmes via an SQL JOIN; a programme hit opens the channel at that point, a movie plays and a series opens its detail. |
 | Favourites | Star channels, movies and series; the star survives a playlist refresh (keyed by uid). A “Favourites” chip filters any browse screen to starred items only. |
+| Reminders | Set a reminder on a guide programme from its dialog; it fires a notification a few minutes before it starts. Upcoming reminders are listed in Settings with cancel. |
+| Backup & restore | Export playlists, profiles and settings to a JSON file (Storage Access Framework); import restores them. |
 | Stalker portals | Stalker / Ministra / MAG portals supported (MAC-based auth, live channels imported). |
 | Background sync | WorkManager: periodic playlist refresh, periodic EPG sync, one-off refresh from the UI, and a stale-data refresh when the app starts. |
 | Settings | Theme (dark/light/system), hardware decoding, buffer size, audio language, User-Agent, Xtream output format (TS/HLS), refresh interval, EPG days. |
@@ -50,7 +52,7 @@ XMLTV address field.
 
 ## Not in this slice
 
-Planned next, in rough order: backup/restore, Chromecast and VPN.
+Planned next, in rough order: Chromecast and VPN.
 Local playlist **files** are also out: the add-playlist screen accepts links
 (`http`/`https`) only. Full DVR (rewind hours) and proper container muxing are
 also out for now.
