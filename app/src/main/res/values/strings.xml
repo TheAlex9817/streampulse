@@ -220,6 +220,9 @@
     <string name="settings_reminders_empty">No reminders set.</string>
     <string name="settings_recordings">Recordings</string>
     <string name="settings_recordings_empty">No recordings yet.</string>
+    <string name="settings_backup">Backup &amp; restore</string>
+    <string name="settings_backup_export">Export</string>
+    <string name="settings_backup_import">Import</string>
     <string name="settings_maintenance">Maintenance</string>
     <string name="settings_refresh_now">Refresh all playlists</string>
     <string name="settings_sync_guide_now">Sync the guide now</string>

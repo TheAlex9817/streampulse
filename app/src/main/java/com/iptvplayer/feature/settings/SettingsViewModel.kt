@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.iptvplayer.core.data.prefs.AppSettings
 import com.iptvplayer.core.data.prefs.OutputFormat
+import com.iptvplayer.core.data.backup.BackupManager
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.prefs.ThemeMode
 import com.iptvplayer.core.data.repo.ReminderRepository
@@ -22,6 +23,7 @@ class SettingsViewModel @Inject constructor(
     private val syncScheduler: SyncScheduler,
     private val reminderRepo: ReminderRepository,
     private val recording: RecordingManager,
+    private val backup: BackupManager,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsRepository.settings
@@ -40,6 +42,10 @@ class SettingsViewModel @Inject constructor(
     fun deleteRecording(file: java.io.File) {
         recording.delete(file)
     }
+
+    suspend fun exportBackup(): String = backup.export()
+
+    suspend fun importBackup(raw: String) = backup.import(raw)
 
     fun cancelReminder(id: Long) {
         viewModelScope.launch { reminderRepo.cancel(id) }
