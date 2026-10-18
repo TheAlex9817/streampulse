@@ -17,11 +17,19 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,9 +59,27 @@ fun PosterCard(
     onToggleFavourite: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(16.dp)
+    // Parallax: a subtle 3D tilt while the card holds focus, Apple TV style.
+    var focused by remember { mutableStateOf(false) }
+    val rotationX by animateFloatAsState(
+        targetValue = if (focused) -4f else 0f,
+        animationSpec = tween(200),
+        label = "parallaxX",
+    )
+    val rotationY by animateFloatAsState(
+        targetValue = if (focused) 4f else 0f,
+        animationSpec = tween(200),
+        label = "parallaxY",
+    )
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                this.rotationX = rotationX
+                this.rotationY = rotationY
+                cameraDistance = 12f * density
+            }
+            .onFocusChanged { focused = it.isFocused }
             .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
             .clip(shape)
             .clickable(onClick = onClick)
