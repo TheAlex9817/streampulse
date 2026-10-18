@@ -11,7 +11,11 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.database.StandaloneDatabaseProvider
+import java.io.File
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -47,11 +51,9 @@ import java.util.Locale
 class IptvPlayer(
     private val context: Context,
     private val httpClient: OkHttpClient,
-    private val cache: Cache,
     private val userAgent: String,
     private val settings: AppSettings,
 ) {
-
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
@@ -115,7 +117,13 @@ class IptvPlayer(
         .setMediaSourceFactory(
             DefaultMediaSourceFactory(
                 CacheDataSource.Factory().apply {
-                    setCache(cache!!)
+                    setCache(
+                        SimpleCache(
+                            File(context.cacheDir, "exoplayer"),
+                            LeastRecentlyUsedCacheEvictor(100L * 1024 * 1024),
+                            StandaloneDatabaseProvider(context),
+                        ),
+                    )
                     setUpstreamDataSourceFactory(
                         OkHttpDataSource.Factory(httpClient)
                             .setDefaultRequestProperties(mapOf("User-Agent" to userAgent)),
