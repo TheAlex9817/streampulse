@@ -189,9 +189,10 @@ fun SearchScreen(
 
 @Composable
 private fun SectionHeader(title: String) {
+    val isTv = com.iptvplayer.core.ui.theme.LocalIsTv.current
     Text(
         text = title,
-        style = MaterialTheme.typography.titleSmall,
+        style = if (isTv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
     )

@@ -36,6 +36,8 @@ fun Modifier.tvFocusable(
         .graphicsLayer {
             scaleX = currentScale
             scaleY = currentScale
+            shadowElevation = if (focused) 16f else 0f
+            cameraDistance = 12f * density
         }
         .then(
             if (borderColor == Color.Unspecified) {
