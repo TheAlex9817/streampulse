@@ -170,6 +170,7 @@
         <item quantity="other">%1$d series</item>
     </plurals>
     <string name="add_playlist_hint">Paste the link your provider gave you: an M3U file or a portal address with your username and password.</string>
+    <string name="add_playlist_pick_file">Or pick an M3U file from storage</string>
 
     <!-- Settings -->
     <!-- Profiles -->

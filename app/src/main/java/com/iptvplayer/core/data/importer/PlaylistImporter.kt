@@ -11,6 +11,7 @@ import com.iptvplayer.core.data.parser.M3uEntry
 import com.iptvplayer.core.data.parser.M3uParser
 import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.SettingsRepository
+import dagger.hilt.android.qualifiers.ApplicationContext
 import com.iptvplayer.core.data.remote.HttpDownloads
 import com.iptvplayer.core.data.remote.XtreamCategory
 import com.iptvplayer.core.data.remote.StalkerClient
@@ -41,6 +42,7 @@ data class ImportResult(
  */
 @Singleton
 class PlaylistImporter @Inject constructor(
+    @ApplicationContext private val context: android.content.Context,
     private val db: AppDatabase,
     private val downloads: HttpDownloads,
     private val m3uParser: M3uParser,
@@ -132,8 +134,15 @@ class PlaylistImporter @Inject constructor(
 
     private suspend fun importM3u(playlist: Playlist): ImportResult {
         val entries = ArrayList<M3uEntry>(1024)
-        val header = downloads.open(playlist.url, referrer = null) { input ->
-            m3uParser.parse(input) { entries += it }
+        val header = if (playlist.url.startsWith("content://", ignoreCase = true)) {
+            val uri = android.net.Uri.parse(playlist.url)
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                m3uParser.parse(input) { entries += it }
+            } ?: throw IOException("Could not open the selected file")
+        } else {
+            downloads.open(playlist.url, referrer = null) { input ->
+                m3uParser.parse(input) { entries += it }
+            }
         }
         val byKind = entries.groupBy { it.kind }
         val liveCount = importEntries(playlist.id, StreamKind.LIVE, byKind[StreamKind.LIVE].orEmpty())
