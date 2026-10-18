@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -32,6 +35,7 @@ import com.iptvplayer.core.ui.components.CategoryRail
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
 import com.iptvplayer.core.ui.components.FavouritesFilterChip
+import com.iptvplayer.core.ui.components.HeroBanner
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.components.PlaylistChips
 import com.iptvplayer.core.ui.theme.LocalIsTv
@@ -84,6 +88,11 @@ fun LiveTvScreen(
         )
     }
 
+    // Featured channel hero on TV: the first channel of the current list with
+    // its now-playing programme. Phones skip it — the channel list is the point.
+    val featured = if (isTv) channels.peek(0) else null
+    val featuredProgram = featured?.nowPlayingIn(nowPlaying)
+
     when {
         channelCount == null -> LoadingBox(modifier)
 
@@ -102,7 +111,19 @@ fun LiveTvScreen(
             modifier = modifier,
         )
 
-        isTv -> Row(modifier = modifier.fillMaxSize()) {
+        isTv -> Column(modifier = modifier.fillMaxSize()) {
+            if (featured != null) {
+                HeroBanner(
+                    stream = featured,
+                    subtitle = featuredProgram?.title,
+                    onPlay = { openChannel(featured) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
             CategoryRail(
                 categories = categories,
                 selectedId = filters.categoryId,
@@ -137,6 +158,7 @@ fun LiveTvScreen(
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
         }
 
         else -> Column(modifier = modifier.fillMaxSize()) {

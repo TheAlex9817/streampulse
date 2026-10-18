@@ -47,6 +47,7 @@ fun HeroBanner(
     stream: Stream,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
 ) {
     Box(
         modifier = modifier
@@ -102,6 +103,15 @@ fun HeroBanner(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Button(onClick = onPlay) {
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
