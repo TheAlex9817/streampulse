@@ -116,19 +116,8 @@ class IptvPlayer(
         .setTrackSelector(trackSelector)
         .setMediaSourceFactory(
             DefaultMediaSourceFactory(
-                CacheDataSource.Factory().apply {
-                    setCache(
-                        SimpleCache(
-                            File(context.cacheDir, "exoplayer"),
-                            LeastRecentlyUsedCacheEvictor(100L * 1024 * 1024),
-                            StandaloneDatabaseProvider(context),
-                        ),
-                    )
-                    setUpstreamDataSourceFactory(
-                        OkHttpDataSource.Factory(httpClient)
-                            .setDefaultRequestProperties(mapOf("User-Agent" to userAgent)),
-                    )
-                },
+                OkHttpDataSource.Factory(httpClient)
+                    .setDefaultRequestProperties(mapOf("User-Agent" to userAgent)),
             ),
         )
         .setLoadControl(loadControl())

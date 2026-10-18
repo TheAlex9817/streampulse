@@ -20,7 +20,6 @@ import javax.inject.Singleton
 class IptvPlayerFactory @Inject constructor(
     @ApplicationContext private val context: Context,
     @PlaybackClient private val httpClient: OkHttpClient,
-    private val cache: Cache,
     private val userAgentHolder: UserAgentHolder,
     private val settingsRepository: SettingsRepository,
 ) {
@@ -30,7 +29,6 @@ class IptvPlayerFactory @Inject constructor(
         return IptvPlayer(
             context = context,
             httpClient = httpClient,
-            cache = cache,
             userAgent = userAgentHolder.effective(),
             settings = settings,
         )
