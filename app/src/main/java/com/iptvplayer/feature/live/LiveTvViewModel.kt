@@ -85,6 +85,19 @@ class LiveTvViewModel @Inject constructor(
         _filters.update { it.copy(categoryId = id) }
     }
 
+    /** Replaces the XMLTV id a channel is matched against (manual EPG mapping). */
+    fun mapEpg(streamId: Long, epgKey: String?) {
+        viewModelScope.launch { catalog.setEpgKey(streamId, epgKey) }
+    }
+
+    /** Distinct XMLTV channel ids present in the imported guide of a playlist. */
+    suspend fun availableEpgChannels(playlistId: Long): List<String> =
+        epg.availableChannels(playlistId)
+
+    /** The programme on air right now for one XMLTV channel id, if any. */
+    suspend fun currentProgram(playlistId: Long, xmltvChannelId: String): com.iptvplayer.core.data.model.EpgProgram? =
+        epg.currentProgram(playlistId, xmltvChannelId)
+
     private companion object {
         const val SUBSCRIPTION_TIMEOUT = 5_000L
     }

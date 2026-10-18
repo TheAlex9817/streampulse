@@ -54,6 +54,7 @@ class CatalogRepository @Inject constructor(
     ): Int = db.catalogDao().countStreams(kind, playlistId, categoryId, query.trim())
 
     suspend fun channel(id: Long): Stream? = db.catalogDao().streamById(id)
+    suspend fun setEpgKey(streamId: Long, epgKey: String?) = db.catalogDao().setEpgKey(streamId, epgKey)
 
     suspend fun channelsOf(playlistId: Long, kind: StreamKind = StreamKind.LIVE): List<Stream> =
         db.catalogDao().streamsOfPlaylist(playlistId, kind)

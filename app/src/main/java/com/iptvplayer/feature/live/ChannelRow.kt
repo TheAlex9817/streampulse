@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,6 +48,7 @@ fun ChannelRow(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
     showProgress: Boolean = true,
+    onMapEpg: ((Stream) -> Unit)? = null,
 ) = ChannelRow(
     name = stream.displayName,
     logoUrl = stream.logoUrl,
@@ -55,6 +58,7 @@ fun ChannelRow(
     modifier = modifier,
     highlighted = highlighted,
     showProgress = showProgress,
+    onMapEpg = onMapEpg?.let { cb -> { cb(stream) } },
 )
 
 /**
@@ -71,6 +75,7 @@ fun ChannelRow(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
     showProgress: Boolean = true,
+    onMapEpg: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(12.dp)
     val now = System.currentTimeMillis()
@@ -121,6 +126,22 @@ fun ChannelRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
                 )
+            }
+            if (onMapEpg != null) {
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = onMapEpg,
+                    modifier = Modifier.tvFocusable(
+                        RoundedCornerShape(8.dp),
+                        borderColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = stringResource(R.string.epg_map_title),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         if (showProgress && program != null && program.progressAt(now) > 0f) {

@@ -87,6 +87,9 @@ interface CatalogDao {
     @Query("SELECT * FROM streams WHERE id = :id")
     suspend fun streamById(id: Long): Stream?
 
+    @Query("UPDATE streams SET epgKey = :epgKey WHERE id = :streamId")
+    suspend fun setEpgKey(streamId: Long, epgKey: String?)
+
     @Query("SELECT * FROM streams WHERE playlistId = :playlistId AND uid = :uid LIMIT 1")
     suspend fun streamByUid(playlistId: Long, uid: String): Stream?
 

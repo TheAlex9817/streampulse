@@ -12,6 +12,9 @@ import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -49,6 +52,34 @@ fun LiveTvScreen(
     val openChannel: (Stream) -> Unit = { stream -> onOpenStream(stream, filters.categoryId) }
     val allCategories = stringResource(R.string.live_all_categories)
     val allPlaylists = stringResource(R.string.live_all_playlists)
+
+    var mappingStream by remember { mutableStateOf<Stream?>(null) }
+    var availableChannels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var currentPrograms by remember { mutableStateOf<Map<String, com.iptvplayer.core.data.model.EpgProgram?>>(emptyMap()) }
+    androidx.compose.runtime.LaunchedEffect(mappingStream) {
+        val s = mappingStream
+        if (s != null) {
+            availableChannels = viewModel.availableEpgChannels(s.playlistId)
+            currentPrograms = availableChannels.associateWith { id ->
+                viewModel.currentProgram(s.playlistId, id)
+            }
+        } else {
+            availableChannels = emptyList()
+            currentPrograms = emptyMap()
+        }
+    }
+
+    if (mappingStream != null) {
+        val stream = mappingStream!!
+        EpgMappingDialog(
+            stream = stream,
+            availableChannels = availableChannels,
+            currentProgram = { id -> currentPrograms[id] },
+            onPick = { key -> viewModel.mapEpg(stream.id, key); mappingStream = null },
+            onClear = { viewModel.mapEpg(stream.id, null); mappingStream = null },
+            onDismiss = { mappingStream = null },
+        )
+    }
 
     when {
         channelCount == null -> LoadingBox(modifier)
@@ -92,6 +123,7 @@ fun LiveTvScreen(
                     items = channels,
                     nowPlaying = nowPlaying,
                     onChannelClick = openChannel,
+                    onMapEpg = { stream -> mappingStream = stream },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -116,6 +148,7 @@ fun LiveTvScreen(
                 items = channels,
                 nowPlaying = nowPlaying,
                 onChannelClick = openChannel,
+                onMapEpg = { stream -> mappingStream = stream },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -127,6 +160,7 @@ private fun ChannelList(
     items: LazyPagingItems<Stream>,
     nowPlaying: Map<String, EpgProgram>,
     onChannelClick: (Stream) -> Unit,
+    onMapEpg: (Stream) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val refresh = items.loadState.refresh
@@ -156,6 +190,7 @@ private fun ChannelList(
                         stream = stream,
                         program = stream.nowPlayingIn(nowPlaying),
                         onClick = { onChannelClick(stream) },
+                        onMapEpg = onMapEpg,
                     )
                 }
             }

@@ -93,6 +93,19 @@ interface EpgDao {
     @Query("SELECT COUNT(*) FROM epg_programs WHERE playlistId = :playlistId")
     suspend fun programCount(playlistId: Long): Int
 
+    @Query("SELECT DISTINCT xmltvChannelId FROM epg_programs WHERE playlistId = :playlistId ORDER BY xmltvChannelId ASC")
+    suspend fun distinctChannelIds(playlistId: Long): List<String>
+
+    @Query(
+        """
+        SELECT * FROM epg_programs
+        WHERE playlistId = :playlistId AND xmltvChannelId = :xmltvChannelId
+          AND startUtc <= :now AND endUtc > :now
+        LIMIT 1
+        """,
+    )
+    suspend fun currentProgram(playlistId: Long, xmltvChannelId: String, now: Long): EpgProgram?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPrograms(programs: List<EpgProgram>)
 

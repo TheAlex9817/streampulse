@@ -41,6 +41,11 @@
     <string name="live_all_categories">All channels</string>
     <string name="live_all_playlists">All playlists</string>
     <string name="live_no_guide">No programme information</string>
+    <string name="epg_map_title">Map EPG channel</string>
+    <string name="epg_map_body">Pick the guide channel that matches “%1$s”.</string>
+    <string name="epg_map_none">No guide imported for this playlist. Sync the guide first.</string>
+    <string name="epg_map_filter">Filter guide channels…</string>
+    <string name="epg_map_clear">Clear mapping</string>
 
     <!-- Movies -->
     <string name="movies_all_categories">All movies</string>

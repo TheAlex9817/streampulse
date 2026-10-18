@@ -69,6 +69,14 @@ class EpgRepository @Inject constructor(
     suspend fun hasGuide(playlistId: Long): Boolean =
         db.epgDao().epgChannelCount(playlistId, System.currentTimeMillis()) > 0
 
+    /** Distinct XMLTV channel ids present in the imported guide of a playlist. */
+    suspend fun availableChannels(playlistId: Long): List<String> =
+        db.epgDao().distinctChannelIds(playlistId)
+
+    /** The programme on air right now for one XMLTV channel id, if any. */
+    suspend fun currentProgram(playlistId: Long, xmltvChannelId: String): EpgProgram? =
+        db.epgDao().currentProgram(playlistId, xmltvChannelId, System.currentTimeMillis())
+
     private val ticker: Flow<Unit> = flow {
         while (true) {
             emit(Unit)
