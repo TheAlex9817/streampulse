@@ -47,13 +47,15 @@ XMLTV address field.
 | Chromecast | A Cast button in the player overlay (MediaRouteButton). Full CastPlayer switching needs a Chromecast device to verify. |
 | VPN | Settings shows whether a VPN is active. The app already works through VPNs. |
 | Stalker portals | Stalker / Ministra / MAG portals supported (MAC-based auth, live channels imported). |
+| Backup & restore | Export playlists, profiles and settings to a JSON file (Storage Access Framework); import restores them. |
+| Local files | M3U files can be picked from storage via the add-playlist screen. |
 | Background sync | WorkManager: periodic playlist refresh, periodic EPG sync, one-off refresh from the UI, and a stale-data refresh when the app starts. |
 | Settings | Theme (dark/light/system), hardware decoding, buffer size, audio language, User-Agent, Xtream output format (TS/HLS), refresh interval, EPG days. |
 | Android TV | Leanback launcher entry plus banner, focus-driven D-pad navigation, navigation rail instead of a bottom bar. |
 
 ## Not in this slice
 
-Planned next, in rough order: local playlist files.
+Planned next: full CastPlayer switching needs a Chromecast device to verify. Full DVR (rewind hours) and proper container muxing are also out for now.
 Local playlist **files** are also out: the add-playlist screen accepts links
 (`http`/`https`) only. Full DVR (rewind hours) and proper container muxing are
 also out for now.
