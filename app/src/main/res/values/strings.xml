@@ -169,6 +169,21 @@
     <string name="add_playlist_hint">Paste the link your provider gave you: an M3U file or a portal address with your username and password.</string>
 
     <!-- Settings -->
+    <!-- Profiles -->
+    <string name="settings_profiles">Profiles</string>
+    <string name="settings_profiles_open">Manage profiles</string>
+    <string name="settings_parental_pin">Parental PIN</string>
+    <string name="settings_parental_pin_value">PIN (4 digits, leave empty to disable)</string>
+    <string name="profiles_title">Profiles</string>
+    <string name="profiles_add">Add profile</string>
+    <string name="profiles_name">Name</string>
+    <string name="profiles_pin">PIN (4 digits, optional)</string>
+    <string name="profiles_default">Default profile</string>
+    <string name="profiles_pin_set">PIN set</string>
+    <string name="profiles_no_pin">No PIN</string>
+    <string name="profiles_set_default">Set default</string>
+    <string name="profiles_set_pin">Set PIN</string>
+
     <string name="settings_appearance">Appearance</string>
     <string name="settings_theme">Theme</string>
     <string name="settings_theme_dark">Dark</string>

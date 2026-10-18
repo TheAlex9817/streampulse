@@ -32,6 +32,8 @@ class SettingsRepository @Inject constructor(
             keepEpgHistoryHours = (prefs[KEY_EPG_HISTORY] ?: 12).coerceIn(0, 48),
             preferredAudioLanguage = prefs[KEY_AUDIO_LANGUAGE].orEmpty(),
             lastPlaylistId = prefs[KEY_LAST_PLAYLIST]?.takeIf { it > 0 },
+            activeProfileId = prefs[KEY_ACTIVE_PROFILE]?.takeIf { it > 0 },
+            parentalPin = prefs[KEY_PARENTAL_PIN]?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -61,6 +63,10 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setLastPlaylist(id: Long?) = put(KEY_LAST_PLAYLIST, id ?: 0L)
 
+    suspend fun setActiveProfile(id: Long?) = put(KEY_ACTIVE_PROFILE, id ?: 0L)
+
+    suspend fun setParentalPin(pin: String?) = put(KEY_PARENTAL_PIN, pin.orEmpty())
+
     private suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         dataStore.edit { it[key] = value }
     }
@@ -87,5 +93,7 @@ class SettingsRepository @Inject constructor(
         private val KEY_EPG_HISTORY = intPreferencesKey("keep_epg_history_hours")
         private val KEY_AUDIO_LANGUAGE = stringPreferencesKey("audio_language")
         private val KEY_LAST_PLAYLIST = longPreferencesKey("last_playlist_id")
+        private val KEY_ACTIVE_PROFILE = longPreferencesKey("active_profile_id")
+        private val KEY_PARENTAL_PIN = stringPreferencesKey("parental_pin")
     }
 }

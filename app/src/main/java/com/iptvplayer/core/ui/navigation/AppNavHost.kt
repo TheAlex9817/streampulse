@@ -11,6 +11,7 @@ import com.iptvplayer.feature.movies.MoviesScreen
 import com.iptvplayer.feature.player.PlayerScreen
 import com.iptvplayer.feature.playlists.AddPlaylistScreen
 import com.iptvplayer.feature.playlists.PlaylistsScreen
+import com.iptvplayer.feature.profiles.ProfilePickerScreen
 import com.iptvplayer.feature.search.SearchScreen
 import com.iptvplayer.feature.series.SeriesDetailScreen
 import com.iptvplayer.feature.series.SeriesScreen
@@ -86,7 +87,13 @@ fun AppNavHost(
         }
 
         composable<SettingsRoute> {
-            SettingsScreen()
+            SettingsScreen(
+                onOpenProfiles = { navController.navigate(ProfilesRoute) },
+            )
+        }
+
+        composable<ProfilesRoute> {
+            ProfilePickerScreen(onBack = { navController.popBackStack() })
         }
 
         composable<PlayerRoute> {

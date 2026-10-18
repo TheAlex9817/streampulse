@@ -43,6 +43,7 @@ import com.iptvplayer.core.data.prefs.ThemeMode
 
 @Composable
 fun SettingsScreen(
+    onOpenProfiles: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
@@ -60,6 +61,27 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
+        SettingsSection(stringResource(R.string.settings_profiles)) {
+            TextButton(onClick = onOpenProfiles) {
+                Text(stringResource(R.string.settings_profiles_open))
+            }
+        }
+
+        SettingsSection(stringResource(R.string.settings_parental_pin)) {
+            var pin by remember { mutableStateOf(settings.parentalPin.orEmpty()) }
+            OutlinedTextField(
+                value = pin,
+                onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) pin = it },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                label = { Text(stringResource(R.string.settings_parental_pin_value)) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextButton(onClick = { viewModel.setParentalPin(pin.takeIf { it.length == 4 }) }) {
+                Text(stringResource(R.string.action_save))
+            }
+        }
+
         SettingsSection(stringResource(R.string.settings_appearance)) {
             OptionRow(
                 title = stringResource(R.string.settings_theme),

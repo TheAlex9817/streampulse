@@ -29,4 +29,8 @@ data class AppSettings(
     val preferredAudioLanguage: String = "",
     /** Last playlist the user was watching, restored on start. */
     val lastPlaylistId: Long? = null,
+    /** Active user profile. Null means "use the default profile". */
+    val activeProfileId: Long? = null,
+    /** Four-digit parental PIN, or null when unset. */
+    val parentalPin: String? = null,
 )

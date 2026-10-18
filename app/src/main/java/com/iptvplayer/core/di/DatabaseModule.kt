@@ -7,6 +7,7 @@ import com.iptvplayer.core.data.local.dao.CatalogDao
 import com.iptvplayer.core.data.local.dao.EpgDao
 import com.iptvplayer.core.data.local.dao.FavouriteDao
 import com.iptvplayer.core.data.local.dao.PlaylistDao
+import com.iptvplayer.core.data.local.dao.ProfileDao
 import com.iptvplayer.core.data.local.dao.ReminderDao
 import dagger.Module
 import dagger.Provides
@@ -42,4 +43,7 @@ object DatabaseModule {
 
     @Provides
     fun provideReminderDao(db: AppDatabase): ReminderDao = db.reminderDao()
+
+    @Provides
+    fun provideProfileDao(db: AppDatabase): ProfileDao = db.profileDao()
 }

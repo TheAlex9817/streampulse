@@ -43,6 +43,9 @@ data object PlaylistsRoute
 @Serializable
 data object SettingsRoute
 
+@Serializable
+data object ProfilesRoute
+
 // ------------------------------------------------------------------ nested
 
 @Serializable

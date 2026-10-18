@@ -45,6 +45,10 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { reminderRepo.cancel(id) }
     }
 
+    fun setParentalPin(pin: String?) {
+        viewModelScope.launch { settingsRepository.setParentalPin(pin) }
+    }
+
     fun setThemeMode(value: ThemeMode) = update { settingsRepository.setThemeMode(value) }
 
     fun setHardwareDecoding(value: Boolean) =
