@@ -34,7 +34,7 @@ XMLTV address field.
 | Movies | Poster grid with category and playlist filters, same browsing behaviour as the channel list. Plays in the player with prev/next across the movie list. |
 | Series | Poster grid, then a detail screen with seasons and episodes. Episodes are fetched lazily from the provider the first time a series is opened and cached, so importing a 5k-series playlist does not mean thousands of requests. Flat M3U series (a single stream) degrade to a play action instead of pretending to have episodes. |
 | Player tuning | Low latency mode (Settings) switches to TiViMate-style aggressive buffers (1 s min / 2.5 s max) for fast zapping; stable mode keeps the user-configurable buffer. 8 s connect timeout for fail-fast zapping, 100 MB on-disk cache for VOD (re-play and seeking no longer re-download), HTTP/2 multiplexing via OkHttp. |
-| Zapping | Previous/next from the overlay, from D-pad Up/Down and from the Channel±/Media keys on a TV remote. Zapping stays inside the list you were browsing and replaces the current channel instead of stacking screens. Series episodes zap through the episode list. |
+| Recording | Record the current stream to a file from the player overlay (a Record toggle). Recordings are listed in Settings with size and delete. |
 | Guide | XMLTV grid (channels as rows, one scroll for the whole grid), opens scrolled to "now" with live progress, day picker, manual "Sync guide". |
 | EPG import | Streaming parser: gzip and BOM aware, imports in batches, keeps a configurable window of days. |
 | EPG mapping | When a channel's tvg-id does not match the guide, tap the edit icon on its row to bind it to one of the XMLTV ids present in the imported guide; clear the mapping any time. The now/next label refreshes immediately. |
@@ -47,9 +47,10 @@ XMLTV address field.
 
 ## Not in this slice
 
-Planned next, in rough order: recording/timeshift, profiles and parental PIN,
-Stalker portals, backup/restore, Chromecast and VPN. Local playlist **files** are
-also out: the add-playlist screen accepts links (`http`/`https`) only.
+Planned next, in rough order: profiles and parental PIN, Stalker portals,
+backup/restore, Chromecast and VPN. Local playlist **files** are also out: the
+add-playlist screen accepts links (`http`/`https`) only. Timeshift beyond the
+back buffer and proper container muxing are also out for now.
 
 ## Architecture
 
