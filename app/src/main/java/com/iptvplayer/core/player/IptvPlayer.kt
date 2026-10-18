@@ -244,7 +244,7 @@ class IptvPlayer(
         }
         // Small back buffer in stable mode keeps a few seconds available for
         // quick rewind; low-latency mode stays at 0 to save memory.
-        val backBufferMs = if (settings.lowLatencyMode) 0 else 15_000
+        val backBufferMs = if (settings.lowLatencyMode) 0 else 120_000
         return DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ minBufferMs,

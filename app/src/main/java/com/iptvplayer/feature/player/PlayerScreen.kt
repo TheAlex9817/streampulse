@@ -46,6 +46,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -122,6 +124,8 @@ fun PlayerScreen(
     val episodeList by viewModel.episodeList.collectAsStateWithLifecycle()
     val seriesTitle by viewModel.seriesTitle.collectAsStateWithLifecycle()
     val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
+    val position by viewModel.position.collectAsStateWithLifecycle()
+    val bufferedPosition by viewModel.bufferedPosition.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(true) }
     var channelListOpen by remember { mutableStateOf(false) }
@@ -273,6 +277,9 @@ fun PlayerScreen(
                 canPick = pickerEntries.isNotEmpty(),
                 isRecording = isRecording,
                 onRecord = viewModel::toggleRecording,
+                position = position,
+                bufferedPosition = bufferedPosition,
+                onSeek = viewModel::seekTo,
                 onBack = onBack,
                 onPrevious = { keepAlive(); viewModel.previous() },
                 onPlayPause = { keepAlive(); viewModel.togglePlayPause() },
@@ -331,6 +338,9 @@ private fun PlayerOverlay(
     canPick: Boolean,
     isRecording: Boolean,
     onRecord: () -> Unit,
+    position: Long,
+    bufferedPosition: Long,
+    onSeek: (Long) -> Unit,
     onBack: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
@@ -412,6 +422,12 @@ private fun PlayerOverlay(
 
         // Programme information only means something while watching a channel.
         if (stream?.kind == StreamKind.LIVE) {
+            TimeshiftBar(
+                position = position,
+                bufferedPosition = bufferedPosition,
+                onSeek = onSeek,
+            )
+            Spacer(Modifier.height(8.dp))
             NowNextCard(now = now, next = next)
             Spacer(Modifier.height(12.dp))
         }
@@ -796,6 +812,31 @@ private fun PickerRow(
             }
         }
     }
+}
+
+/**
+ * A seek bar over the buffered range of a live stream, so the viewer can rewind
+ * within the back buffer (timeshift). Hidden when nothing is buffered yet.
+ */
+@Composable
+private fun TimeshiftBar(
+    position: Long,
+    bufferedPosition: Long,
+    onSeek: (Long) -> Unit,
+) {
+    if (bufferedPosition <= 0L) return
+    val max = bufferedPosition.coerceAtLeast(1L).toFloat()
+    Slider(
+        value = position.coerceIn(0L, bufferedPosition.toLong()).toFloat(),
+        onValueChange = { onSeek(it.toLong()) },
+        valueRange = 0f..max,
+        colors = SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = Color.White,
+            inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 /** A row of the player picker: a channel or an episode, already formatted. */

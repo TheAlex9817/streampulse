@@ -81,6 +81,16 @@ class PlayerViewModel @Inject constructor(
     private val _episodeList = MutableStateFlow<List<Episode>>(emptyList())
     val episodeList: StateFlow<List<Episode>> = _episodeList.asStateFlow()
 
+    /** Current playback position and the end of the buffered range, for timeshift. */
+    private val _position = MutableStateFlow(0L)
+    val position: StateFlow<Long> = _position.asStateFlow()
+    private val _bufferedPosition = MutableStateFlow(0L)
+    val bufferedPosition: StateFlow<Long> = _bufferedPosition.asStateFlow()
+
+    fun seekTo(positionMs: Long) {
+        _player.value?.exoPlayer?.seekTo(positionMs)
+    }
+
     private val _player = MutableStateFlow<IptvPlayer?>(null)
     val player: StateFlow<IptvPlayer?> = _player.asStateFlow()
 
@@ -103,6 +113,7 @@ class PlayerViewModel @Inject constructor(
     private val switchLock = Mutex()
     private val playerLock = Mutex()
     private var playbackJob: Job? = null
+    private var positionJob: Job? = null
     private var resumeWhenVisible = false
 
     init {
@@ -179,6 +190,7 @@ class PlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         playbackJob?.cancel()
+        positionJob?.cancel()
         _player.value?.release()
         _player.value = null
     }
@@ -249,6 +261,17 @@ class PlayerViewModel @Inject constructor(
         playbackJob?.cancel()
         playbackJob = viewModelScope.launch {
             created.state.collect { _playback.value = it }
+        }
+        positionJob?.cancel()
+        positionJob = viewModelScope.launch {
+            while (true) {
+                val p = _player.value?.exoPlayer
+                if (p != null) {
+                    _position.value = p.currentPosition
+                    _bufferedPosition.value = p.bufferedPosition
+                }
+                kotlinx.coroutines.delay(500)
+            }
         }
         created
     }
