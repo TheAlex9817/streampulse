@@ -14,6 +14,7 @@ import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.remote.HttpDownloads
 import com.iptvplayer.core.data.remote.XtreamCategory
 import com.iptvplayer.core.data.remote.XtreamClient
+import com.iptvplayer.core.data.remote.XtreamEndpoint
 import com.iptvplayer.core.data.remote.XtreamStreamInfo
 import com.iptvplayer.core.data.remote.XtreamUrls
 import kotlinx.coroutines.flow.first
@@ -96,12 +97,32 @@ class PlaylistImporter @Inject constructor(
             drafts = streams.map { info -> info.toDraft(endpoint, extension) },
             remoteCategories = categories,
         )
-        // TODO(vod): import movies and series once their screens land. The API
-        // calls are already available in XtreamClient.
+
+        // Movies and series are single calls each, so they import in the same
+        // pass; the episode list of each series is a call per series and is
+        // therefore fetched lazily by SeriesRepository when it is opened.
+        val movieCategories = xtreamClient.categories(endpoint, StreamKind.MOVIE)
+        val movieStreams = xtreamClient.streams(endpoint, StreamKind.MOVIE)
+        val movieCount = replaceStreams(
+            playlistId = playlist.id,
+            kind = StreamKind.MOVIE,
+            drafts = movieStreams.map { info -> info.toMovieDraft(endpoint) },
+            remoteCategories = movieCategories,
+        )
+
+        val seriesCategories = xtreamClient.categories(endpoint, StreamKind.SERIES)
+        val seriesStreams = xtreamClient.streams(endpoint, StreamKind.SERIES)
+        val seriesCount = replaceStreams(
+            playlistId = playlist.id,
+            kind = StreamKind.SERIES,
+            drafts = seriesStreams.map { info -> info.toSeriesDraft() },
+            remoteCategories = seriesCategories,
+        )
+
         return ImportResult(
             live = liveCount,
-            movies = 0,
-            series = 0,
+            movies = movieCount,
+            series = seriesCount,
             epgUrl = playlist.epgUrl ?: XtreamUrls.xmltvUrl(endpoint),
         )
     }
@@ -223,7 +244,7 @@ class PlaylistImporter @Inject constructor(
     }
 
     private fun XtreamStreamInfo.toDraft(
-        endpoint: com.iptvplayer.core.data.remote.XtreamEndpoint,
+        endpoint: XtreamEndpoint,
         extension: String,
     ) = StreamDraft(
         uid = "live:$id",
@@ -236,6 +257,38 @@ class PlaylistImporter @Inject constructor(
         epgKey = epgChannelId?.takeIf { it.isNotBlank() } ?: id,
         tvgName = null,
         channelNumber = channelNumber,
+        categoryRemoteId = categoryId,
+        categoryName = null,
+    )
+
+    /** A movie plays straight from the movie endpoint of the panel. */
+    private fun XtreamStreamInfo.toMovieDraft(endpoint: XtreamEndpoint) = StreamDraft(
+        uid = "movie:$id",
+        remoteId = id,
+        name = name,
+        url = XtreamUrls.movieStreamUrl(endpoint, id, containerExtension ?: "mp4"),
+        logoUrl = iconUrl,
+        epgKey = null,
+        tvgName = null,
+        channelNumber = null,
+        categoryRemoteId = categoryId,
+        categoryName = null,
+    )
+
+    /**
+     * An Xtream series row is only a folder: the panel publishes no playable URL
+     * for the series itself, so [url] stays empty and SeriesRepository builds the
+     * episode URLs once the user opens it.
+     */
+    private fun XtreamStreamInfo.toSeriesDraft() = StreamDraft(
+        uid = "series:$id",
+        remoteId = id,
+        name = name,
+        url = "",
+        logoUrl = iconUrl,
+        epgKey = null,
+        tvgName = null,
+        channelNumber = null,
         categoryRemoteId = categoryId,
         categoryName = null,
     )

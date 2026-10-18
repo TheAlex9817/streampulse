@@ -42,6 +42,24 @@ data class XtreamStreamInfo(
     val directSource: String? = null,
 )
 
+/**
+ * One episode of a series, as published by `get_series_info`.
+ *
+ * [containerExtension] is not nullable: by the time an episode reaches the
+ * repository the panel default (`mp4`) has already been applied, so building the
+ * playback URL never has to guess.
+ */
+data class XtreamEpisodeInfo(
+    val id: String,
+    val season: Int,
+    val episodeNumber: Int,
+    val title: String,
+    val containerExtension: String,
+    val durationSeconds: Int? = null,
+    val plot: String? = null,
+    val iconUrl: String? = null,
+)
+
 /** Raised for every panel-side problem so the UI can show a readable message. */
 class XtreamException(message: String, cause: Throwable? = null) : IOException(message, cause)
 

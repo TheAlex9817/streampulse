@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.iptvplayer.core.data.model.Category
+import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import kotlinx.coroutines.flow.Flow
@@ -143,4 +144,30 @@ interface CatalogDao {
 
     @Query("DELETE FROM streams WHERE playlistId = :playlistId")
     suspend fun deleteStreamsOfPlaylist(playlistId: Long)
+
+    // ------------------------------------------------------------------ episodes
+
+    // Episodes hang off a SERIES row (`streamId`) with ON DELETE CASCADE, so
+    // refreshing or deleting streams never leaves orphans behind.
+
+    @Query("SELECT * FROM episodes WHERE streamId = :streamId ORDER BY season ASC, episodeNumber ASC")
+    fun observeEpisodes(streamId: Long): Flow<List<Episode>>
+
+    @Query("SELECT * FROM episodes WHERE streamId = :streamId ORDER BY season ASC, episodeNumber ASC")
+    suspend fun episodesOfStream(streamId: Long): List<Episode>
+
+    @Query("SELECT * FROM episodes WHERE id = :id")
+    suspend fun episodeById(id: Long): Episode?
+
+    @Query("SELECT COUNT(*) FROM episodes WHERE streamId = :streamId")
+    suspend fun countEpisodesOfStream(streamId: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEpisodes(episodes: List<Episode>)
+
+    @Query("DELETE FROM episodes WHERE streamId = :streamId")
+    suspend fun deleteEpisodesOfStream(streamId: Long)
+
+    @Query("DELETE FROM episodes WHERE playlistId = :playlistId")
+    suspend fun deleteEpisodesOfPlaylist(playlistId: Long)
 }

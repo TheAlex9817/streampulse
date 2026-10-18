@@ -47,7 +47,15 @@ class PlaylistRepository @Inject constructor(
             throw IOException("Username and password are required for Xtream playlists")
         }
         val id = db.playlistDao().insert(playlist)
-        importer.refresh(playlist.copy(id = id))
+        try {
+            importer.refresh(playlist.copy(id = id))
+        } catch (e: Exception) {
+            // A failed import must not leave an empty playlist behind: the user
+            // would see a dead entry and could not tell it apart from a source
+            // that simply has no channels.
+            db.playlistDao().deleteById(id)
+            throw e
+        }
         return id
     }
 

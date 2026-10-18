@@ -121,6 +121,39 @@ class XtreamClient @Inject constructor(
     }
 
     /**
+     * Episodes of one series, sorted by season then episode number.
+     *
+     * Panels describe the episode tree in several shapes: `episodes` is normally
+     * an object keyed by season number, but some send an array of such objects
+     * and others an empty array when nothing is published. Every shape degrades
+     * to an empty list instead of throwing, so the UI can always render "no
+     * episodes" without a special case.
+     */
+    suspend fun seriesInfo(endpoint: XtreamEndpoint, seriesId: String): List<XtreamEpisodeInfo> {
+        val root = apiCall(
+            endpoint,
+            action = "get_series_info",
+            extra = mapOf("series_id" to seriesId),
+        ) as? JsonObject ?: return emptyList()
+
+        val episodes = ArrayList<XtreamEpisodeInfo>()
+        when (val seasons = root["episodes"]) {
+            // The common shape: { "1": [ episode, ... ], "2": [ ... ] }.
+            is JsonObject -> seasons.forEach { (key, season) ->
+                episodes += season.parseSeason(key.toIntOrNull())
+            }
+            // Same objects, wrapped in an array.
+            is JsonArray -> seasons.forEach { element ->
+                (element as? JsonObject)?.forEach { (key, season) ->
+                    episodes += season.parseSeason(key.toIntOrNull())
+                }
+            }
+            else -> Unit
+        }
+        return episodes.sortedWith(compareBy({ it.season }, { it.episodeNumber }))
+    }
+
+    /**
      * Short EPG for one channel. Titles and descriptions come base64-encoded on
      * most panels, which is why they are decoded here.
      */
@@ -150,6 +183,54 @@ class XtreamClient @Inject constructor(
                 channelId = obj.string("channel_id"),
             )
         }
+    }
+
+    /**
+     * Reads one season's episode array. [keyedSeason] is the season number the
+     * panel used as the JSON key, used when the episodes do not carry one.
+     */
+    private fun JsonElement.parseSeason(keyedSeason: Int?): List<XtreamEpisodeInfo> {
+        val array = this as? JsonArray ?: return emptyList()
+        return array.mapIndexedNotNull { index, element ->
+            (element as? JsonObject)?.toEpisodeInfo(keyedSeason, index + 1)
+        }
+    }
+
+    private fun JsonObject.toEpisodeInfo(keyedSeason: Int?, position: Int): XtreamEpisodeInfo? {
+        // Without a provider id there is nothing to play, so the entry is dropped.
+        val id = string("id") ?: return null
+        val info = this["info"] as? JsonObject
+        // `episode_num` is absent on some panels; the position inside the season
+        // still gives the viewer a number and a usable fallback title.
+        val number = int("episode_num") ?: int("episode_number") ?: position
+        val title = string("title")?.let { decodeMaybeBase64(it) }?.takeIf { it.isNotBlank() }
+            ?: "Episode $number"
+        return XtreamEpisodeInfo(
+            id = id,
+            season = int("season") ?: int("season_number") ?: keyedSeason ?: 0,
+            episodeNumber = number,
+            title = title,
+            containerExtension = string("container_extension") ?: DEFAULT_CONTAINER_EXTENSION,
+            durationSeconds = parseDurationSeconds(info?.string("duration")),
+            plot = info?.string("plot")?.let { decodeMaybeBase64(it) },
+            iconUrl = info?.string("movie_image"),
+        )
+    }
+
+    /**
+     * Xtream sends `info.duration` as `HH:MM:SS`, `MM:SS` or plain seconds.
+     * Anything else (missing, empty, zero) is treated as unknown, leaving the
+     * player to detect the real duration.
+     */
+    private fun parseDurationSeconds(raw: String?): Int? {
+        val parts = raw?.trim()?.split(':') ?: return null
+        if (parts.size > 3) return null
+        var total = 0.0
+        for (part in parts) {
+            val value = part.trim().toDoubleOrNull() ?: return null
+            total = total * 60 + value
+        }
+        return total.toInt().takeIf { it > 0 }
     }
 
     private suspend fun apiCall(
@@ -188,17 +269,27 @@ class XtreamClient @Inject constructor(
 
     private fun decodeMaybeBase64(value: String): String {
         if (value.isBlank()) return value
-        // Titles are base64 on most panels, but not on all of them.
+        // Titles are base64 on most panels, but not all of them: a plain title
+        // made only of base64 characters is common ("Nested", "12345") and has
+        // to come back untouched.
         val looksEncoded = !value.contains(' ') && value.length > 3 && value.matches(BASE64_PATTERN)
         if (!looksEncoded) return value
         return runCatching {
-            val decoded = String(Base64.getDecoder().decode(value), Charsets.UTF_8).trim()
-            decoded.takeIf { it.isNotEmpty() && it.none { c -> c.code in 1..8 || c.code in 14..31 } } ?: value
+            val text = String(Base64.getDecoder().decode(value), Charsets.UTF_8).trim()
+            // The decoder is happy to turn any alphabet-only string into bytes,
+            // so the verdict is in the result: bytes that were never valid UTF-8
+            // (or decode to control characters) mean this was not base64.
+            val wasEncoded = text.none { it == '�' } &&
+                text.none { c -> c.code in 1..8 || c.code in 14..31 }
+            if (wasEncoded && text.isNotBlank()) text else value
         }.getOrDefault(value)
     }
 
     private companion object {
         val BASE64_PATTERN = Regex("^[A-Za-z0-9+/]+={0,2}$")
+
+        /** Fallback when a panel omits `container_extension` on an episode. */
+        const val DEFAULT_CONTAINER_EXTENSION = "mp4"
     }
 }
 
