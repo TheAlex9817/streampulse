@@ -2,10 +2,11 @@
 
 An IPTV player for Android phones and Android TV, built with Jetpack Compose and Media3.
 The goal is a player that goes past TiViMate and IPTV Smarters: fast zapping on a
-20k-channel list, a usable EPG grid, and playlists that refresh themselves.
+20k-channel list, a usable EPG grid, playlists that refresh themselves, and a real
+movie/series library.
 
-This README describes **slice 1**, which is implemented and verified on a device:
-playlist management, live TV, XMLTV EPG and background sync.
+This README describes **slices 1 and 2**, implemented and verified on a device:
+playlist management, live TV, XMLTV EPG, background sync, VOD and series.
 
 ## Quick path
 
@@ -14,7 +15,7 @@ playlist management, live TV, XMLTV EPG and background sync.
 export JAVA_HOME=/path/to/jdk-21
 
 ./gradlew :app:installDebug          # build and install on the connected device
-./gradlew :app:testDebugUnitTest     # 23 unit tests, no device needed
+./gradlew :app:testDebugUnitTest     # 28 unit tests, no device needed
 
 adb shell am start -n com.iptvplayer.debug/com.iptvplayer.MainActivity
 ```
@@ -28,10 +29,12 @@ XMLTV address field.
 
 | Area | Behaviour |
 |------|-----------|
-| Playlists | M3U link and Xtream Codes, auto-detected from the URL. Enable/disable, refresh, delete, per-playlist EPG URL and User-Agent. |
+| Playlists | M3U link and Xtream Codes, auto-detected from the URL. Enable/disable, refresh, delete, per-playlist EPG URL and User-Agent. A failed import no longer leaves an empty playlist behind. |
 | Live TV | Paged channel list (phone: filter chips, TV: category rail), per-playlist filter, now/next programme on every row, empty states that tell "still loading" from "nothing imported". |
-| Player | Media3/ExoPlayer with an attempt ladder (HLS → MPEG-TS → sniff) and a readable error screen with Retry. Aspect ratio Fit/Stretch/Zoom, info overlay, in-player channel list, zapping. |
-| Zapping | Previous/next channel from the overlay, from D-pad Up/Down and from the Channel±/Media keys on a TV remote. Zapping stays inside the list you were browsing and replaces the current channel instead of stacking screens. |
+| Movies | Poster grid with category and playlist filters, same browsing behaviour as the channel list. Plays in the player with prev/next across the movie list. |
+| Series | Poster grid, then a detail screen with seasons and episodes. Episodes are fetched lazily from the provider the first time a series is opened and cached, so importing a 5k-series playlist does not mean thousands of requests. Flat M3U series (a single stream) degrade to a play action instead of pretending to have episodes. |
+| Player | Media3/ExoPlayer with an attempt ladder (HLS → MPEG-TS → sniff) and a readable error screen with Retry. Aspect ratio Fit/Stretch/Zoom, info overlay, in-player channel/episode list, zapping. Live channels show now/next; movies and episodes do not. |
+| Zapping | Previous/next from the overlay, from D-pad Up/Down and from the Channel±/Media keys on a TV remote. Zapping stays inside the list you were browsing and replaces the current channel instead of stacking screens. Series episodes zap through the episode list. |
 | Guide | XMLTV grid (channels as rows, one scroll for the whole grid), opens scrolled to "now" with live progress, day picker, manual "Sync guide". |
 | EPG import | Streaming parser: gzip and BOM aware, imports in batches, keeps a configurable window of days. |
 | Search | Channels via paged SQL queries plus programmes via a JOIN; a programme hit opens the channel at that point. |
@@ -41,37 +44,38 @@ XMLTV address field.
 
 ## Not in this slice
 
-Planned next, in rough order: VOD and series browsing (the channels are already
-imported, the screens are not), per-channel EPG mapping UI, favourites and
-reminders, then recording/timeshift, profiles and parental PIN, Stalker portals,
-backup/restore, Chromecast and VPN. Local playlist **files** are also out: the
-add-playlist screen accepts links (`http`/`https`) only.
+Planned next, in rough order: search across movies and series, per-channel EPG
+mapping UI, favourites and reminders, then recording/timeshift, profiles and
+parental PIN, Stalker portals, backup/restore, Chromecast and VPN. Local playlist
+**files** are also out: the add-playlist screen accepts links (`http`/`https`) only.
 
 ## Architecture
 
 | Topic | Decision |
 |-------|----------|
-| Modules | Single `:app` module. Packages split by feature (`feature/live`, `feature/player`, …) over shared `core/{data,player,ui,work,di}`. |
+| Modules | Single `:app` module. Packages split by feature (`feature/live`, `feature/movies`, `feature/series`, …) over shared `core/{data,player,ui,work,di}`. |
 | Models | Room entities are the domain models. Avoids a mapping layer that would only add noise at this size. |
 | Streams | Stable `uid` per stream (URL + name), so a refresh deduplicates instead of duplicating. `sortIndex` is assigned at import and is the zapping order. |
 | EPG keys | Programmes are tied to the raw XMLTV channel id through `Stream.epgKey`, so the grid does not depend on tvg names matching channel names. |
 | Parsers | Hand-written: a streaming M3U reader with charset sniffing, and a SAX XMLTV reader with gzip/BOM sniffing that flushes in batches. |
-| Xtream | Defensive `JsonElement` parsing (panels lie about types), base64 titles decoded, live URLs built at import time. |
-| Player | `IptvPlayer` wraps ExoPlayer and retries across container guesses; buffer/decode/audio settings come from DataStore. |
-| Navigation | One `NavHost` with type-safe `@Serializable` routes. The bottom bar / rail is a sibling of the `NavHost`, so hiding the chrome never rebuilds the back stack. |
+| Xtream | Defensive `JsonElement` parsing (panels lie about types), base64 titles decoded, live URLs built at import time. Series episodes come from `get_series_info` per series and are fetched on demand, not at import. |
+| Player | `IptvPlayer` wraps ExoPlayer and retries across container guesses; buffer/decode/audio settings come from DataStore. Episodes are played through the same player via a `play(url, kind)` entry point. |
+| Navigation | One `NavHost` with type-safe `@Serializable` routes. The bottom bar / rail is a sibling of the `NavHost`, so hiding the chrome never rebuilds the back stack. Phones keep the five viewing sections in the bar and move playlists/settings to a top bar; TVs get everything in the rail. |
 | DI | Hilt, with `SyncScheduler` as the single place that decides when background work runs. |
 
 ## Testing
 
-- `./gradlew :app:testDebugUnitTest` — 23 unit tests covering the M3U parser
+- `./gradlew :app:testDebugUnitTest` — 28 unit tests covering the M3U parser
   (header attributes such as `url-tvg`, `#EXTGRP`, `#EXTVLCOPT`, charset
-  fallbacks) and the XMLTV parser (BOM/gzip, timestamp offsets, entity handling,
-  malformed programmes).
-- Manual device testing runs against a local fixture: an M3U plus a `guide.xml`
-  served over HTTP (`python3 -m http.server`) and reached from the phone with
-  `adb reverse tcp:8000 tcp:8000`. The fixture includes a local MPEG-TS channel,
-  an HLS channel and a 404 channel, so playback, error handling and zapping are
-  all exercised.
+  fallbacks), the XMLTV parser (BOM/gzip, timestamp offsets, entity handling,
+  malformed programmes) and the Xtream client (defensive `get_series_info`
+  parsing: object/array/empty shapes, base64 titles, missing `container_extension`).
+- Manual device testing runs against two local fixtures: an M3U plus a `guide.xml`
+  served over HTTP (`python3 -m http.server`) and a fake Xtream panel
+  (`/tmp/opencode/xtream/panel.py`), both reached from the phone with
+  `adb reverse`. The fixtures include a local MPEG-TS channel, an HLS channel, a
+  404 channel, movies and series, so playback, error handling, zapping and the
+  episode tree are all exercised.
 
 ## Conventions
 
@@ -81,5 +85,5 @@ add-playlist screen accepts links (`http`/`https`) only.
 
 ## Next step
 
-VOD and series: import already tags streams with their kind, so the next slice is
-`feature/vod` and `feature/series` on top of the existing catalog queries.
+Search across movies and series, then per-channel EPG mapping, favourites and
+reminders. Recording/timeshift and profiles come after.
