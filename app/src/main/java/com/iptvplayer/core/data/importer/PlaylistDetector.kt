@@ -25,6 +25,22 @@ object PlaylistDetector {
         if (trimmed.isEmpty()) return null
         val hasCredentials = !username.isNullOrBlank() && !password.isNullOrBlank()
 
+        // Stalker / MAG portals: a portal URL paired with a MAC address. The MAC
+        // is carried in the username field so the rest of the pipeline (which
+        // keys credentials off username/password) does not need a new shape.
+        if (looksLikeStalker(trimmed) || (hasCredentials && trimmed.contains("/c/", ignoreCase = true))) {
+            val mac = username?.trim().orEmpty()
+            if (mac.isNotBlank()) {
+                return DetectedPlaylist(
+                    type = PlaylistType.STALKER,
+                    normalisedUrl = trimmed.trimEnd('/'),
+                    username = mac,
+                    password = password.orEmpty(),
+                    suggestedName = nameFromHost(trimmed),
+                )
+            }
+        }
+
         if (XtreamUrls.looksLikeXtream(trimmed) || (hasCredentials && !XtreamUrls.isPlaylistFile(trimmed))) {
             val endpoint = XtreamUrls.normalise(trimmed, username, password) ?: return null
             if (endpoint.isComplete || XtreamUrls.looksLikeXtream(trimmed)) {
@@ -45,6 +61,12 @@ object PlaylistDetector {
             password = password.orEmpty(),
             suggestedName = nameFromUrl(trimmed),
         )
+    }
+
+    private fun looksLikeStalker(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("portal.php") || lower.contains("/stalker") ||
+            lower.contains("/c/") || lower.endsWith("/c")
     }
 
     private fun nameFromHost(url: String): String {

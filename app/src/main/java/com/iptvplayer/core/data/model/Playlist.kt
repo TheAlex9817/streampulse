@@ -10,7 +10,8 @@ enum class PlaylistType {
     /** Xtream Codes API (player_api.php). */
     XTREAM,
 
-    // TODO(group:2): Stalker / MAG portal support.
+    /** Stalker / Ministra / MAG portal. */
+    STALKER,
 }
 
 /**
@@ -28,6 +29,8 @@ data class Playlist(
     val url: String,
     val username: String? = null,
     val password: String? = null,
+    /** MAC address for Stalker portals (e.g. 00:1A:79:xx:xx:xx). */
+    val mac: String? = null,
     /** XMLTV source. Taken from the M3U header or built from the Xtream API. */
     val epgUrl: String? = null,
     val userAgent: String? = null,

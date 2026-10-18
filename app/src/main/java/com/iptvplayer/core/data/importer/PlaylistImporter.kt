@@ -13,6 +13,7 @@ import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.remote.HttpDownloads
 import com.iptvplayer.core.data.remote.XtreamCategory
+import com.iptvplayer.core.data.remote.StalkerClient
 import com.iptvplayer.core.data.remote.XtreamClient
 import com.iptvplayer.core.data.remote.XtreamEndpoint
 import com.iptvplayer.core.data.remote.XtreamStreamInfo
@@ -44,6 +45,7 @@ class PlaylistImporter @Inject constructor(
     private val downloads: HttpDownloads,
     private val m3uParser: M3uParser,
     private val xtreamClient: XtreamClient,
+    private val stalkerClient: StalkerClient,
     private val settings: SettingsRepository,
 ) {
 
@@ -52,6 +54,7 @@ class PlaylistImporter @Inject constructor(
             val result = when (playlist.type) {
                 PlaylistType.M3U -> importM3u(playlist)
                 PlaylistType.XTREAM -> importXtream(playlist)
+                PlaylistType.STALKER -> importStalker(playlist)
             }
             db.playlistDao().updateImportResult(
                 id = playlist.id,
@@ -142,6 +145,38 @@ class PlaylistImporter @Inject constructor(
             series = seriesCount,
             epgUrl = playlist.epgUrl ?: header.epgUrls.firstOrNull(),
         )
+    }
+
+    private suspend fun importStalker(playlist: Playlist): ImportResult {
+        val mac = playlist.username?.takeIf { it.isNotBlank() }
+            ?: throw IOException("A MAC address is required for a Stalker portal")
+        val token = stalkerClient.handshake(playlist.url, mac)
+        val streams = stalkerClient.liveChannels(playlist.url, token, mac)
+        val drafts = streams.mapNotNull { info ->
+            val url = extractStalkerUrl(info.cmd) ?: return@mapNotNull null
+            StreamDraft(
+                uid = "stalker:${info.id}",
+                remoteId = info.id,
+                name = info.name,
+                url = url,
+                logoUrl = null,
+                epgKey = null,
+                tvgName = null,
+                channelNumber = null,
+                categoryRemoteId = null,
+                categoryName = "Live",
+            )
+        }
+        val liveCount = replaceStreams(playlist.id, StreamKind.LIVE, drafts)
+        return ImportResult(live = liveCount, movies = 0, series = 0, epgUrl = null)
+    }
+
+    /** Stalker `cmd` values are often prefixed with `ffmpeg ` or `ffrt `. */
+    private fun extractStalkerUrl(cmd: String): String? {
+        val trimmed = cmd.trim()
+        if (trimmed.isEmpty()) return null
+        val url = trimmed.substringAfter(' ', trimmed).trim()
+        return url.takeIf { it.startsWith("http", ignoreCase = true) }
     }
 
     /**

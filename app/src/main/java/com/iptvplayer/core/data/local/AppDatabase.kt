@@ -23,7 +23,7 @@ import com.iptvplayer.core.data.model.Stream
     // v4 adds the `profiles` table. The app has not been released yet, so there
     // is no user data to migrate: DatabaseModule's fallbackToDestructiveMigration
     // wipes and recreates the schema, and no Migration object is needed.
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)

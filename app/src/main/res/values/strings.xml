@@ -152,6 +152,9 @@
     <string name="add_playlist_user_agent">User-Agent (optional)</string>
     <string name="add_playlist_detected_xtream">Xtream Codes detected</string>
     <string name="add_playlist_detected_m3u">M3U playlist detected</string>
+    <string name="add_playlist_detected_stalker">Stalker portal detected</string>
+    <string name="playlist_type_stalker">Stalker</string>
+    <string name="add_playlist_mac">MAC address</string>
     <string name="add_playlist_importing">Importing channels…</string>
     <string name="add_playlist_done_title">Playlist added</string>
     <plurals name="playlist_channels_imported">

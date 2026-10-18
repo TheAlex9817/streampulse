@@ -257,4 +257,5 @@ private fun PlaylistCard(
 private fun PlaylistType.labelRes(): Int = when (this) {
     PlaylistType.M3U -> R.string.playlist_type_m3u
     PlaylistType.XTREAM -> R.string.playlist_type_xtream
+    PlaylistType.STALKER -> R.string.playlist_type_stalker
 }

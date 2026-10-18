@@ -93,18 +93,27 @@ fun AddPlaylistScreen(
                 value = state.username,
                 onValueChange = viewModel::onUsernameChange,
                 singleLine = true,
-                label = { Text(stringResource(R.string.add_playlist_username)) },
+                label = {
+                    Text(
+                        stringResource(
+                            if (state.detected == PlaylistType.STALKER) R.string.add_playlist_mac
+                            else R.string.add_playlist_username
+                        ),
+                    )
+                },
                 modifier = Modifier.weight(1f),
             )
-            OutlinedTextField(
-                value = state.password,
-                onValueChange = viewModel::onPasswordChange,
-                singleLine = true,
-                label = { Text(stringResource(R.string.add_playlist_password)) },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.weight(1f),
-            )
+            if (state.detected != PlaylistType.STALKER) {
+                OutlinedTextField(
+                    value = state.password,
+                    onValueChange = viewModel::onPasswordChange,
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.add_playlist_password)) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
         OutlinedTextField(
@@ -240,4 +249,5 @@ private fun ImportedPanel(
 private fun PlaylistType.detectedLabelRes(): Int = when (this) {
     PlaylistType.M3U -> R.string.add_playlist_detected_m3u
     PlaylistType.XTREAM -> R.string.add_playlist_detected_xtream
+    PlaylistType.STALKER -> R.string.add_playlist_detected_stalker
 }
