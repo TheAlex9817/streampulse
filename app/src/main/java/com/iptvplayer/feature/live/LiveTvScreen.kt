@@ -212,7 +212,7 @@ private fun ChannelList(
                         stream = stream,
                         program = stream.nowPlayingIn(nowPlaying),
                         onClick = { onChannelClick(stream) },
-                        onMapEpg = onMapEpg,
+                        onMapEpg = if (stream.nowPlayingIn(nowPlaying) == null) onMapEpg else null,
                         isFavourite = stream.uid in favouriteUids,
                         onToggleFavourite = { onToggleFavourite(stream) },
                     )

@@ -97,6 +97,7 @@
     <string name="player_next_channel">Next channel</string>
     <string name="player_channel_list">Channels</string>
     <string name="player_episode_list">Episodes</string>
+    <string name="player_cast">Cast</string>
     <string name="player_aspect_ratio">Aspect ratio: %1$s</string>
     <string name="player_aspect_fit">Fit</string>
     <string name="player_aspect_stretch">Stretch</string>
@@ -116,7 +117,7 @@
     <string name="guide_no_programmes">No programmes for this day</string>
 
     <!-- Search -->
-    <string name="search_hint">Channels and programmes</string>
+    <string name="search_hint">Search channels, movies, series and programmes…</string>
     <string name="search_prompt">Type at least two characters to search.</string>
     <string name="search_channels">Channels</string>
     <string name="search_movies">Movies</string>
