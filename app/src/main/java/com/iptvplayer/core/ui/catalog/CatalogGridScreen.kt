@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -31,6 +33,7 @@ import com.iptvplayer.core.ui.components.CategoryRail
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
 import com.iptvplayer.core.ui.components.FavouritesFilterChip
+import com.iptvplayer.core.ui.components.HeroBanner
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.components.PlaylistChips
 import com.iptvplayer.core.ui.components.PosterCard
@@ -95,6 +98,14 @@ fun CatalogGridScreen(
             )
             VerticalDivider()
             Column(modifier = Modifier.weight(1f)) {
+                paged.peek(0)?.let { hero: Stream ->
+                    HeroBanner(
+                        stream = hero,
+                        onPlay = { onOpen(hero, filters.categoryId) },
+                        modifier = Modifier.padding(12.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
                 FavouritesFilterChip(
                     selected = filters.favouritesOnly,
                     onToggle = viewModel::toggleFavouritesOnly,
@@ -120,6 +131,14 @@ fun CatalogGridScreen(
         }
 
         else -> Column(modifier = modifier.fillMaxSize()) {
+            paged.peek(0)?.let { hero: Stream ->
+                HeroBanner(
+                    stream = hero,
+                    onPlay = { onOpen(hero, filters.categoryId) },
+                    modifier = Modifier.padding(12.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+            }
             FavouritesFilterChip(
                 selected = filters.favouritesOnly,
                 onToggle = viewModel::toggleFavouritesOnly,
