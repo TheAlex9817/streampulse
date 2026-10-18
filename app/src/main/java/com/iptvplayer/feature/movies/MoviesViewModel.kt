@@ -3,6 +3,7 @@ package com.iptvplayer.feature.movies
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.repo.CatalogRepository
+import com.iptvplayer.core.data.repo.FavouriteRepository
 import com.iptvplayer.core.data.repo.PlaylistRepository
 import com.iptvplayer.core.ui.catalog.CatalogBrowserViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -13,5 +14,6 @@ import javax.inject.Inject
 class MoviesViewModel @Inject constructor(
     catalog: CatalogRepository,
     playlists: PlaylistRepository,
+    favourites: FavouriteRepository,
     settings: SettingsRepository,
-) : CatalogBrowserViewModel(StreamKind.MOVIE, catalog, playlists, settings)
+) : CatalogBrowserViewModel(StreamKind.MOVIE, catalog, playlists, favourites, settings)

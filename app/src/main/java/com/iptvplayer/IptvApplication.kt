@@ -6,6 +6,7 @@ import androidx.work.Configuration
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.remote.UserAgentHolder
 import com.iptvplayer.core.di.ApplicationScope
+import com.iptvplayer.core.work.ReminderWorker
 import com.iptvplayer.core.work.SyncScheduler
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -71,5 +72,9 @@ class IptvApplication : Application(), Configuration.Provider {
             val snapshot = settings.settings.first()
             syncScheduler.ensureFreshData(snapshot.refreshIntervalHours)
         }
+
+        // Reminders: notification channel + periodic worker.
+        ReminderWorker.createChannel(this)
+        ReminderWorker.schedule(this)
     }
 }

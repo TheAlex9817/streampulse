@@ -5,7 +5,9 @@ import androidx.room.Room
 import com.iptvplayer.core.data.local.AppDatabase
 import com.iptvplayer.core.data.local.dao.CatalogDao
 import com.iptvplayer.core.data.local.dao.EpgDao
+import com.iptvplayer.core.data.local.dao.FavouriteDao
 import com.iptvplayer.core.data.local.dao.PlaylistDao
+import com.iptvplayer.core.data.local.dao.ReminderDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -34,4 +36,10 @@ object DatabaseModule {
 
     @Provides
     fun provideEpgDao(db: AppDatabase): EpgDao = db.epgDao()
+
+    @Provides
+    fun provideFavouriteDao(db: AppDatabase): FavouriteDao = db.favouriteDao()
+
+    @Provides
+    fun provideReminderDao(db: AppDatabase): ReminderDao = db.reminderDao()
 }

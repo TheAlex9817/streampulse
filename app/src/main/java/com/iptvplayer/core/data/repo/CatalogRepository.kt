@@ -30,6 +30,7 @@ class CatalogRepository @Inject constructor(
         playlistId: Long? = null,
         categoryId: Long? = null,
         query: String = "",
+        favouritesOnly: Boolean = false,
     ): Flow<PagingData<Stream>> = Pager(
         config = PagingConfig(
             pageSize = PAGE_SIZE,
@@ -43,6 +44,7 @@ class CatalogRepository @Inject constructor(
             playlistId = playlistId,
             categoryId = categoryId,
             query = query.trim(),
+            favouritesOnly = favouritesOnly,
         )
     }.flow
 
@@ -51,7 +53,8 @@ class CatalogRepository @Inject constructor(
         playlistId: Long? = null,
         categoryId: Long? = null,
         query: String = "",
-    ): Int = db.catalogDao().countStreams(kind, playlistId, categoryId, query.trim())
+        favouritesOnly: Boolean = false,
+    ): Int = db.catalogDao().countStreams(kind, playlistId, categoryId, query.trim(), favouritesOnly)
 
     suspend fun channel(id: Long): Stream? = db.catalogDao().streamById(id)
     suspend fun setEpgKey(streamId: Long, epgKey: String?) = db.catalogDao().setEpgKey(streamId, epgKey)

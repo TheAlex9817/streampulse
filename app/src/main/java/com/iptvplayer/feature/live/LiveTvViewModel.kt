@@ -12,6 +12,7 @@ import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.data.repo.EpgRepository
+import com.iptvplayer.core.data.repo.FavouriteRepository
 import com.iptvplayer.core.data.repo.PlaylistRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -33,6 +34,7 @@ import javax.inject.Inject
 data class LiveFilters(
     val playlistId: Long? = null,
     val categoryId: Long? = null,
+    val favouritesOnly: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -41,6 +43,7 @@ class LiveTvViewModel @Inject constructor(
     private val catalog: CatalogRepository,
     private val playlists: PlaylistRepository,
     private val epg: EpgRepository,
+    private val favourites: FavouriteRepository,
     settings: SettingsRepository,
 ) : ViewModel() {
 
@@ -57,17 +60,27 @@ class LiveTvViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyList())
 
     val channels: Flow<PagingData<Stream>> = _filters
-        .flatMapLatest { catalog.channels(StreamKind.LIVE, it.playlistId, it.categoryId) }
+        .flatMapLatest { catalog.channels(StreamKind.LIVE, it.playlistId, it.categoryId, favouritesOnly = it.favouritesOnly) }
         .cachedIn(viewModelScope)
 
     /** Null while the first query is still running, so the UI can tell empty apart from loading. */
     val channelCount: StateFlow<Int?> = _filters
-        .map { catalog.count(StreamKind.LIVE, it.playlistId, it.categoryId) }
+        .map { catalog.count(StreamKind.LIVE, it.playlistId, it.categoryId, favouritesOnly = it.favouritesOnly) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), null)
 
     /** Current programme of every channel, keyed by [EpgProgram.mapKey]. */
     val nowPlaying: StateFlow<Map<String, EpgProgram>> = epg.observeNowPlaying()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyMap())
+
+    /** Uids of favourited channels for the selected playlist. */
+    val favouriteUids: StateFlow<Set<String>> = _filters
+        .map { it.playlistId }
+        .distinctUntilChanged()
+        .flatMapLatest { pid ->
+            if (pid == null) kotlinx.coroutines.flow.flowOf(emptySet())
+            else favourites.observeUids(pid, StreamKind.LIVE)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptySet())
 
     init {
         // Reopen where the user was watching last time, when the playlist still exists.
@@ -83,6 +96,14 @@ class LiveTvViewModel @Inject constructor(
 
     fun selectCategory(id: Long?) {
         _filters.update { it.copy(categoryId = id) }
+    }
+
+    fun toggleFavouritesOnly() {
+        _filters.update { it.copy(favouritesOnly = !it.favouritesOnly) }
+    }
+
+    fun toggleFavourite(stream: Stream) {
+        viewModelScope.launch { favourites.toggle(stream) }
     }
 
     /** Replaces the XMLTV id a channel is matched against (manual EPG mapping). */

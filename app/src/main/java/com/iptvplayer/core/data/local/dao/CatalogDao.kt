@@ -53,12 +53,16 @@ interface CatalogDao {
 
     @Query(
         """
-        SELECT * FROM streams
-        WHERE kind = :kind
-          AND (:playlistId IS NULL OR playlistId = :playlistId)
-          AND (:categoryId IS NULL OR categoryId = :categoryId)
-          AND (:query = '' OR name LIKE '%' || :query || '%')
-        ORDER BY sortIndex ASC
+        SELECT * FROM streams s
+        WHERE s.kind = :kind
+          AND (:playlistId IS NULL OR s.playlistId = :playlistId)
+          AND (:categoryId IS NULL OR s.categoryId = :categoryId)
+          AND (:query = '' OR s.name LIKE '%' || :query || '%')
+          AND (:favouritesOnly = 0 OR EXISTS (
+                SELECT 1 FROM favourites f
+                WHERE f.playlistId = s.playlistId AND f.uid = s.uid
+          ))
+        ORDER BY s.sortIndex ASC
         """,
     )
     fun pagingSource(
@@ -66,15 +70,20 @@ interface CatalogDao {
         playlistId: Long?,
         categoryId: Long?,
         query: String,
+        favouritesOnly: Boolean,
     ): PagingSource<Int, Stream>
 
     @Query(
         """
-        SELECT COUNT(*) FROM streams
-        WHERE kind = :kind
-          AND (:playlistId IS NULL OR playlistId = :playlistId)
-          AND (:categoryId IS NULL OR categoryId = :categoryId)
-          AND (:query = '' OR name LIKE '%' || :query || '%')
+        SELECT COUNT(*) FROM streams s
+        WHERE s.kind = :kind
+          AND (:playlistId IS NULL OR s.playlistId = :playlistId)
+          AND (:categoryId IS NULL OR s.categoryId = :categoryId)
+          AND (:query = '' OR s.name LIKE '%' || :query || '%')
+          AND (:favouritesOnly = 0 OR EXISTS (
+                SELECT 1 FROM favourites f
+                WHERE f.playlistId = s.playlistId AND f.uid = s.uid
+          ))
         """,
     )
     suspend fun countStreams(
@@ -82,6 +91,7 @@ interface CatalogDao {
         playlistId: Long?,
         categoryId: Long?,
         query: String,
+        favouritesOnly: Boolean,
     ): Int
 
     @Query("SELECT * FROM streams WHERE id = :id")

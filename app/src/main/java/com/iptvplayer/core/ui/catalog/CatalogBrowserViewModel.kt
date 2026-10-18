@@ -10,6 +10,7 @@ import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.repo.CatalogRepository
+import com.iptvplayer.core.data.repo.FavouriteRepository
 import com.iptvplayer.core.data.repo.PlaylistRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -29,6 +30,7 @@ import kotlinx.coroutines.launch
 data class CatalogFilters(
     val playlistId: Long? = null,
     val categoryId: Long? = null,
+    val favouritesOnly: Boolean = false,
 )
 
 /**
@@ -43,6 +45,7 @@ abstract class CatalogBrowserViewModel(
     private val kind: StreamKind,
     private val catalog: CatalogRepository,
     private val playlists: PlaylistRepository,
+    private val favourites: FavouriteRepository,
     settings: SettingsRepository,
 ) : ViewModel() {
 
@@ -59,13 +62,23 @@ abstract class CatalogBrowserViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyList())
 
     val items: Flow<PagingData<Stream>> = _filters
-        .flatMapLatest { catalog.channels(kind, it.playlistId, it.categoryId) }
+        .flatMapLatest { catalog.channels(kind, it.playlistId, it.categoryId, favouritesOnly = it.favouritesOnly) }
         .cachedIn(viewModelScope)
 
     /** Null while the first query runs, so the UI can tell empty apart from loading. */
     val itemCount: StateFlow<Int?> = _filters
-        .map { catalog.count(kind, it.playlistId, it.categoryId) }
+        .map { catalog.count(kind, it.playlistId, it.categoryId, favouritesOnly = it.favouritesOnly) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), null)
+
+    /** Uids of favourited items for the selected playlist. */
+    val favouriteUids: StateFlow<Set<String>> = _filters
+        .map { it.playlistId }
+        .distinctUntilChanged()
+        .flatMapLatest { pid ->
+            if (pid == null) kotlinx.coroutines.flow.flowOf(emptySet())
+            else favourites.observeUids(pid, kind)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptySet())
 
     init {
         // Reopen on the playlist the user was watching last time, when it still exists.
@@ -81,6 +94,14 @@ abstract class CatalogBrowserViewModel(
 
     fun selectCategory(id: Long?) {
         _filters.update { it.copy(categoryId = id) }
+    }
+
+    fun toggleFavourite(stream: Stream) {
+        viewModelScope.launch { favourites.toggle(stream) }
+    }
+
+    fun toggleFavouritesOnly() {
+        _filters.update { it.copy(favouritesOnly = !it.favouritesOnly) }
     }
 
     private companion object {
