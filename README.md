@@ -38,16 +38,18 @@ XMLTV address field.
 | Guide | XMLTV grid (channels as rows, one scroll for the whole grid), opens scrolled to "now" with live progress, day picker, manual "Sync guide". |
 | EPG import | Streaming parser: gzip and BOM aware, imports in batches, keeps a configurable window of days. |
 | EPG mapping | When a channel's tvg-id does not match the guide, tap the edit icon on its row to bind it to one of the XMLTV ids present in the imported guide; clear the mapping any time. The now/next label refreshes immediately. |
+| Search | Channels, movies and series by name, plus programmes via an SQL JOIN; a programme hit opens the channel at that point, a movie plays and a series opens its detail. |
+| Favourites | Star channels, movies and series; the star survives a playlist refresh (keyed by uid). A “Favourites” chip filters any browse screen to starred items only. |
+| Reminders | Set a reminder on a guide programme from its dialog; it fires a notification a few minutes before it starts. Upcoming reminders are listed in Settings with cancel. |
 | Background sync | WorkManager: periodic playlist refresh, periodic EPG sync, one-off refresh from the UI, and a stale-data refresh when the app starts. |
 | Settings | Theme (dark/light/system), hardware decoding, buffer size, audio language, User-Agent, Xtream output format (TS/HLS), refresh interval, EPG days. |
 | Android TV | Leanback launcher entry plus banner, focus-driven D-pad navigation, navigation rail instead of a bottom bar. |
 
 ## Not in this slice
 
-Planned next, in rough order: favourites and reminders, then recording/timeshift,
-profiles and parental PIN, Stalker portals, backup/restore, Chromecast and VPN.
-Local playlist **files** are also out: the add-playlist screen accepts links
-(`http`/`https`) only.
+Planned next, in rough order: recording/timeshift, profiles and parental PIN,
+Stalker portals, backup/restore, Chromecast and VPN. Local playlist **files** are
+also out: the add-playlist screen accepts links (`http`/`https`) only.
 
 ## Architecture
 
