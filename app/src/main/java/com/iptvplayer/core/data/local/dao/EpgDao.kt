@@ -70,11 +70,13 @@ interface EpgDao {
 
     /**
      * Guide search. Programmes are joined with the channel that carries them so a
-     * result can be labelled and opened without a second query.
+     * result can be labelled and opened without a second query. The channel
+     * logo needs its own alias: `p.*` already contributes a `logoUrl` column
+     * (the programme icon) and the duplicate name was ambiguous.
      */
     @Query(
         """
-        SELECT p.*, s.name AS channelName, s.id AS streamId, s.logoUrl AS logoUrl
+        SELECT p.*, s.name AS channelName, s.id AS streamId, s.logoUrl AS channelLogoUrl
         FROM epg_programs p
         JOIN streams s ON s.playlistId = p.playlistId
             AND s.epgKey = p.xmltvChannelId
@@ -108,6 +110,19 @@ interface EpgDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPrograms(programs: List<EpgProgram>)
+
+    /**
+     * Removes every programme of a playlist inside the window. Called just
+     * before the new guide batch is written, so a programme whose start time the
+     * provider moved replaces its old row instead of coexisting with it.
+     */
+    @Query(
+        """
+        DELETE FROM epg_programs
+        WHERE playlistId = :playlistId AND endUtc > :windowStart AND startUtc < :windowEnd
+        """,
+    )
+    suspend fun deleteWindowForPlaylist(playlistId: Long, windowStart: Long, windowEnd: Long)
 
     @Query("DELETE FROM epg_programs WHERE playlistId = :playlistId")
     suspend fun deleteForPlaylist(playlistId: Long)

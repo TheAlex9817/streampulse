@@ -12,5 +12,6 @@ data class EpgSearchResult(
     @Embedded val program: EpgProgram,
     val channelName: String,
     val streamId: Long,
-    val logoUrl: String?,
+    /** Channel logo from the joined stream row; search results show this one. */
+    val channelLogoUrl: String?,
 )

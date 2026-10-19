@@ -1,11 +1,13 @@
 package com.iptvplayer.feature.playlists
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.repo.EpgRepository
 import com.iptvplayer.core.data.repo.PlaylistRepository
 import com.iptvplayer.core.work.SyncScheduler
+import com.iptvplayer.R
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -16,12 +18,19 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+/** A snackbar message to show once: string resource plus its format arguments. */
+data class UiMessage(
+    @StringRes val id: Int,
+    val args: List<Any> = emptyList(),
+)
+
 data class PlaylistsUiState(
     /** Playlists whose channels are being re-imported right now. */
     val busy: Set<Long> = emptySet(),
     /** Playlists whose guide is being downloaded right now. */
     val syncingGuide: Set<Long> = emptySet(),
-    val message: String? = null,
+    /** Valid only until it is consumed: view models cannot reach the localised text. */
+    val message: UiMessage? = null,
 )
 
 @HiltViewModel
@@ -42,10 +51,23 @@ class PlaylistsViewModel @Inject constructor(
             busy(id) {
                 runCatching { playlists.refresh(id) }
                     .onSuccess { result ->
-                        _state.update { it.copy(message = "${result.total} channels imported") }
+                        _state.update {
+                            it.copy(
+                                message = UiMessage(
+                                    R.string.playlist_imported_counts,
+                                    listOf(result.live, result.movies, result.series),
+                                ),
+                            )
+                        }
                     }
                     .onFailure { failure ->
-                        _state.update { it.copy(message = failure.message ?: "Refresh failed") }
+                        failure.message
+                            ?.let { detail ->
+                                _state.update {
+                                    it.copy(message = UiMessage(R.string.playlist_refresh_failed_detail, listOf(detail)))
+                                }
+                            }
+                            ?: _state.update { it.copy(message = UiMessage(R.string.playlist_refresh_failed)) }
                     }
             }
         }
@@ -57,11 +79,22 @@ class PlaylistsViewModel @Inject constructor(
             runCatching { epg.sync(id) }
                 .onSuccess { result ->
                     _state.update {
-                        it.copy(message = "${result.programmes} programmes synced for ${result.channels} channels")
+                        it.copy(
+                            message = UiMessage(
+                                R.string.playlist_guide_synced,
+                                listOf(result.programmes, result.channels),
+                            ),
+                        )
                     }
                 }
                 .onFailure { failure ->
-                    _state.update { it.copy(message = failure.message ?: "Guide sync failed") }
+                    failure.message
+                        ?.let { detail ->
+                            _state.update {
+                                it.copy(message = UiMessage(R.string.playlist_guide_sync_failed_detail, listOf(detail)))
+                            }
+                        }
+                        ?: _state.update { it.copy(message = UiMessage(R.string.playlist_guide_sync_failed)) }
                 }
             _state.update { it.copy(syncingGuide = it.syncingGuide - id) }
         }
@@ -74,14 +107,14 @@ class PlaylistsViewModel @Inject constructor(
     fun delete(id: Long) {
         viewModelScope.launch {
             playlists.delete(id)
-            _state.update { it.copy(message = "Playlist removed") }
+            _state.update { it.copy(message = UiMessage(R.string.playlist_removed)) }
         }
     }
 
     fun refreshAll() {
         viewModelScope.launch {
             syncScheduler.refreshNow()
-            _state.update { it.copy(message = "Refreshing every playlist…") }
+            _state.update { it.copy(message = UiMessage(R.string.playlist_refreshing_all)) }
         }
     }
 

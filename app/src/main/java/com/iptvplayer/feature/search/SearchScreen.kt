@@ -39,6 +39,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
 import coil.compose.AsyncImage
 import com.iptvplayer.R
 import com.iptvplayer.core.data.model.EpgSearchResult
@@ -62,6 +63,7 @@ fun SearchScreen(
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
     val searching by viewModel.searching.collectAsStateWithLifecycle()
+    val settledTerm by viewModel.settledTerm.collectAsStateWithLifecycle()
     val programmes by viewModel.programmes.collectAsStateWithLifecycle()
     val channels = viewModel.channels.collectAsLazyPagingItems()
     val movies = viewModel.movies.collectAsLazyPagingItems()
@@ -73,7 +75,12 @@ fun SearchScreen(
         series.loadState.refresh is LoadState.Loading
     val anyResults = channels.itemCount > 0 || movies.itemCount > 0 ||
         series.itemCount > 0 || programmes.isNotEmpty()
-    val nothingFound = searching && !anyLoading && !anyResults
+    // The results lag the keystrokes by the debounce window; "settled" makes
+    // sure the message only speaks for the query that was actually searched.
+    val nothingFound = searching &&
+        !anyLoading &&
+        !anyResults &&
+        settledTerm == query.trim()
 
     Column(modifier = modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -120,7 +127,7 @@ fun SearchScreen(
                     }
                     items(
                         count = channels.itemCount,
-                        key = { index -> "channel-${channels.peek(index)?.id ?: index}" },
+                        key = channels.itemKey { it.id },
                     ) { index ->
                         val stream = channels[index]
                         if (stream != null) {
@@ -139,7 +146,7 @@ fun SearchScreen(
                     }
                     items(
                         count = movies.itemCount,
-                        key = { index -> "movie-${movies.peek(index)?.id ?: index}" },
+                        key = movies.itemKey { it.id },
                     ) { index ->
                         val stream = movies[index]
                         if (stream != null) {
@@ -158,7 +165,7 @@ fun SearchScreen(
                     }
                     items(
                         count = series.itemCount,
-                        key = { index -> "series-${series.peek(index)?.id ?: index}" },
+                        key = series.itemKey { it.id },
                     ) { index ->
                         val stream = series[index]
                         if (stream != null) {
@@ -262,7 +269,7 @@ private fun ProgrammeResult(
 ) {
     ChannelRow(
         name = result.channelName,
-        logoUrl = result.logoUrl,
+        logoUrl = result.channelLogoUrl,
         channelNumber = null,
         program = result.program,
         onClick = onClick,

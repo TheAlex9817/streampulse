@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -62,6 +63,9 @@ fun CatalogGridScreen(
 ) {
     val isTv = LocalIsTv.current
     val overscan = if (isTv) 48.dp else 0.dp
+    // Vertical overscan is smaller: the bottom already scrolls, and a full 48 dp
+    // inset would push the hero off a 540 dp tall screen.
+    val verticalOverscan = if (isTv) 24.dp else 0.dp
     val playlists by viewModel.playlistList.collectAsStateWithLifecycle()
     // The hero follows the focused card, like every TV home screen: moving the
     // D-pad swaps the artwork and the title in the banner.
@@ -72,9 +76,9 @@ fun CatalogGridScreen(
     val favouriteUids by viewModel.favouriteUids.collectAsStateWithLifecycle()
     val paged = viewModel.items.collectAsLazyPagingItems()
 
-    // A new category invalidates the focused card: the hero would otherwise
+    // A changed filter invalidates the focused card: the hero would otherwise
     // keep showing a title that is no longer on screen.
-    LaunchedEffect(filters.categoryId, filters.playlistId) {
+    LaunchedEffect(filters) {
         focused = null
     }
 
@@ -82,7 +86,7 @@ fun CatalogGridScreen(
     val allCategories = stringResource(allCategoriesLabel)
 
     when {
-        count == null -> LoadingBox(modifier.padding(horizontal = overscan))
+        count == null -> LoadingBox(modifier.padding(horizontal = overscan, vertical = verticalOverscan))
 
         playlists.isEmpty() -> EmptyState(
             title = stringResource(R.string.state_no_playlist_title),
@@ -90,17 +94,17 @@ fun CatalogGridScreen(
             icon = emptyIcon,
             actionLabel = stringResource(R.string.action_add_playlist),
             onAction = onAddPlaylist,
-            modifier = modifier.padding(horizontal = overscan),
+            modifier = modifier.padding(horizontal = overscan, vertical = verticalOverscan),
         )
 
         count == 0 -> EmptyState(
             title = stringResource(emptyTitle),
             message = stringResource(emptyBody),
             icon = emptyIcon,
-            modifier = modifier.padding(horizontal = overscan),
+            modifier = modifier.padding(horizontal = overscan, vertical = verticalOverscan),
         )
 
-        isTv -> Row(modifier = modifier.fillMaxSize().padding(horizontal = overscan)) {
+        isTv -> Row(modifier = modifier.fillMaxSize().padding(horizontal = overscan, vertical = verticalOverscan)) {
             CategoryRail(
                 categories = categories,
                 selectedId = filters.categoryId,
@@ -116,25 +120,33 @@ fun CatalogGridScreen(
                 // optional: the grid composes before the first page arrives.
                 val heroStream = focused ?: if (paged.itemCount > 0) paged.peek(0) else null
                 heroStream?.let { hero: Stream ->
+                    // A 1080p TV has 540 dp of height: the phone-sized hero plus
+                    // the chip stack would leave no room for a whole card row.
                     HeroBanner(
                         stream = hero,
                         onPlay = { onOpen(hero, filters.categoryId) },
                         modifier = Modifier.padding(12.dp),
+                        height = TV_HERO_HEIGHT,
                     )
                     Spacer(Modifier.height(8.dp))
                 }
-                FavouritesFilterChip(
-                    selected = filters.favouritesOnly,
-                    onToggle = viewModel::toggleFavouritesOnly,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-                if (playlists.size > 1) {
-                    PlaylistChips(
-                        playlists = playlists,
-                        selectedId = filters.playlistId,
-                        allLabel = stringResource(R.string.live_all_playlists),
-                        onSelect = viewModel::selectPlaylist,
+                // Favourites and playlist filters share one row so the header
+                // stack stays as short as the TV grid needs it to be.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FavouritesFilterChip(
+                        selected = filters.favouritesOnly,
+                        onToggle = viewModel::toggleFavouritesOnly,
+                        modifier = Modifier.padding(start = 12.dp),
                     )
+                    if (playlists.size > 1) {
+                        PlaylistChips(
+                            playlists = playlists,
+                            selectedId = filters.playlistId,
+                            allLabel = stringResource(R.string.live_all_playlists),
+                            onSelect = viewModel::selectPlaylist,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
                 PosterGrid(
                     paged = paged,
@@ -231,7 +243,7 @@ private fun PosterGrid(
                         title = stream.displayName,
                         posterUrl = stream.logoUrl,
                         onClick = { onOpen(stream) },
-                        isFavourite = stream.uid in favouriteUids,
+                        isFavourite = stream.favouriteKey in favouriteUids,
                         onToggleFavourite = { onToggleFavourite(stream) },
                         onFocused = { onFocused(stream) },
                     )
@@ -242,5 +254,14 @@ private fun PosterGrid(
 }
 
 private val RAIL_WIDTH = 240.dp
-private val TV_CELL_WIDTH = 200.dp
+/**
+ * Cell width on a television.
+ *
+ * The grid fits as many columns as the width allows, so a wide cell means a
+ * tall poster: at 200 dp the artwork alone was 390 dp tall and the title of
+ * the first row fell below the fold. At 150 dp the row shows five posters and
+ * the title is on screen, which is what the viewer needs to tell them apart.
+ */
+private val TV_CELL_WIDTH = 150.dp
 private val PHONE_CELL_WIDTH = 132.dp
+private val TV_HERO_HEIGHT = 150.dp

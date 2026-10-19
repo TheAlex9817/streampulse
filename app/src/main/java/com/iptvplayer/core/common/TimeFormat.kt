@@ -1,5 +1,7 @@
 package com.iptvplayer.core.common
 
+import android.content.res.Resources
+import com.iptvplayer.R
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -11,7 +13,8 @@ import java.util.Locale
  * Time helpers for the guide and the player overlay.
  *
  * Everything is stored in UTC milliseconds and rendered in the device time zone,
- * which is what XMLTV providers expect.
+ * which is what XMLTV providers expect. Labels named after a day ("Today") are
+ * string resources, so they localise like every other user-facing text.
  */
 object TimeFormat {
 
@@ -24,7 +27,31 @@ object TimeFormat {
     /** "18:30 – 19:15" */
     fun range(startUtc: Long, endUtc: Long): String = "${time(startUtc)} – ${time(endUtc)}"
 
-    /** "Today", "Tomorrow" or "Sat 25" for anything further away. */
+    /**
+     * Resource id of the relative day label ("Today"…), or null when the day is
+     * farther away and the caller shows a formatted date instead. Composables
+     * resolve it with `stringResource`; non-composables use [dayLabel].
+     */
+    fun dayLabelRes(epochMillis: Long): Int? {
+        val date = localDate(epochMillis)
+        val today = LocalDate.now()
+        return when (date) {
+            today -> R.string.time_today
+            today.plusDays(1) -> R.string.time_tomorrow
+            today.minusDays(1) -> R.string.time_yesterday
+            else -> null
+        }
+    }
+
+    /** "Today", "Tomorrow" or "Sat 25", resolved through the app resources. */
+    fun dayLabel(epochMillis: Long, resources: Resources): String =
+        dayLabelRes(epochMillis)?.let { resources.getString(it) }
+            ?: formattedDay(epochMillis)
+
+    /**
+     * Same label without resource access, for the callers that cannot resolve
+     * the strings: it stays device-English instead. Prefer the overload above.
+     */
     fun dayLabel(epochMillis: Long): String {
         val date = localDate(epochMillis)
         val today = LocalDate.now()
@@ -32,7 +59,7 @@ object TimeFormat {
             today -> "Today"
             today.plusDays(1) -> "Tomorrow"
             today.minusDays(1) -> "Yesterday"
-            else -> date.format(dayAndMonth)
+            else -> formattedDay(epochMillis)
         }
     }
 
@@ -59,6 +86,16 @@ object TimeFormat {
         }
     }
 
+    /** Same countdown with a localised "now". */
+    fun minutesUntil(epochMillis: Long, resources: Resources, now: Long = System.currentTimeMillis()): String {
+        val minutes = ((epochMillis - now).coerceAtLeast(0) / 60_000L)
+        return when {
+            minutes < 1 -> resources.getString(R.string.time_now)
+            minutes < 60 -> "${minutes}m"
+            else -> "${minutes / 60}h ${minutes % 60}m"
+        }
+    }
+
     fun startOfDay(epochMillis: Long): Long = localDate(epochMillis)
         .atStartOfDay(ZoneId.systemDefault())
         .toInstant()
@@ -71,4 +108,6 @@ object TimeFormat {
 
     private fun localDate(epochMillis: Long): LocalDate =
         Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+
+    private fun formattedDay(epochMillis: Long): String = localDate(epochMillis).format(dayAndMonth)
 }

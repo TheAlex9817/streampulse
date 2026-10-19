@@ -128,6 +128,12 @@
     <string name="search_kind_movie">Movie</string>
     <string name="search_kind_series">Series</string>
 
+    <!-- Relative time labels, resolved by core/common/TimeFormat -->
+    <string name="time_today">Today</string>
+    <string name="time_tomorrow">Tomorrow</string>
+    <string name="time_yesterday">Yesterday</string>
+    <string name="time_now">now</string>
+
     <!-- Playlists -->
     <string name="playlists_empty_title">No playlists yet</string>
     <string name="playlists_empty_body">Add an M3U link or an Xtream Codes account to start watching.</string>
@@ -139,6 +145,14 @@
     <string name="playlist_epg_count">%1$d programmes in the guide</string>
     <string name="playlist_last_refresh">Updated %1$s</string>
     <string name="playlist_never_refreshed">Never updated</string>
+    <string name="playlist_imported_counts">%1$d channels, %2$d movies and %3$d series imported</string>
+    <string name="playlist_refresh_failed">Refresh failed</string>
+    <string name="playlist_refresh_failed_detail">Refresh failed: %1$s</string>
+    <string name="playlist_guide_synced">%1$d programmes synced for %2$d channels</string>
+    <string name="playlist_guide_sync_failed">Guide sync failed</string>
+    <string name="playlist_guide_sync_failed_detail">Guide sync failed: %1$s</string>
+    <string name="playlist_removed">Playlist removed</string>
+    <string name="playlist_refreshing_all">Refreshing every playlist…</string>
     <string name="playlist_enabled">Enabled</string>
     <string name="playlist_type_m3u">M3U</string>
     <string name="playlist_type_xtream">Xtream</string>

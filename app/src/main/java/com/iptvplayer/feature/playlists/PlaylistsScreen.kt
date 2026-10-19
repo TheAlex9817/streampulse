@@ -34,9 +34,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +50,7 @@ import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.modifier.tvFocusable
+import kotlinx.coroutines.launch
 
 @Composable
 fun PlaylistsScreen(
@@ -59,11 +62,20 @@ fun PlaylistsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingDelete by remember { mutableStateOf<Playlist?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(state.message) {
-        val message = state.message ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
+    // The view model carries a string resource, not the text: it has no access
+    // to the localised strings, so the screen resolves the message here.
+    val messageText = state.message?.let { context.getString(it.id, *it.args.toTypedArray()) }
+
+    LaunchedEffect(messageText) {
+        if (messageText == null) return@LaunchedEffect
+        // Consume before showing: leaving the screen mid-snackbar must not
+        // replay the message. The snackbar itself runs in the screen-lifetime
+        // scope, so clearing the consumed state cannot cancel it mid-display.
         viewModel.consumeMessage()
+        scope.launch { snackbarHostState.showSnackbar(messageText) }
     }
 
     Scaffold(
@@ -143,6 +155,7 @@ private fun PlaylistCard(
     onToggleEnabled: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
+    val context = LocalContext.current
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -180,7 +193,7 @@ private fun PlaylistCard(
                         text = stringResource(
                             R.string.playlist_last_refresh,
                             playlist.lastRefreshedAt
-                                ?.let { "${TimeFormat.dayLabel(it)} ${TimeFormat.time(it)}" }
+                                ?.let { "${TimeFormat.dayLabel(it, context.resources)} ${TimeFormat.time(it)}" }
                                 ?: stringResource(R.string.playlist_never_refreshed),
                         ),
                         style = MaterialTheme.typography.bodySmall,

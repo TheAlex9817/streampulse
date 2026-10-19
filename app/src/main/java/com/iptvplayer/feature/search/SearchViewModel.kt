@@ -91,6 +91,14 @@ class SearchViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(TIMEOUT_MS), false)
 
+    /**
+     * The term the data flows actually reflect: the raw query after the debounce
+     * delay. A screen must not declare "no results" before this catches up with
+     * [query], or the stale empty state flashes while the keystrokes are pending.
+     */
+    val settledTerm: StateFlow<String> = terms
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(TIMEOUT_MS), "")
+
     fun onQueryChange(value: String) {
         _query.value = value
     }

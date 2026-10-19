@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.iptvplayer.R
@@ -51,13 +52,14 @@ fun HeroBanner(
     stream: Stream,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
+    height: Dp = 220.dp,
     subtitle: String? = null,
 ) {
     val shape = RoundedCornerShape(20.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(220.dp)
+            .height(height)
             .clip(shape)
             .background(
                 Brush.horizontalGradient(

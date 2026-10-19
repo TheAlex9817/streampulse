@@ -9,7 +9,6 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.iptvplayer.core.data.repo.PlaylistRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -62,8 +61,15 @@ class SyncScheduler @Inject constructor(
 
     /** One-off refresh, triggered from the UI (pull to refresh, add playlist...). */
     fun refreshNow(playlistId: Long? = null) {
+        enqueueRefresh(playlistId, onDemand = true)
+    }
+
+    private fun enqueueRefresh(playlistId: Long?, onDemand: Boolean) {
         val data = Data.Builder()
             .putLong(RefreshPlaylistsWorker.KEY_PLAYLIST_ID, playlistId ?: RefreshPlaylistsWorker.NO_PLAYLIST)
+            // An explicit one-off sync overrides the auto-refresh setting;
+            // the stale-data top-up below still honours it.
+            .putBoolean(RefreshPlaylistsWorker.KEY_ON_DEMAND, onDemand)
             .build()
         workManager.enqueueUniqueWork(
             REFRESH_ONE_SHOT,
@@ -79,6 +85,9 @@ class SyncScheduler @Inject constructor(
     fun syncGuideNow(playlistId: Long? = null) {
         val data = Data.Builder()
             .putLong(EpgSyncWorker.KEY_PLAYLIST_ID, playlistId ?: EpgSyncWorker.NO_PLAYLIST)
+            // "Sync the guide now" is an explicit request: it runs even when
+            // the automatic guide sync is disabled.
+            .putBoolean(EpgSyncWorker.KEY_ON_DEMAND, true)
             .build()
         workManager.enqueueUniqueWork(
             EPG_ONE_SHOT,
@@ -89,12 +98,6 @@ class SyncScheduler @Inject constructor(
                 .build(),
         )
     }
-
-    /** True while a manual refresh is in flight, so the UI can show a spinner. */
-    suspend fun isSyncing(): Boolean = workManager
-        .getWorkInfosForUniqueWork(REFRESH_ONE_SHOT)
-        .get()
-        .any { !it.state.isFinished && it.state != WorkInfo.State.CANCELLED }
 
     /**
      * Called at startup: only kicks off a refresh when the data has gone stale,
@@ -107,7 +110,7 @@ class SyncScheduler @Inject constructor(
             .maxOrNull() ?: 0L
         val stale = lastRefresh == 0L ||
             System.currentTimeMillis() - lastRefresh > refreshIntervalHours * HOUR_MS
-        if (stale && playlists.count() > 0) refreshNow()
+        if (stale && playlists.count() > 0) enqueueRefresh(null, onDemand = false)
     }
 
     private companion object {

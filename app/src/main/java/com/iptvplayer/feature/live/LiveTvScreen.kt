@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
 import com.iptvplayer.R
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
@@ -49,6 +50,9 @@ fun LiveTvScreen(
 ) {
     val isTv = LocalIsTv.current
     val overscan = if (isTv) 48.dp else 0.dp
+    // A smaller vertical inset: only the top of the rail and of the chip stack
+    // would ever be clipped, and the list already scrolls past the bottom.
+    val verticalOverscan = if (isTv) 24.dp else 0.dp
     val playlists by viewModel.playlistList.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
@@ -63,25 +67,17 @@ fun LiveTvScreen(
 
     var mappingStream by remember { mutableStateOf<Stream?>(null) }
     var availableChannels by remember { mutableStateOf<List<String>>(emptyList()) }
-    var currentPrograms by remember { mutableStateOf<Map<String, com.iptvplayer.core.data.model.EpgProgram?>>(emptyMap()) }
     androidx.compose.runtime.LaunchedEffect(mappingStream) {
-        val s = mappingStream
-        if (s != null) {
-            availableChannels = viewModel.availableEpgChannels(s.playlistId)
-            currentPrograms = availableChannels.associateWith { id ->
-                viewModel.currentProgram(s.playlistId, id)
-            }
-        } else {
-            availableChannels = emptyList()
-            currentPrograms = emptyMap()
-        }
+        availableChannels = mappingStream?.let { viewModel.availableEpgChannels(it.playlistId) } ?: emptyList()
     }
 
     mappingStream?.let { stream ->
         EpgMappingDialog(
             stream = stream,
             availableChannels = availableChannels,
-            currentProgram = { id -> currentPrograms[id] },
+            // Reuse the now-playing map: one DAO query per guide channel is
+            // wasted work, the map is already keyed the same way.
+            currentProgram = { id -> nowPlaying[EpgProgram.mapKey(stream.playlistId, id)] },
             onPick = { key -> viewModel.mapEpg(stream.id, key); mappingStream = null },
             onClear = { viewModel.mapEpg(stream.id, null); mappingStream = null },
             onDismiss = { mappingStream = null },
@@ -89,7 +85,7 @@ fun LiveTvScreen(
     }
 
     when {
-        channelCount == null -> LoadingBox(modifier.padding(horizontal = overscan))
+        channelCount == null -> LoadingBox(modifier.padding(horizontal = overscan, vertical = verticalOverscan))
 
         playlists.isEmpty() -> EmptyState(
             title = stringResource(R.string.state_no_playlist_title),
@@ -97,16 +93,16 @@ fun LiveTvScreen(
             icon = Icons.Outlined.LiveTv,
             actionLabel = stringResource(R.string.action_add_playlist),
             onAction = onAddPlaylist,
-            modifier = modifier.padding(horizontal = overscan),
+            modifier = modifier.padding(horizontal = overscan, vertical = verticalOverscan),
         )
 
         channelCount == 0 -> EmptyState(
             title = stringResource(R.string.state_no_channels),
             message = stringResource(R.string.state_no_channels_body),
-            modifier = modifier.padding(horizontal = overscan),
+            modifier = modifier.padding(horizontal = overscan, vertical = verticalOverscan),
         )
 
-        isTv -> Row(modifier = modifier.fillMaxSize().padding(horizontal = overscan)) {
+        isTv -> Row(modifier = modifier.fillMaxSize().padding(horizontal = overscan, vertical = verticalOverscan)) {
             CategoryRail(
                 categories = categories,
                 selectedId = filters.categoryId,
@@ -206,7 +202,7 @@ private fun ChannelList(
             modifier = modifier.fillMaxSize(),
             contentPadding = PaddingValues(vertical = 8.dp),
         ) {
-            items(count = items.itemCount, key = { index -> items.peek(index)?.id ?: index }) { index ->
+            items(count = items.itemCount, key = items.itemKey { it.id }) { index ->
                 val stream = items[index]
                 if (stream != null) {
                     ChannelRow(
@@ -214,7 +210,7 @@ private fun ChannelList(
                         program = stream.nowPlayingIn(nowPlaying),
                         onClick = { onChannelClick(stream) },
                         onMapEpg = if (stream.nowPlayingIn(nowPlaying) == null) onMapEpg else null,
-                        isFavourite = stream.uid in favouriteUids,
+                        isFavourite = stream.favouriteKey in favouriteUids,
                         onToggleFavourite = { onToggleFavourite(stream) },
                     )
                 }

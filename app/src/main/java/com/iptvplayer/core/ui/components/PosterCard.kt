@@ -110,7 +110,13 @@ fun PosterCard(
                 focused = it.isFocused
                 if (it.isFocused) onFocused?.invoke()
             }
-            .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
+            .tvFocusable(
+                shape = shape,
+                // The card already animates its own lift and tilt; the default
+                // 1.1f here would compose to 1.23x and spill over neighbours.
+                scale = 1f,
+                borderColor = MaterialTheme.colorScheme.primary,
+            )
             .clip(shape)
             .clickable(onClick = onClick)
             .padding(6.dp),
