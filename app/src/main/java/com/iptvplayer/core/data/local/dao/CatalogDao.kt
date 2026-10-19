@@ -51,6 +51,13 @@ interface CatalogDao {
 
     // ------------------------------------------------------------------- streams
 
+    /**
+     * The unfiltered catalogue.
+     *
+     * It deliberately does not touch the `favourites` table: Room invalidates a
+     * paging source when any table it reads changes, and a favourite toggle
+     * would then reload the whole list, dropping the focus the viewer had.
+     */
     @Query(
         """
         SELECT * FROM streams s
@@ -58,10 +65,6 @@ interface CatalogDao {
           AND (:playlistId IS NULL OR s.playlistId = :playlistId)
           AND (:categoryId IS NULL OR s.categoryId = :categoryId)
           AND (:query = '' OR s.name LIKE '%' || :query || '%')
-          AND (:favouritesOnly = 0 OR EXISTS (
-                SELECT 1 FROM favourites f
-                WHERE f.playlistId = s.playlistId AND f.uid = s.uid
-          ))
         ORDER BY s.sortIndex ASC
         """,
     )
@@ -70,7 +73,28 @@ interface CatalogDao {
         playlistId: Long?,
         categoryId: Long?,
         query: String,
-        favouritesOnly: Boolean,
+    ): PagingSource<Int, Stream>
+
+    /** The favourites-only view: here a favourite write must refresh the list. */
+    @Query(
+        """
+        SELECT * FROM streams s
+        WHERE s.kind = :kind
+          AND (:playlistId IS NULL OR s.playlistId = :playlistId)
+          AND (:categoryId IS NULL OR s.categoryId = :categoryId)
+          AND (:query = '' OR s.name LIKE '%' || :query || '%')
+          AND EXISTS (
+                SELECT 1 FROM favourites f
+                WHERE f.playlistId = s.playlistId AND f.uid = s.uid
+          )
+        ORDER BY s.sortIndex ASC
+        """,
+    )
+    fun pagingSourceFavourites(
+        kind: StreamKind,
+        playlistId: Long?,
+        categoryId: Long?,
+        query: String,
     ): PagingSource<Int, Stream>
 
     @Query(
@@ -80,10 +104,6 @@ interface CatalogDao {
           AND (:playlistId IS NULL OR s.playlistId = :playlistId)
           AND (:categoryId IS NULL OR s.categoryId = :categoryId)
           AND (:query = '' OR s.name LIKE '%' || :query || '%')
-          AND (:favouritesOnly = 0 OR EXISTS (
-                SELECT 1 FROM favourites f
-                WHERE f.playlistId = s.playlistId AND f.uid = s.uid
-          ))
         """,
     )
     suspend fun countStreams(
@@ -91,7 +111,26 @@ interface CatalogDao {
         playlistId: Long?,
         categoryId: Long?,
         query: String,
-        favouritesOnly: Boolean,
+    ): Int
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM streams s
+        WHERE s.kind = :kind
+          AND (:playlistId IS NULL OR s.playlistId = :playlistId)
+          AND (:categoryId IS NULL OR s.categoryId = :categoryId)
+          AND (:query = '' OR s.name LIKE '%' || :query || '%')
+          AND EXISTS (
+                SELECT 1 FROM favourites f
+                WHERE f.playlistId = s.playlistId AND f.uid = s.uid
+          )
+        """,
+    )
+    suspend fun countStreamsFavourites(
+        kind: StreamKind,
+        playlistId: Long?,
+        categoryId: Long?,
+        query: String,
     ): Int
 
     @Query("SELECT * FROM streams WHERE id = :id")

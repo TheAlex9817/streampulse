@@ -39,13 +39,21 @@ class CatalogRepository @Inject constructor(
             enablePlaceholders = false,
         ),
     ) {
-        db.catalogDao().pagingSource(
-            kind = kind,
-            playlistId = playlistId,
-            categoryId = categoryId,
-            query = query.trim(),
-            favouritesOnly = favouritesOnly,
-        )
+        if (favouritesOnly) {
+            db.catalogDao().pagingSourceFavourites(
+                kind = kind,
+                playlistId = playlistId,
+                categoryId = categoryId,
+                query = query.trim(),
+            )
+        } else {
+            db.catalogDao().pagingSource(
+                kind = kind,
+                playlistId = playlistId,
+                categoryId = categoryId,
+                query = query.trim(),
+            )
+        }
     }.flow
 
     suspend fun count(
@@ -54,7 +62,11 @@ class CatalogRepository @Inject constructor(
         categoryId: Long? = null,
         query: String = "",
         favouritesOnly: Boolean = false,
-    ): Int = db.catalogDao().countStreams(kind, playlistId, categoryId, query.trim(), favouritesOnly)
+    ): Int = if (favouritesOnly) {
+        db.catalogDao().countStreamsFavourites(kind, playlistId, categoryId, query.trim())
+    } else {
+        db.catalogDao().countStreams(kind, playlistId, categoryId, query.trim())
+    }
 
     suspend fun channel(id: Long): Stream? = db.catalogDao().streamById(id)
     suspend fun setEpgKey(streamId: Long, epgKey: String?) = db.catalogDao().setEpgKey(streamId, epgKey)
