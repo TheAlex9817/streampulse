@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import android.app.Activity
 import android.content.pm.ActivityInfo
@@ -104,6 +105,7 @@ import com.iptvplayer.core.ui.theme.LocalExtraColors
 import com.iptvplayer.core.ui.theme.LocalIsTv
 import com.iptvplayer.feature.live.ChannelLogo
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /**
  * Full screen playback with a live TV overlay.
@@ -159,6 +161,9 @@ fun PlayerScreen(
     val playing = playback.isPlaying
     val focusManager = LocalFocusManager.current
     val playerFocus = remember { FocusRequester() }
+    // Focus entry point for the overlay: the D-pad lands here when the controls
+    // appear, so the viewer never has to hunt for them.
+    val mainControlFocus = remember { FocusRequester() }
 
     // Using any control restarts the auto-hide countdown.
     val keepAlive: () -> Unit = { interaction++ }
@@ -188,14 +193,20 @@ fun PlayerScreen(
         }
     }
 
-    // The overlay fades out on its own while playing, and stays put on errors.
+    // On phones the overlay fades out on its own while playing. On TV it stays:
+    // the viewer navigates it with the D-pad, and a timer that hides the
+    // controls mid-navigation is the fastest way to make a remote feel broken.
+    // Back dismisses it.
     LaunchedEffect(controlsVisible, interaction, playing, failed) {
-        if (controlsVisible && !failed && (isTv || playing)) {
+        if (controlsVisible && !failed && !isTv && playing) {
             delay(CONTROLS_TIMEOUT_MS)
             controlsVisible = false
         }
     }
 
+    // Focus returns to the video when the overlay goes away. The forward
+    // direction is handled inside PlayerOverlay, which knows when its buttons
+    // are actually attached.
     LaunchedEffect(controlsVisible) {
         if (!controlsVisible) {
             focusManager.clearFocus(force = true)
@@ -221,32 +232,48 @@ fun PlayerScreen(
     }
 
     val handleKey: (KeyEvent) -> Boolean = { event ->
-        if (event.type == KeyEventType.KeyDown) {
+        if (event.type != KeyEventType.KeyDown) {
+            false
+        } else {
             interaction++
-            when (event.key) {
-                Key.MediaPlayPause -> { viewModel.togglePlayPause(); true }
-                Key.MediaPlay -> { viewModel.play(); true }
-                Key.MediaPause -> { viewModel.pause(); true }
-                Key.MediaNext, Key.ChannelUp -> { viewModel.next(); true }
-                Key.MediaPrevious, Key.ChannelDown -> { viewModel.previous(); true }
-                else -> if (!controlsVisible && !channelListOpen) {
-                    // Hidden controls turn the arrow keys into shortcuts.
-                    when (event.key) {
-                        Key.DirectionUp, Key.DirectionLeft -> { viewModel.previous(); true }
-                        Key.DirectionDown, Key.DirectionRight -> { viewModel.next(); true }
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+            // The channel list owns the D-pad while it is open: arrows must move
+            // between channels, not zap.
+            if (channelListOpen) {
+                when (event.key) {
+                    Key.MediaNext, Key.ChannelUp -> { viewModel.next(); true }
+                    Key.MediaPrevious, Key.ChannelDown -> { viewModel.previous(); true }
+                    else -> false
+                }
+            } else {
+                when (event.key) {
+                    Key.MediaPlayPause -> { viewModel.togglePlayPause(); true }
+                    Key.MediaPlay -> { viewModel.play(); true }
+                    Key.MediaPause -> { viewModel.pause(); true }
+                    Key.MediaNext, Key.ChannelUp -> { viewModel.next(); true }
+                    Key.MediaPrevious, Key.ChannelDown -> { viewModel.previous(); true }
+                    // With the controls on screen the arrows belong to the focus
+                    // system, so the D-pad walks the buttons.
+                    Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> {
+                        if (controlsVisible) {
+                            false
+                        } else {
+                            when (event.key) {
+                                Key.DirectionUp, Key.DirectionLeft -> { viewModel.previous(); true }
+                                else -> { viewModel.next(); true }
+                            }
+                        }
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        if (controlsVisible) {
+                            false
+                        } else {
                             controlsVisible = true
                             true
                         }
-
-                        else -> false
                     }
-                } else {
-                    false
+                    else -> false
                 }
             }
-        } else {
-            false
         }
     }
 
@@ -255,7 +282,10 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(playerFocus)
-            .focusable()
+            // On TV the overlay owns the focus: a focusable video surface would
+            // trap the D-pad, because the directional search only looks at
+            // siblings, never at the children of the focused node.
+            .then(if (isTv) Modifier else Modifier.focusable())
             .onPreviewKeyEvent(handleKey)
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { controlsVisible = !controlsVisible })
@@ -268,6 +298,11 @@ fun PlayerScreen(
                         useController = false
                         keepScreenOn = true
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                        // A SurfaceView grabs the focus by itself, which would
+                        // swallow every D-pad press before it reaches the
+                        // overlay.
+                        isFocusable = false
+                        isFocusableInTouchMode = false
                     }
                 },
                 update = { view ->
@@ -304,6 +339,7 @@ fun PlayerScreen(
                 position = position,
                 bufferedPosition = bufferedPosition,
                 onSeek = viewModel::seekTo,
+                mainControlFocus = mainControlFocus,
                 onBack = onBack,
                 onPrevious = { keepAlive(); viewModel.previous(); channelListOpen = true },
                 onPlayPause = { keepAlive(); viewModel.togglePlayPause() },
@@ -365,6 +401,7 @@ private fun PlayerOverlay(
     position: Long,
     bufferedPosition: Long,
     onSeek: (Long) -> Unit,
+    mainControlFocus: FocusRequester,
     onBack: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
@@ -372,6 +409,15 @@ private fun PlayerOverlay(
     onChannels: () -> Unit,
     onAspectRatio: () -> Unit,
 ) {
+    // The overlay asks for focus itself: a request from the parent can land
+    // before the button is attached, and it would be dropped silently.
+    // The focus lands on play/pause, the control a viewer reaches for first.
+    // Starting on "back" would make a stray OK leave the player.
+    LaunchedEffect(mainControlFocus) {
+        withFrameNanos { }
+        runCatching { mainControlFocus.requestFocus() }
+    }
+
     val scrim = Brush.verticalGradient(
         colors = listOf(
             Color.Black.copy(alpha = 0.72f),
@@ -478,6 +524,7 @@ private fun PlayerOverlay(
             canZap = canZap,
             canPick = canPick,
             isRecording = isRecording,
+            mainControlFocus = mainControlFocus,
             onRecord = onRecord,
             onPrevious = onPrevious,
             onPlayPause = onPlayPause,
@@ -566,6 +613,7 @@ private fun PlayerControls(
     canZap: Boolean,
     canPick: Boolean,
     isRecording: Boolean,
+    mainControlFocus: FocusRequester,
     onRecord: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
@@ -593,7 +641,12 @@ private fun PlayerControls(
             onClick = onPlayPause,
             modifier = Modifier
                 .size(56.dp)
-                .tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
+                .tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary)
+                // The requester needs its own focus target: `composed`
+                // (inside tvFocusable) breaks the chain lookup, and the
+                // request is then silently dropped.
+                .focusRequester(mainControlFocus)
+                .focusable(),
         ) {
             Icon(
                 imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -731,12 +784,16 @@ private fun ChannelOverlay(
     val currentItem = remember { FocusRequester() }
     val currentIndex = remember(entries, currentId) { entries.indexOfFirst { it.id == currentId } }
 
+    // Wait for the row to actually be laid out before asking for focus: a focus
+    // request on a not-yet-composed item is silently dropped, and the D-pad would
+    // stay on the video with no way into the list.
     LaunchedEffect(entries, currentIndex) {
-        if (currentIndex >= 0) {
-            listState.scrollToItem((currentIndex - 2).coerceAtLeast(0))
-            withFrameNanos { }
-            runCatching { currentItem.requestFocus() }
-        }
+        if (currentIndex < 0) return@LaunchedEffect
+        listState.scrollToItem((currentIndex - 2).coerceAtLeast(0))
+        withFrameNanos { }
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.index == currentIndex } }
+            .first { it }
+        runCatching { currentItem.requestFocus() }
     }
 
     Box(
@@ -791,11 +848,7 @@ private fun ChannelOverlay(
                             entry = entry,
                             highlighted = entry.id == currentId,
                             onClick = { onSelect(entry.id) },
-                            modifier = if (index == currentIndex) {
-                                Modifier.focusRequester(currentItem)
-                            } else {
-                                Modifier
-                            },
+                            focusRequester = if (index == currentIndex) currentItem else null,
                         )
                     }
                 }
@@ -810,6 +863,7 @@ private fun PickerRow(
     entry: PickerEntry,
     highlighted: Boolean,
     onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(12.dp)
@@ -819,6 +873,9 @@ private fun PickerRow(
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 2.dp)
             .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
+            // After tvFocusable: a requester placed before a `composed` modifier
+            // cannot find its focus target.
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .clip(shape)
             .background(
                 if (highlighted) {
