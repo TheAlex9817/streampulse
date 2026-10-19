@@ -57,6 +57,7 @@ fun PosterCard(
     placeholderIcon: ImageVector = Icons.Outlined.Movie,
     isFavourite: Boolean = false,
     onToggleFavourite: (() -> Unit)? = null,
+    onFocused: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(16.dp)
     // Advanced parallax: Apple TV style. On focus the card lifts (scale), tilts
@@ -105,7 +106,10 @@ fun PosterCard(
                 cameraDistance = 12f * density
                 clip = false
             }
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused?.invoke()
+            }
             .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
             .clip(shape)
             .clickable(onClick = onClick)

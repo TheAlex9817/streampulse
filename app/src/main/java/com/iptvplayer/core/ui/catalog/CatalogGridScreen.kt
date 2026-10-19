@@ -15,7 +15,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -59,11 +63,20 @@ fun CatalogGridScreen(
     val isTv = LocalIsTv.current
     val overscan = if (isTv) 48.dp else 0.dp
     val playlists by viewModel.playlistList.collectAsStateWithLifecycle()
+    // The hero follows the focused card, like every TV home screen: moving the
+    // D-pad swaps the artwork and the title in the banner.
+    var focused by remember { mutableStateOf<Stream?>(null) }
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
     val count by viewModel.itemCount.collectAsStateWithLifecycle()
     val favouriteUids by viewModel.favouriteUids.collectAsStateWithLifecycle()
     val paged = viewModel.items.collectAsLazyPagingItems()
+
+    // A new category invalidates the focused card: the hero would otherwise
+    // keep showing a title that is no longer on screen.
+    LaunchedEffect(filters.categoryId, filters.playlistId) {
+        focused = null
+    }
 
     val open: (Stream) -> Unit = { stream -> onOpen(stream, filters.categoryId) }
     val allCategories = stringResource(allCategoriesLabel)
@@ -99,7 +112,10 @@ fun CatalogGridScreen(
             )
             VerticalDivider()
             Column(modifier = Modifier.weight(1f)) {
-                if (paged.itemCount > 0) paged.peek(0)?.let { hero: Stream ->
+                // peek() throws on an empty snapshot, so the guard is not
+                // optional: the grid composes before the first page arrives.
+                val heroStream = focused ?: if (paged.itemCount > 0) paged.peek(0) else null
+                heroStream?.let { hero: Stream ->
                     HeroBanner(
                         stream = hero,
                         onPlay = { onOpen(hero, filters.categoryId) },
@@ -124,6 +140,7 @@ fun CatalogGridScreen(
                     paged = paged,
                     favouriteUids = favouriteUids,
                     onToggleFavourite = viewModel::toggleFavourite,
+                    onFocused = { focused = it },
                     minCellWidth = TV_CELL_WIDTH,
                     onOpen = open,
                     modifier = Modifier.weight(1f),
@@ -132,7 +149,9 @@ fun CatalogGridScreen(
         }
 
         else -> Column(modifier = modifier.fillMaxSize()) {
-            if (paged.itemCount > 0) paged.peek(0)?.let { hero: Stream ->
+            // peek() throws on an empty snapshot, so the guard is not optional.
+            val heroStream = focused ?: if (paged.itemCount > 0) paged.peek(0) else null
+            heroStream?.let { hero: Stream ->
                 HeroBanner(
                     stream = hero,
                     onPlay = { onOpen(hero, filters.categoryId) },
@@ -163,6 +182,7 @@ fun CatalogGridScreen(
                 paged = paged,
                 favouriteUids = favouriteUids,
                 onToggleFavourite = viewModel::toggleFavourite,
+                onFocused = { focused = it },
                 minCellWidth = PHONE_CELL_WIDTH,
                 onOpen = open,
                 modifier = Modifier.weight(1f),
@@ -176,6 +196,7 @@ private fun PosterGrid(
     paged: LazyPagingItems<Stream>,
     favouriteUids: Set<String>,
     onToggleFavourite: (Stream) -> Unit,
+    onFocused: (Stream) -> Unit,
     minCellWidth: Dp,
     onOpen: (Stream) -> Unit,
     modifier: Modifier = Modifier,
@@ -212,6 +233,7 @@ private fun PosterGrid(
                         onClick = { onOpen(stream) },
                         isFavourite = stream.uid in favouriteUids,
                         onToggleFavourite = { onToggleFavourite(stream) },
+                        onFocused = { onFocused(stream) },
                     )
                 }
             }
