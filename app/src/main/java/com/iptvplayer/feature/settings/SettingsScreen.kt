@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -50,6 +55,11 @@ import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.data.model.Reminder
 import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.ThemeMode
+import com.iptvplayer.core.ui.LocalWindowWidth
+import com.iptvplayer.core.ui.WindowWidth
+import com.iptvplayer.core.ui.LocalWindowWidth
+import com.iptvplayer.core.ui.components.appChipColors
+import com.iptvplayer.core.ui.modifier.readableWidth
 
 @Composable
 fun SettingsScreen(
@@ -92,13 +102,26 @@ fun SettingsScreen(
     var userAgent by remember { mutableStateOf<String?>(null) }
     var audioLanguage by remember { mutableStateOf<String?>(null) }
 
-    Column(
+    // The form lives in a capped column inside a box that centres it: a
+    // scrolling column sizes itself to its widest child, so the cap and the
+    // centring have to live on two different nodes.
+    Box(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentAlignment = Alignment.TopCenter,
     ) {
+        // The form has a fixed measure on a television and fills the screen on
+        // a phone. A width cap alone is not enough: a column that sizes itself
+        // to its children has no room to centre them against, and the form
+        // ends up glued to the left edge.
+        val wide = LocalWindowWidth.current.isExpanded
+        Column(
+            modifier = if (wide) Modifier.width(640.dp) else Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
         SettingsSection(stringResource(R.string.settings_profiles)) {
             TextButton(onClick = onOpenProfiles) {
                 Text(stringResource(R.string.settings_profiles_open))
@@ -106,13 +129,12 @@ fun SettingsScreen(
         }
 
         SettingsSection(stringResource(R.string.settings_parental_pin)) {
-            OutlinedTextField(
+            SettingTextField(
                 value = displayedSetting(pin, settings.parentalPin),
                 onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) pin = it },
-                singleLine = true,
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                label = { Text(stringResource(R.string.settings_parental_pin_value)) },
+                label = stringResource(R.string.settings_parental_pin_value),
                 modifier = Modifier.fillMaxWidth(),
+                visualTransformation = PasswordVisualTransformation(),
             )
             TextButton(onClick = {
                 // Skip the write when the field was not touched: Save on a
@@ -164,15 +186,14 @@ fun SettingsScreen(
                     bufferSeconds?.let(viewModel::setBufferSeconds)
                 },
             )
-            OutlinedTextField(
+            SettingTextField(
                 value = audioLanguage ?: settings.preferredAudioLanguage,
                 onValueChange = {
                     audioLanguage = it
                     viewModel.setPreferredAudioLanguage(it)
                 },
-                singleLine = true,
-                label = { Text(stringResource(R.string.settings_audio_language)) },
-                supportingText = { Text(stringResource(R.string.settings_audio_language_summary)) },
+                label = stringResource(R.string.settings_audio_language),
+                supportingText = stringResource(R.string.settings_audio_language_summary),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp),
@@ -275,15 +296,14 @@ fun SettingsScreen(
         }
 
         SettingsSection(stringResource(R.string.settings_network)) {
-            OutlinedTextField(
+            SettingTextField(
                 value = userAgent ?: settings.userAgent,
                 onValueChange = {
                     userAgent = it
                     viewModel.setUserAgent(it)
                 },
-                singleLine = true,
-                label = { Text(stringResource(R.string.settings_user_agent)) },
-                supportingText = { Text(stringResource(R.string.settings_user_agent_summary)) },
+                label = stringResource(R.string.settings_user_agent),
+                supportingText = stringResource(R.string.settings_user_agent_summary),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -369,6 +389,7 @@ fun SettingsScreen(
         }
 
         Spacer(Modifier.height(8.dp))
+        }
     }
 }
 
@@ -386,16 +407,49 @@ internal fun displayedSetting(edited: String?, stored: String?): String =
 internal fun displayedBufferSeconds(edited: Float?, storedMs: Int): Float =
     edited ?: storedMs / 1000f
 
+/**
+ * A settings field that stays the size of a field.
+ *
+ * Left to the television type scale, the label and the value inflate until the
+ * field is a hundred dp tall; a fixed height and medium roles keep it a
+ * field. The label floats inside the frame as Material intends.
+ */
+@Composable
+private fun SettingTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    supportingText: String? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge,
+        visualTransformation = visualTransformation,
+        label = { Text(text = label, style = MaterialTheme.typography.bodyMedium) },
+        supportingText = supportingText?.let { text ->
+            { Text(text = text, style = MaterialTheme.typography.bodySmall) }
+        },
+        // A supporting line rides below the input, so it reserves one more row.
+        modifier = modifier.height(if (supportingText == null) 64.dp else 88.dp),
+    )
+}
+
 @Composable
 private fun SettingsSection(
     title: String,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column {
+    Column(modifier = Modifier.readableWidth()) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
+            // A small muted label, not a primary-coloured headline: the section
+            // heading is a signpost, the accent belongs to the controls.
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
         )
         Surface(
@@ -449,34 +503,75 @@ private fun <T> OptionRow(
     onSelect: (T) -> Unit,
     summary: String? = null,
 ) {
-    Column(modifier = Modifier.padding(top = 8.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        summary?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    if (LocalWindowWidth.current != WindowWidth.Compact) {
+        // On a wide screen the label and its chips sit in one row, so the
+        // control does not chase the label down the scroll.
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 8.dp),
         ) {
-            options.forEach { (value, label) ->
-                FilterChip(
-                    selected = value == selected,
-                    onClick = { onSelect(value) },
-                    label = { Text(label) },
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
+                summary?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.padding(start = 16.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OptionChips(options, selected, onSelect)
             }
         }
+    } else {
+        // A phone is too narrow for label and chips side by side.
+        Column(modifier = Modifier.padding(top = 8.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            summary?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OptionChips(options, selected, onSelect)
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> OptionChips(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    options.forEach { (value, label) ->
+        FilterChip(
+            selected = value == selected,
+            onClick = { onSelect(value) },
+                    colors = appChipColors(),
+            label = { Text(label) },
+        )
     }
 }
 

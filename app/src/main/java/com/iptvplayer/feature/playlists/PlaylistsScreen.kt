@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -48,7 +49,9 @@ import com.iptvplayer.R
 import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
+import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.components.EmptyState
+import com.iptvplayer.core.ui.modifier.readableWidth
 import com.iptvplayer.core.ui.modifier.tvFocusable
 import kotlinx.coroutines.launch
 
@@ -64,6 +67,7 @@ fun PlaylistsScreen(
     var pendingDelete by remember { mutableStateOf<Playlist?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val widthClass = LocalWindowWidth.current
 
     // The view model carries a string resource, not the text: it has no access
     // to the localised strings, so the screen resolves the message here.
@@ -82,11 +86,15 @@ fun PlaylistsScreen(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onAddPlaylist,
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text(stringResource(R.string.action_add_playlist)) },
-            )
+            // A corner button is roomy on a phone but a thousand dp from the
+            // list on a television, where the button lives in the column.
+            if (widthClass.isCompact) {
+                ExtendedFloatingActionButton(
+                    onClick = onAddPlaylist,
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    text = { Text(stringResource(R.string.action_add_playlist)) },
+                )
+            }
         },
     ) { padding ->
         if (playlists.isEmpty()) {
@@ -99,23 +107,36 @@ fun PlaylistsScreen(
                 modifier = Modifier.padding(padding),
             )
         } else {
-            LazyColumn(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                items(playlists, key = { it.id }) { playlist ->
-                    PlaylistCard(
-                        playlist = playlist,
-                        busy = playlist.id in state.busy,
-                        syncingGuide = playlist.id in state.syncingGuide,
-                        onRefresh = { viewModel.refresh(playlist.id) },
-                        onSyncGuide = { viewModel.syncGuide(playlist.id) },
-                        onToggleEnabled = { enabled -> viewModel.setEnabled(playlist.id, enabled) },
-                        onDelete = { pendingDelete = playlist },
-                    )
+                LazyColumn(
+                    modifier = Modifier.readableWidth(720.dp),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(playlists, key = { it.id }) { playlist ->
+                        PlaylistCard(
+                            playlist = playlist,
+                            busy = playlist.id in state.busy,
+                            syncingGuide = playlist.id in state.syncingGuide,
+                            onRefresh = { viewModel.refresh(playlist.id) },
+                            onSyncGuide = { viewModel.syncGuide(playlist.id) },
+                            onToggleEnabled = { enabled -> viewModel.setEnabled(playlist.id, enabled) },
+                            onDelete = { pendingDelete = playlist },
+                        )
+                    }
+                    if (!widthClass.isCompact) {
+                        item(key = "add_playlist") {
+                            AddPlaylistButton(
+                                onClick = onAddPlaylist,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -264,6 +285,25 @@ private fun PlaylistCard(
                 }
             }
         }
+    }
+}
+
+/**
+ * The add affordance on a wide screen: it lives at the end of the list it
+ * creates into, so a D-pad pass reaches it right after the last card.
+ */
+@Composable
+private fun AddPlaylistButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.tvFocusable(RoundedCornerShape(24.dp)),
+    ) {
+        Icon(Icons.Filled.Add, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.action_add_playlist))
     }
 }
 

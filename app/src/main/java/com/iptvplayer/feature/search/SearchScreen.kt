@@ -45,8 +45,11 @@ import com.iptvplayer.R
 import com.iptvplayer.core.data.model.EpgSearchResult
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.ui.LocalWindowWidth
+import com.iptvplayer.core.ui.WindowWidth
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.LoadingBox
+import com.iptvplayer.core.ui.modifier.readableWidth
 import com.iptvplayer.feature.live.ChannelRow
 
 /**
@@ -83,110 +86,118 @@ fun SearchScreen(
         settledTerm == query.trim()
 
     Column(modifier = modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = viewModel::onQueryChange,
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = viewModel::clear) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = stringResource(R.string.action_close),
-                        )
-                    }
-                }
-            },
-            placeholder = { Text(stringResource(R.string.search_hint)) },
+        // Field and results share one readable measure, centred: a television
+        // must not stretch a single search row across the whole room.
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-        )
-
-        when {
-            tooShort -> EmptyState(
-                title = stringResource(R.string.search_prompt),
-                icon = Icons.Outlined.Search,
+                .readableWidth()
+                .align(Alignment.CenterHorizontally),
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = viewModel::onQueryChange,
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = viewModel::clear) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = stringResource(R.string.action_close),
+                            )
+                        }
+                    }
+                },
+                placeholder = { Text(stringResource(R.string.search_hint)) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             )
 
-            nothingFound -> EmptyState(
-                title = stringResource(R.string.search_no_results, query.trim()),
-                icon = Icons.Outlined.Search,
-            )
+            when {
+                tooShort -> EmptyState(
+                    title = stringResource(R.string.search_prompt),
+                    icon = Icons.Outlined.Search,
+                )
 
-            !anyResults && anyLoading -> LoadingBox()
+                nothingFound -> EmptyState(
+                    title = stringResource(R.string.search_no_results, query.trim()),
+                    icon = Icons.Outlined.Search,
+                )
 
-            else -> LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 16.dp),
-            ) {
-                if (channels.itemCount > 0) {
-                    item(key = "channels_header") {
-                        SectionHeader(stringResource(R.string.search_channels))
-                    }
-                    items(
-                        count = channels.itemCount,
-                        key = channels.itemKey { it.id },
-                    ) { index ->
-                        val stream = channels[index]
-                        if (stream != null) {
-                            ChannelRow(
-                                stream = stream,
-                                program = null,
-                                showProgress = false,
-                                onClick = { onOpenStream(stream.id) },
-                            )
+                !anyResults && anyLoading -> LoadingBox()
+
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    if (channels.itemCount > 0) {
+                        item(key = "channels_header") {
+                            SectionHeader(stringResource(R.string.search_channels))
+                        }
+                        items(
+                            count = channels.itemCount,
+                            key = channels.itemKey { it.id },
+                        ) { index ->
+                            val stream = channels[index]
+                            if (stream != null) {
+                                ChannelRow(
+                                    stream = stream,
+                                    program = null,
+                                    showProgress = false,
+                                    onClick = { onOpenStream(stream.id) },
+                                )
+                            }
                         }
                     }
-                }
-                if (movies.itemCount > 0) {
-                    item(key = "movies_header") {
-                        SectionHeader(stringResource(R.string.search_movies))
-                    }
-                    items(
-                        count = movies.itemCount,
-                        key = movies.itemKey { it.id },
-                    ) { index ->
-                        val stream = movies[index]
-                        if (stream != null) {
-                            StreamResult(
-                                stream = stream,
-                                kindLabel = stringResource(R.string.search_kind_movie),
-                                placeholderIcon = Icons.Outlined.Movie,
-                                onClick = { onOpenStream(stream.id) },
-                            )
+                    if (movies.itemCount > 0) {
+                        item(key = "movies_header") {
+                            SectionHeader(stringResource(R.string.search_movies))
+                        }
+                        items(
+                            count = movies.itemCount,
+                            key = movies.itemKey { it.id },
+                        ) { index ->
+                            val stream = movies[index]
+                            if (stream != null) {
+                                StreamResult(
+                                    stream = stream,
+                                    kindLabel = stringResource(R.string.search_kind_movie),
+                                    placeholderIcon = Icons.Outlined.Movie,
+                                    onClick = { onOpenStream(stream.id) },
+                                )
+                            }
                         }
                     }
-                }
-                if (series.itemCount > 0) {
-                    item(key = "series_header") {
-                        SectionHeader(stringResource(R.string.search_series))
-                    }
-                    items(
-                        count = series.itemCount,
-                        key = series.itemKey { it.id },
-                    ) { index ->
-                        val stream = series[index]
-                        if (stream != null) {
-                            StreamResult(
-                                stream = stream,
-                                kindLabel = stringResource(R.string.search_kind_series),
-                                placeholderIcon = Icons.Outlined.VideoLibrary,
-                                onClick = { onOpenSeries(stream.id) },
-                            )
+                    if (series.itemCount > 0) {
+                        item(key = "series_header") {
+                            SectionHeader(stringResource(R.string.search_series))
+                        }
+                        items(
+                            count = series.itemCount,
+                            key = series.itemKey { it.id },
+                        ) { index ->
+                            val stream = series[index]
+                            if (stream != null) {
+                                StreamResult(
+                                    stream = stream,
+                                    kindLabel = stringResource(R.string.search_kind_series),
+                                    placeholderIcon = Icons.Outlined.VideoLibrary,
+                                    onClick = { onOpenSeries(stream.id) },
+                                )
+                            }
                         }
                     }
-                }
-                if (programmes.isNotEmpty()) {
-                    item(key = "programmes_header") {
-                        SectionHeader(stringResource(R.string.search_programmes))
-                    }
-                    items(programmes, key = { "programme-${it.program.id}" }) { result ->
-                        ProgrammeResult(
-                            result = result,
-                            onClick = { onOpenStream(result.streamId) },
-                        )
+                    if (programmes.isNotEmpty()) {
+                        item(key = "programmes_header") {
+                            SectionHeader(stringResource(R.string.search_programmes))
+                        }
+                        items(programmes, key = { "programme-${it.program.id}" }) { result ->
+                            ProgrammeResult(
+                                result = result,
+                                onClick = { onOpenStream(result.streamId) },
+                            )
+                        }
                     }
                 }
             }
@@ -196,10 +207,12 @@ fun SearchScreen(
 
 @Composable
 private fun SectionHeader(title: String) {
-    val isTv = com.iptvplayer.core.ui.theme.LocalIsTv.current
+    // The width class, not the isTv flag: a wide tablet reads better with the
+    // same slightly larger header as a television.
+    val wide = LocalWindowWidth.current != WindowWidth.Compact
     Text(
         text = title,
-        style = if (isTv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+        style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
     )
