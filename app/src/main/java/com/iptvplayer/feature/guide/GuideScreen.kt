@@ -54,6 +54,7 @@ import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.LoadingBox
+import com.iptvplayer.core.ui.components.appChipColors
 import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.LocalExtraColors
 import com.iptvplayer.feature.live.ChannelLogo
@@ -163,6 +164,7 @@ private fun GuideToolbar(
                     selected = filters.dayOffset == offset,
                     onClick = { onSelectDay(offset) },
                     label = { Text(stringResource(label)) },
+                    colors = appChipColors(),
                 )
             }
             if (playlists.size > 1) {
@@ -173,6 +175,7 @@ private fun GuideToolbar(
                         label = {
                             Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         },
+                        colors = appChipColors(),
                     )
                 }
             }
