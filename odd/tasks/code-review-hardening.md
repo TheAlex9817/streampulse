@@ -82,8 +82,8 @@ Four read-only review passes (data, player, UI/TV, platform) produced 43 finding
 
 - T1 (S1, S2) Route: delegated — four parallel read-only review passes over disjoint areas of the app. Status: done.
 - T2 (S2) Route: inline — merge the four ledgers, discard unproven findings, rank the rest by severity. Status: done.
-- T3 (S3, S6) Route: delegated — four parallel writers over four disjoint edit surfaces. Status: in progress.
-- T4 (S3, S4) Route: inline — build, unit tests, install on the Shield, smoke test the changed paths. Status: pending.
+- T3 (S3, S6) Route: delegated — four parallel writers over four disjoint edit surfaces, then the parent reconciled the shared files. Status: done.
+- T4 (S3, S4) Route: inline — build, unit tests, install on the Shield, smoke test the changed paths. Status: done.
 
 ## Log
 
@@ -92,4 +92,10 @@ Four read-only review passes (data, player, UI/TV, platform) produced 43 finding
 - L3 (2026-10-19): Two review passes failed with "OpenCode's free models aren't available from your current network" and one with a rate limit. The user authorised picking the free model, and the passes were relaunched with `opencode/minimax-m3.1-flash-free`, `opencode/deepseek-v4.1-flash-free` and `opencode/glm-5.3-flash-free`.
 - L4 (2026-10-19): 43 findings merged. 38 accepted, 5 deferred with a reason. D6/F1 and F5/D12 were reported by two independent reviewers and are the strongest.
 - L5 (2026-10-19): Four writer units launched in parallel over four disjoint edit surfaces: data safety, favourites/settings/notifications, player/recording, and the Compose/TV polish. The parent owns git and runs the single seam check at the end.
-- L6 (2026-10-19): Engram mirror pending: the Engram server rejects writes with "could not resolve an authoritative OpenCode runtime session". This document stays the source of truth until it recovers.
+- L6 (2026-10-19): The seam check found three compile errors from the parallel units (a duplicated import, a `context` out of scope and a test that formatted a `Long`) and one Room warning about a column that no longer exists. The parent fixed all four.
+- L7 (2026-10-19): The parent closed two items the units could not: the favourites needed a composite key because the uid is only unique inside a playlist, and the guide search still read the programme icon.
+- L8 (2026-10-19): The Shield blocked the focus for a whole smoke-test run. The trace showed the main thread idle and the display asleep, and the same behaviour appeared on the base commit: the screen had gone to sleep, not a regression.
+- L9 (2026-10-19): The smoke test found a real defect the units introduced: stopping a recording deleted the capture. The stop now keeps the bytes and renames them into a finished file, and the download is verified to stop growing.
+- L10 (2026-10-19): The card titles of the first row were still below the fold after the header was shortened, because the grid gives every column the leftover width. The television cell is narrower now: a row of five posters fits with its titles.
+- L11 (2026-10-19): Five work-unit commits, each one compiling on its own: the data safety, the favourites, the player and the recording, the settings and the notifications, and the television polish. The unit tests went from 28 to 57, with no failures and no warnings.
+- L12 (2026-10-19): Engram mirror pending: the Engram server rejects writes with "could not resolve an authoritative OpenCode runtime session". This document stays the source of truth until it recovers.
