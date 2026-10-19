@@ -4,7 +4,10 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Tracks
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.VideoSize
@@ -13,6 +16,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -88,6 +92,42 @@ class IptvPlayer(
             }
         }
 
+        override fun onTracksChanged(tracks: Tracks) {
+            // The negotiated formats describe what is really being decoded:
+            // the resolution, the codecs, the bitrate and the audio channels.
+            var video: Format? = null
+            var audio: Format? = null
+            for (group in tracks.groups) {
+                for (index in 0 until group.length) {
+                    if (!group.isTrackSelected(index)) continue
+                    val format = group.getTrackFormat(index)
+                    when (group.type) {
+                        C.TRACK_TYPE_VIDEO -> if (video == null) video = format
+                        C.TRACK_TYPE_AUDIO -> if (audio == null) audio = format
+                        else -> Unit
+                    }
+                }
+            }
+            val url = current?.url
+            _state.update { state ->
+                state.copy(
+                    info = state.info.copy(
+                        videoWidth = video?.width ?: state.info.videoWidth,
+                        videoHeight = video?.height ?: state.info.videoHeight,
+                        videoCodec = video?.sampleMimeType?.let { codecName(it) },
+                        videoBitrate = video?.averageBitrate ?: 0,
+                        videoPeakBitrate = video?.peakBitrate ?: 0,
+                        audioCodec = audio?.sampleMimeType?.let { codecName(it) },
+                        audioChannels = audio?.channelCount ?: 0,
+                        audioSampleRate = audio?.sampleRate ?: 0,
+                        audioLanguage = audio?.language,
+                        audioBitrate = audio?.averageBitrate ?: 0,
+                        container = containerName(url) ?: state.info.container,
+                    ),
+                )
+            }
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             if (current != null && attemptIndex < attempts.size - 1) {
                 // The stream is probably not what the URL suggested: try the next
@@ -106,6 +146,22 @@ class IptvPlayer(
         }
     }
 
+    /**
+     * The throughput the player measured on the wire. A format does not always
+     * carry a bitrate, but the loader always knows how fast the bytes arrive.
+     */
+    private val analyticsListener = object : AnalyticsListener {
+        override fun onBandwidthEstimate(
+            eventTime: AnalyticsListener.EventTime,
+            totalLoadTimeMs: Int,
+            totalBytesLoaded: Long,
+            bitrateEstimate: Long,
+        ) {
+            if (bitrateEstimate <= 0) return
+            _state.update { it.copy(info = it.info.copy(bitrate = bitrateEstimate)) }
+        }
+    }
+
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context, renderersFactory())
         .setTrackSelector(trackSelector)
         .setMediaSourceFactory(
@@ -119,6 +175,7 @@ class IptvPlayer(
         .build()
         .also { player ->
             player.addListener(playerListener)
+            player.addAnalyticsListener(analyticsListener)
         }
 
     private var current: Playable? = null
@@ -188,6 +245,9 @@ class IptvPlayer(
                 isLive = PlayerState().isLive,
                 videoWidth = 0,
                 videoHeight = 0,
+                // The formats of the previous channel say nothing about this
+                // one, so the info starts blank too.
+                info = StreamInfo(),
             )
         }
         val item = MediaItem.Builder()

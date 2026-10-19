@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
@@ -99,6 +100,7 @@ import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.player.StreamInfo
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.LocalExtraColors
@@ -155,6 +157,7 @@ fun PlayerScreen(
 
     var controlsVisible by remember { mutableStateOf(true) }
     var channelListOpen by remember { mutableStateOf(false) }
+    var infoOpen by remember { mutableStateOf(false) }
     var interaction by remember { mutableIntStateOf(0) }
 
     val failed = playback.hasError
@@ -203,13 +206,13 @@ fun PlayerScreen(
         }
     }
 
-    // On phones the overlay fades out on its own while playing. On TV it stays:
-    // the viewer navigates it with the D-pad, and a timer that hides the
-    // controls mid-navigation is the fastest way to make a remote feel broken.
-    // Back dismisses it.
-    LaunchedEffect(controlsVisible, interaction, playing, failed) {
-        if (controlsVisible && !failed && !isTv && playing) {
-            delay(CONTROLS_TIMEOUT_MS)
+    // The overlay fades out on its own while playing, so the video is not
+    // covered by controls the viewer did not ask for. Every key press restarts
+    // the countdown, so it never disappears while it is being navigated, and a
+    // television gets a longer window because it is read from further away.
+    LaunchedEffect(controlsVisible, interaction, playing, failed, channelListOpen, infoOpen) {
+        if (controlsVisible && !failed && playing && !channelListOpen && !infoOpen) {
+            delay(if (isTv) CONTROLS_TIMEOUT_MS_TV else CONTROLS_TIMEOUT_MS)
             controlsVisible = false
         }
     }
@@ -237,8 +240,16 @@ fun PlayerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Back peels one layer at a time: the channel list, then the overlay, and
+    // only then the player. Leaving the app straight from the overlay is the
+    // one-way door a remote makes very easy to fall into.
     BackHandler {
-        if (channelListOpen) channelListOpen = false else onBack()
+        when {
+            infoOpen -> infoOpen = false
+            channelListOpen -> channelListOpen = false
+            controlsVisible -> controlsVisible = false
+            else -> onBack()
+        }
     }
 
     val handleKey: (KeyEvent) -> Boolean = { event ->
@@ -248,7 +259,7 @@ fun PlayerScreen(
             interaction++
             // The channel list owns the D-pad while it is open: arrows must move
             // between channels, not zap.
-            if (channelListOpen) {
+            if (channelListOpen || infoOpen) {
                 when (event.key) {
                     Key.MediaNext, Key.ChannelUp -> { viewModel.next(); true }
                     Key.MediaPrevious, Key.ChannelDown -> { viewModel.previous(); true }
@@ -292,10 +303,10 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(playerFocus)
-            // On TV the overlay owns the focus: a focusable video surface would
-            // trap the D-pad, because the directional search only looks at
-            // siblings, never at the children of the focused node.
-            .then(if (isTv) Modifier else Modifier.focusable())
+            // The video surface holds the focus while the overlay is hidden, so
+            // that OK brings the controls back. It is not focused while they
+            // are on screen: the overlay asks for the focus itself.
+            .focusable()
             .onPreviewKeyEvent(handleKey)
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { controlsVisible = !controlsVisible })
@@ -363,6 +374,10 @@ fun PlayerScreen(
                     channelListOpen = true
                 },
                 onAspectRatio = { keepAlive(); viewModel.cycleAspectRatio() },
+                onInfo = {
+                    keepAlive()
+                    infoOpen = true
+                },
             )
         }
 
@@ -374,6 +389,14 @@ fun PlayerScreen(
                 onRetry = viewModel::retry,
                 onNextSource = viewModel::retryNextSource,
                 onBack = onBack,
+            )
+        }
+
+        if (infoOpen) {
+            InfoPanel(
+                info = playback.info,
+                isLive = playback.isLive,
+                onDismiss = { infoOpen = false },
             )
         }
 
@@ -422,6 +445,7 @@ private fun PlayerOverlay(
     onNext: () -> Unit,
     onChannels: () -> Unit,
     onAspectRatio: () -> Unit,
+    onInfo: () -> Unit,
 ) {
     // The overlay asks for focus itself: a request from the parent can land
     // before the button is attached, and it would be dropped silently.
@@ -545,6 +569,7 @@ private fun PlayerOverlay(
             onNext = onNext,
             onChannels = onChannels,
             onAspectRatio = onAspectRatio,
+            onInfo = onInfo,
         )
     }
 }
@@ -634,6 +659,7 @@ private fun PlayerControls(
     onNext: () -> Unit,
     onChannels: () -> Unit,
     onAspectRatio: () -> Unit,
+    onInfo: () -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -713,7 +739,131 @@ private fun PlayerControls(
                 contentDescription = stringResource(R.string.player_aspect_ratio, aspectRatioLabel),
             )
         }
+        IconButton(
+            onClick = onInfo,
+            modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = stringResource(R.string.player_info),
+            )
+        }
     }
+}
+
+/**
+ * What the stream is: the formats the player negotiated, not what the
+ * provider claims.
+ */
+@Composable
+private fun InfoPanel(
+    info: StreamInfo,
+    isLive: Boolean,
+    onDismiss: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .padding(24.dp)
+                .clickable(enabled = false) {},
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.player_info),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(8.dp))
+                val unknown = stringResource(R.string.player_info_unknown)
+                InfoRow(
+                    label = stringResource(R.string.player_info_resolution),
+                    value = info.resolutionLabel ?: unknown,
+                )
+                InfoRow(
+                    label = stringResource(R.string.player_info_codec),
+                    value = info.videoCodec ?: unknown,
+                )
+                InfoRow(
+                    label = stringResource(R.string.player_info_bitrate),
+                    value = when {
+                        info.bitrate > 0 -> "%.2f Mbps".format(info.bitrate / 1_000_000.0)
+                        info.videoBitrate > 0 -> "%.2f Mbps".format(info.videoBitrate / 1_000_000.0)
+                        else -> unknown
+                    },
+                )
+                InfoRow(
+                    label = stringResource(R.string.player_info_channels),
+                    value = info.audioChannels.takeIf { it > 0 }
+                        ?.let { "$it (${channelLabel(it)})" } ?: unknown,
+                )
+                InfoRow(
+                    label = stringResource(R.string.player_info_sample_rate),
+                    value = info.audioSampleRate.takeIf { it > 0 }
+                        ?.let { "$it Hz" } ?: unknown,
+                )
+                InfoRow(
+                    label = stringResource(R.string.player_info_language),
+                    value = info.audioLanguage?.takeIf { it.isNotBlank() } ?: unknown,
+                )
+                InfoRow(
+                    label = stringResource(R.string.player_info_container),
+                    value = info.container ?: unknown,
+                )
+                if (isLive) {
+                    InfoRow(
+                        label = stringResource(R.string.player_info_live),
+                        value = stringResource(R.string.player_info_yes),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A label and its value, in a row. */
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(16.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+    }
+}
+
+/** The speaker layout a channel count describes. */
+private fun channelLabel(channels: Int): String = when (channels) {
+    1 -> "Mono"
+    2 -> "Stereo"
+    6 -> "5.1"
+    8 -> "7.1"
+    else -> ""
 }
 
 @Composable
@@ -973,3 +1123,10 @@ private fun com.iptvplayer.core.player.AspectRatioMode.labelRes(): Int = when (t
 }
 
 private const val CONTROLS_TIMEOUT_MS = 4_500L
+
+/**
+ * The television is read from across the room, so the overlay stays a little
+ * longer than on a phone, but it still goes away on its own: the viewer wants
+ * the video, not a permanent control bar.
+ */
+private const val CONTROLS_TIMEOUT_MS_TV = 6_000L

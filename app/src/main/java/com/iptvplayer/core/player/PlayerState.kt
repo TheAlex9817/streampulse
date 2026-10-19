@@ -27,6 +27,8 @@ data class PlayerState(
     val videoHeight: Int = 0,
     val attempt: Int = 0,
     val error: PlaybackException? = null,
+    /** What the player negotiated with the stream: resolution, codecs, bitrate. */
+    val info: StreamInfo = StreamInfo(),
 ) {
     val isPlaying: Boolean get() = status == PlaybackStatus.Playing
     val isBusy: Boolean get() = status == PlaybackStatus.Buffering
