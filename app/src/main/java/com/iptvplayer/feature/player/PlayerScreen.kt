@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -101,6 +102,7 @@ import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.player.StreamInfo
+import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.LocalExtraColors
@@ -544,33 +546,63 @@ private fun PlayerOverlay(
 
         Spacer(Modifier.weight(1f))
 
+        // On a television the information and the seek bar keep a fixed
+        // measure and sit in the middle of the screen; on a phone they take
+        // the whole width.
+        val wide = LocalWindowWidth.current.isExpanded
+        val measure = Modifier
+            .align(Alignment.CenterHorizontally)
+            .then(if (wide) Modifier.width(TIMESHIFT_WIDTH) else Modifier.fillMaxWidth())
+
         // Programme information only means something while watching a channel.
         if (stream?.kind == StreamKind.LIVE) {
+            NowNextCard(
+                now = now,
+                next = next,
+                modifier = measure,
+            )
+            Spacer(Modifier.height(14.dp))
             TimeshiftBar(
                 position = position,
                 bufferedPosition = bufferedPosition,
                 onSeek = onSeek,
+                modifier = measure,
             )
-            Spacer(Modifier.height(8.dp))
-            NowNextCard(now = now, next = next)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
         }
 
-        PlayerControls(
-            playing = playing,
-            aspectRatioLabel = stringResource(aspectRatio.labelRes()),
-            canZap = canZap,
-            canPick = canPick,
-            isRecording = isRecording,
-            mainControlFocus = mainControlFocus,
-            onRecord = onRecord,
-            onPrevious = onPrevious,
-            onPlayPause = onPlayPause,
-            onNext = onNext,
-            onChannels = onChannels,
-            onAspectRatio = onAspectRatio,
-            onInfo = onInfo,
-        )
+        // The controls live in a rounded pill. Round buttons floating on an
+        // open screen look unfinished, and every television player puts them
+        // in a translucent container: the shape of the container matches the
+        // shape of the buttons inside it. It hugs the buttons and sits in the
+        // middle of the screen, the way a television player does it.
+        Surface(
+            // A dark fill would vanish into the black gradient at the bottom
+            // of the screen: the pill is a light veil with a thin edge, so it
+            // reads as a container over any frame.
+            color = OVERLAY_PANEL_COLOR,
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .border(1.dp, OVERLAY_PANEL_BORDER, RoundedCornerShape(28.dp)),
+        ) {
+            PlayerControls(
+                playing = playing,
+                aspectRatioLabel = stringResource(aspectRatio.labelRes()),
+                canZap = canZap,
+                canPick = canPick,
+                isRecording = isRecording,
+                mainControlFocus = mainControlFocus,
+                onRecord = onRecord,
+                onPrevious = onPrevious,
+                onPlayPause = onPlayPause,
+                onNext = onNext,
+                onChannels = onChannels,
+                onAspectRatio = onAspectRatio,
+                onInfo = onInfo,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+        }
     }
 }
 
@@ -587,14 +619,15 @@ private fun episodeLabel(episode: Episode): String =
 private fun NowNextCard(
     now: EpgProgram?,
     next: EpgProgram?,
+    modifier: Modifier = Modifier,
 ) {
     val extra = LocalExtraColors.current
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 720.dp),
+        // The same veil the control pill uses: two containers of the overlay
+        // that do not look like each other read as a mistake.
+        color = OVERLAY_PANEL_COLOR,
+        shape = RoundedCornerShape(24.dp),
+        modifier = modifier.border(1.dp, OVERLAY_PANEL_BORDER, RoundedCornerShape(24.dp)),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -660,8 +693,10 @@ private fun PlayerControls(
     onChannels: () -> Unit,
     onAspectRatio: () -> Unit,
     onInfo: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1084,6 +1119,7 @@ private fun TimeshiftBar(
     position: Long,
     bufferedPosition: Long,
     onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     if (bufferedPosition <= 0L) return
     val max = bufferedPosition.coerceAtLeast(1L).toFloat()
@@ -1104,7 +1140,7 @@ private fun TimeshiftBar(
             activeTrackColor = Color.White,
             inactiveTrackColor = Color.White.copy(alpha = 0.3f),
         ),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
     )
 }
 
@@ -1121,6 +1157,18 @@ private fun com.iptvplayer.core.player.AspectRatioMode.labelRes(): Int = when (t
     com.iptvplayer.core.player.AspectRatioMode.Stretch -> R.string.player_aspect_stretch
     com.iptvplayer.core.player.AspectRatioMode.Zoom -> R.string.player_aspect_zoom
 }
+
+/**
+ * The veil of the panels of the overlay.
+ *
+ * A dark fill vanishes into the black gradient at the bottom of the screen, so
+ * the panels carry a thin light edge that reads as a container over any frame.
+ */
+private val OVERLAY_PANEL_COLOR = Color.Black.copy(alpha = 0.55f)
+private val OVERLAY_PANEL_BORDER = Color.White.copy(alpha = 0.16f)
+
+/** The width of the seek bar, the measure that reads well from a sofa. */
+private val TIMESHIFT_WIDTH = 520.dp
 
 private const val CONTROLS_TIMEOUT_MS = 4_500L
 
