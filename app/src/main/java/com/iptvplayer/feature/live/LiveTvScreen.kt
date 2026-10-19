@@ -33,6 +33,7 @@ import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.components.CategoryChips
 import com.iptvplayer.core.ui.components.CategoryRail
+import com.iptvplayer.core.ui.components.CategoryRailWidth
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
 import com.iptvplayer.core.ui.components.FavouritesFilterChip
@@ -109,10 +110,10 @@ fun LiveTvScreen(
                 allLabel = allCategories,
                 onSelect = viewModel::selectCategory,
                 modifier = Modifier
-                    .width(RAIL_WIDTH)
+                    .width(CategoryRailWidth)
                     .fillMaxHeight(),
             )
-            VerticalDivider()
+            VerticalDivider(modifier = Modifier.fillMaxHeight())
             Column(modifier = Modifier.weight(1f)) {
                 FavouritesFilterChip(
                     selected = filters.favouritesOnly,
@@ -219,4 +220,3 @@ private fun ChannelList(
     }
 }
 
-private val RAIL_WIDTH = 240.dp

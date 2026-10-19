@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
@@ -34,18 +35,25 @@ import com.iptvplayer.R
 import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.modifier.tvFocusable
 
 /**
  * One row of the channel list: number, logo, name and what is on air right now.
  *
  * The row is deliberately dense — a playlist can hold thousands of channels and
- * the user needs to scan them fast.
+ * the user needs to scan them fast. On a television the list can be 1 400 dp
+ * wide, so the content is capped and the star and EPG-map buttons follow the
+ * content instead of floating 700 dp away at the far end of the row.
  *
  * On TV the main content (logo + name + programme) is one focusable element that
  * plays the channel, while the star and EPG-map buttons are separate focusable
  * elements so D-pad navigation can reach them. On touch the whole row still
  * behaves as a single tappable surface.
+ *
+ * The type roles keep the two lines apart at TV's larger type scale: the name
+ * is [MaterialTheme.typography.titleMedium] and the on-air line the smaller
+ * [MaterialTheme.typography.bodySmall], so the eye can tell which is which.
  */
 @Composable
 fun ChannelRow(
@@ -104,21 +112,27 @@ fun ChannelRow(
                     else -> MaterialTheme.colorScheme.surfaceContainerLow
                 },
             )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (channelNumber != null) {
                 Text(
                     text = channelNumber.toString(),
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(40.dp),
+                    modifier = Modifier.width(32.dp),
                 )
             }
             // Main content: focusable + clickable for playing the channel.
+            //
+            // On a television the content takes only what it needs, so the row
+            // buttons stay next to the channel instead of drifting to the far
+            // edge of a 1 900 dp screen. On a phone it fills the row, because
+            // there is no room for anything else.
+            val wide = LocalWindowWidth.current.isExpanded
             Row(
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1f, fill = !wide)
                     .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
                     .clickable(onClick = onClick),
                 verticalAlignment = Alignment.CenterVertically,
@@ -128,10 +142,10 @@ fun ChannelRow(
                     contentDescription = name,
                 )
                 Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.widthIn(max = 1200.dp)) {
                     Text(
                         text = name,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -145,6 +159,18 @@ fun ChannelRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp),
                     )
+                    // The progress bar belongs to the programme line: it sits
+                    // under the text and spans only the text column, not the
+                    // whole row.
+                    if (showProgress && program != null && program.progressAt(now) > 0f) {
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { program.progressAt(now) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                        )
+                    }
                 }
             }
             if (onToggleFavourite != null) {
@@ -179,15 +205,8 @@ fun ChannelRow(
                     )
                 }
             }
-        }
-        if (showProgress && program != null && program.progressAt(now) > 0f) {
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { program.progressAt(now) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp),
-            )
+            // Whatever is left of a very wide screen stays empty on the right.
+            Spacer(Modifier.weight(1f))
         }
     }
 }

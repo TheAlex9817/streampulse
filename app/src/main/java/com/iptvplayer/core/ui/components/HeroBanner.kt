@@ -25,6 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,7 +89,10 @@ fun HeroBanner(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (stream.logoUrl.isNullOrBlank()) {
+            // The ghost icon stays for a blank URL and for a dead one: a
+            // failed load must not leave an empty grey box.
+            var artFailed by remember(stream.logoUrl) { mutableStateOf(false) }
+            if (stream.logoUrl.isNullOrBlank() || artFailed) {
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
                     contentDescription = null,
@@ -98,6 +104,7 @@ fun HeroBanner(
                     model = stream.logoUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
+                    onError = { _ -> artFailed = true },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(vertical = 12.dp),

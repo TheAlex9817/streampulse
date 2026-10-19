@@ -38,14 +38,12 @@ import coil.compose.AsyncImage
 import com.iptvplayer.R
 import com.iptvplayer.core.ui.modifier.tvFocusable
 
-/** Standard artwork ratio: posters are cut this way by every provider. */
+/** Artwork box: most providers cut posters to this portrait ratio. */
 private const val POSTER_RATIO = 2f / 3f
 
 /**
- * One movie or series in a grid: artwork, title and an optional line of facts.
- *
- * Artwork is fitted, not cropped: providers mix poster and backdrop shapes and a
- * cropped logo is worse than a small letterbox.
+ * One movie or series in a grid: artwork or a placeholder icon, title and an
+ * optional line of facts.
  */
 @Composable
 fun PosterCard(
@@ -129,18 +127,21 @@ fun PosterCard(
                 .background(MaterialTheme.colorScheme.surfaceContainerLow),
             contentAlignment = Alignment.Center,
         ) {
-            if (posterUrl.isNullOrBlank()) {
-                Icon(
-                    imageVector = placeholderIcon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(40.dp),
-                )
-            } else {
+            // The icon sits under the artwork: a blank URL or a dead one keeps
+            // the placeholder legible instead of a black rectangle.
+            var artFailed by remember(posterUrl) { mutableStateOf(false) }
+            Icon(
+                imageVector = placeholderIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(40.dp),
+            )
+            if (!posterUrl.isNullOrBlank() && !artFailed) {
                 AsyncImage(
                     model = posterUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    onError = { _ -> artFailed = true },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {

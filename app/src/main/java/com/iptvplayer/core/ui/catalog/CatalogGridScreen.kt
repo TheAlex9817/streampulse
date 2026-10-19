@@ -33,8 +33,11 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.iptvplayer.R
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.ui.LocalWindowWidth
+import com.iptvplayer.core.ui.WindowWidth
 import com.iptvplayer.core.ui.components.CategoryChips
 import com.iptvplayer.core.ui.components.CategoryRail
+import com.iptvplayer.core.ui.components.CategoryRailWidth
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
 import com.iptvplayer.core.ui.components.FavouritesFilterChip
@@ -42,7 +45,6 @@ import com.iptvplayer.core.ui.components.HeroBanner
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.components.PlaylistChips
 import com.iptvplayer.core.ui.components.PosterCard
-import com.iptvplayer.core.ui.theme.LocalIsTv
 
 /**
  * Browsing screen for a poster catalogue (movies, series).
@@ -61,11 +63,11 @@ fun CatalogGridScreen(
     onOpen: (Stream, Long?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isTv = LocalIsTv.current
-    val overscan = if (isTv) 48.dp else 0.dp
+    val window = LocalWindowWidth.current
+    val overscan = if (window.isExpanded) 48.dp else 0.dp
     // Vertical overscan is smaller: the bottom already scrolls, and a full 48 dp
     // inset would push the hero off a 540 dp tall screen.
-    val verticalOverscan = if (isTv) 24.dp else 0.dp
+    val verticalOverscan = if (window.isExpanded) 24.dp else 0.dp
     val playlists by viewModel.playlistList.collectAsStateWithLifecycle()
     // The hero follows the focused card, like every TV home screen: moving the
     // D-pad swaps the artwork and the title in the banner.
@@ -104,17 +106,21 @@ fun CatalogGridScreen(
             modifier = modifier.padding(horizontal = overscan, vertical = verticalOverscan),
         )
 
-        isTv -> Row(modifier = modifier.fillMaxSize().padding(horizontal = overscan, vertical = verticalOverscan)) {
+        // Only the expanded class is television-sized; a tablet keeps the
+        // chip layout, whose filter rows scroll instead of pinning a column.
+        window.isExpanded -> Row(modifier = modifier.fillMaxSize().padding(horizontal = overscan, vertical = verticalOverscan)) {
             CategoryRail(
                 categories = categories,
                 selectedId = filters.categoryId,
                 allLabel = allCategories,
                 onSelect = viewModel::selectCategory,
                 modifier = Modifier
-                    .width(RAIL_WIDTH)
+                    .width(CategoryRailWidth)
                     .fillMaxHeight(),
             )
-            VerticalDivider()
+            // Fill the rail's height explicitly: without it the divider stops
+            // wherever the platform default leaves it.
+            VerticalDivider(modifier = Modifier.fillMaxHeight())
             Column(modifier = Modifier.weight(1f)) {
                 // peek() throws on an empty snapshot, so the guard is not
                 // optional: the grid composes before the first page arrives.
@@ -126,17 +132,17 @@ fun CatalogGridScreen(
                         stream = hero,
                         onPlay = { onOpen(hero, filters.categoryId) },
                         modifier = Modifier.padding(12.dp),
-                        height = TV_HERO_HEIGHT,
+                        height = heroHeightOf(window),
                     )
                     Spacer(Modifier.height(8.dp))
                 }
-                // Favourites and playlist filters share one row so the header
-                // stack stays as short as the TV grid needs it to be.
+                // Favourites, playlist and poster filters share one row so the
+                // header stack stays as short as the TV grid needs it to be.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FavouritesFilterChip(
                         selected = filters.favouritesOnly,
                         onToggle = viewModel::toggleFavouritesOnly,
-                        modifier = Modifier.padding(start = 12.dp),
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp),
                     )
                     if (playlists.size > 1) {
                         PlaylistChips(
@@ -153,7 +159,7 @@ fun CatalogGridScreen(
                     favouriteUids = favouriteUids,
                     onToggleFavourite = viewModel::toggleFavourite,
                     onFocused = { focused = it },
-                    minCellWidth = TV_CELL_WIDTH,
+                    minCellWidth = posterCellWidthOf(window),
                     onOpen = open,
                     modifier = Modifier.weight(1f),
                 )
@@ -168,14 +174,10 @@ fun CatalogGridScreen(
                     stream = hero,
                     onPlay = { onOpen(hero, filters.categoryId) },
                     modifier = Modifier.padding(12.dp),
+                    height = heroHeightOf(window),
                 )
                 Spacer(Modifier.height(8.dp))
             }
-            FavouritesFilterChip(
-                selected = filters.favouritesOnly,
-                onToggle = viewModel::toggleFavouritesOnly,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
             if (playlists.size > 1) {
                 PlaylistChips(
                     playlists = playlists,
@@ -184,18 +186,36 @@ fun CatalogGridScreen(
                     onSelect = viewModel::selectPlaylist,
                 )
             }
-            CategoryChips(
-                categories = categories,
-                selectedId = filters.categoryId,
-                allLabel = allCategories,
-                onSelect = viewModel::selectCategory,
-            )
+            // The favourites toggle is one of the chips, not a floating row:
+            // it sits first in the scroll and the categories flow beside it.
+            if (categories.isEmpty()) {
+                FavouritesFilterChip(
+                    selected = filters.favouritesOnly,
+                    onToggle = viewModel::toggleFavouritesOnly,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FavouritesFilterChip(
+                        selected = filters.favouritesOnly,
+                        onToggle = viewModel::toggleFavouritesOnly,
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp),
+                    )
+                    CategoryChips(
+                        categories = categories,
+                        selectedId = filters.categoryId,
+                        allLabel = allCategories,
+                        onSelect = viewModel::selectCategory,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
             PosterGrid(
                 paged = paged,
                 favouriteUids = favouriteUids,
                 onToggleFavourite = viewModel::toggleFavourite,
                 onFocused = { focused = it },
-                minCellWidth = PHONE_CELL_WIDTH,
+                minCellWidth = posterCellWidthOf(window),
                 onOpen = open,
                 modifier = Modifier.weight(1f),
             )
@@ -253,15 +273,38 @@ private fun PosterGrid(
     }
 }
 
-private val RAIL_WIDTH = 240.dp
 /**
- * Cell width on a television.
+ * Cell width of a poster card for a window width class.
  *
- * The grid fits as many columns as the width allows, so a wide cell means a
- * tall poster: at 200 dp the artwork alone was 390 dp tall and the title of
- * the first row fell below the fold. At 150 dp the row shows five posters and
- * the title is on screen, which is what the viewer needs to tell them apart.
+ * The card height drives this: artwork keeps the poster 2:3 ratio, and the
+ * title below it must be fully visible on the first row, not clipped by the
+ * fold. The header stack above the grid is fixed per class, so the widest
+ * legal cell follows from plain arithmetic.
+ *
+ * Expanded (a 1080p television is 540 dp tall at 2x density):
+ *   540 − 48 overscan − 174 hero (150 + 2 × 12) − 8 spacer − 34 filter row
+ *   = 276 dp for the grid; minus its 12 dp top padding = 264 dp for the card.
+ *   A card is 12 vertical padding + (w − 12) artwork + 8 + 2 title lines
+ *   (titleSmall 20sp × 1.2 tv scale = 24 per line):
+ *     20 + (w − 12) × 1.5 + 48.
+ *   w = 150 → 275 dp card: 13 dp past the fold, so the title was clipped.
+ *   w = 128 → 242 dp card, 20 dp of margin, and 5 × 128 + 4 × 12 = 688 dp of
+ *   columns still fit the ~712 dp of content width: five posters as before.
+ *
+ * Compact and Medium are narrower so a phone stays at 2–4 columns and the
+ * titles are not the widest thing on the row.
  */
-private val TV_CELL_WIDTH = 150.dp
-private val PHONE_CELL_WIDTH = 132.dp
-private val TV_HERO_HEIGHT = 150.dp
+fun posterCellWidthOf(window: WindowWidth): Dp = when (window) {
+    WindowWidth.Compact -> 108.dp
+    WindowWidth.Medium -> 132.dp
+    WindowWidth.Expanded -> 128.dp
+}
+
+/**
+ * Hero height per window width class: a wide short banner on a television,
+ * a compact block on a phone or tablet.
+ */
+fun heroHeightOf(window: WindowWidth): Dp = when (window) {
+    WindowWidth.Compact, WindowWidth.Medium -> 180.dp
+    WindowWidth.Expanded -> 150.dp
+}

@@ -194,7 +194,10 @@ private fun SeriesHeader(
                 .background(MaterialTheme.colorScheme.surfaceContainerLow),
             contentAlignment = Alignment.Center,
         ) {
-            if (stream.logoUrl.isNullOrBlank()) {
+            // The icon covers both a blank URL and a dead one: the artwork
+            // must never reduce to an empty grey box.
+            var artFailed by remember(stream.logoUrl) { mutableStateOf(false) }
+            if (stream.logoUrl.isNullOrBlank() || artFailed) {
                 Icon(
                     imageVector = Icons.Outlined.VideoLibrary,
                     contentDescription = null,
@@ -206,6 +209,7 @@ private fun SeriesHeader(
                     model = stream.logoUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
+                    onError = { _ -> artFailed = true },
                     modifier = Modifier.fillMaxSize(),
                 )
             }

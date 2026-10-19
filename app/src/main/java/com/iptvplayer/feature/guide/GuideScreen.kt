@@ -2,6 +2,7 @@ package com.iptvplayer.feature.guide
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -222,9 +223,12 @@ private fun GuideGrid(
                         text = TimeFormat.time(tick),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        // The label starts where a programme block starts; the
+                        // 2 dp matches the block gutter so edges and labels
+                        // share the same origin.
                         modifier = Modifier
                             .width(MinuteWidth * 60f)
-                            .padding(start = 6.dp),
+                            .padding(start = 2.dp),
                     )
                     tick += 3_600_000L
                 }
@@ -270,7 +274,7 @@ private fun GuideChannelRow(
                     text = row.stream.displayName,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 row.stream.channelNumber?.let { number ->
@@ -329,10 +333,17 @@ private fun ProgramCell(
             .clip(shape)
             .background(
                 if (live) {
-                    MaterialTheme.colorScheme.primaryContainer
+                    MaterialTheme.colorScheme.surfaceContainerHighest
                 } else {
                     MaterialTheme.colorScheme.surfaceContainerLow
                 },
+            )
+            // The accent marks the on-air block with a thin border instead of a
+            // saturated slab, so the timeline stays readable.
+            .border(
+                width = if (live) 1.dp else 0.dp,
+                color = MaterialTheme.colorScheme.primary,
+                shape = shape,
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
