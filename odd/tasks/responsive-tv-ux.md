@@ -1,0 +1,51 @@
+# Responsive and modern UX for the television
+
+Objective: a full visual and interaction audit of the app, the findings applied, and the result verified on the Shield.
+Branch: `main` (work-unit commits, pushed after each).
+Delivery strategy: work-unit commits straight to `main`, as every previous slice of this project.
+Test runner: `./gradlew :app:assembleDebug :app:testDebugUnitTest` (Java 21 at `/home/linuxbrew/.linuxbrew/opt/openjdk@21`).
+
+## Specs
+
+- S1: "Ahora una verificacion completa con errores bugs y mejoras de ux ui" — the audit must cover every screen, not one.
+- S2: "Quiero una app responsiva y moderna" — the layout must adapt to the size of the screen instead of branching on a single `isTv` flag.
+- S3: "Lo que encuentres lo aplicas y verificas en la shield" — the findings are applied and proven on the real device, with screenshots.
+
+## Audit
+
+The screen dumps alone were not enough: the pixels were the point. Every screen of the running app was captured from the Shield at 3840x2160 and read.
+
+| Screen | What the capture shows |
+|---|---|
+| Live TV | The category rail takes a third of the screen with text big enough to wrap over two lines. Six channels fit, the programme line is as loud as the channel name, the progress bar runs the whole width of the row and the star sits at the far end, alone. |
+| Movies | The only screen that reads well. The hero and the posters work, but the title of the first row is cut by the bottom edge. |
+| Series | The artwork does not load: the cards are black rectangles with a star floating in the corner, and the hero is an empty grey box. The titles are cut as well. |
+| Guide | Broken. The channel column is a third of the screen and the names wrap over three lines, the programme blocks are clipped by that column, and the "now" block is a saturated blue slab that swallows the row. |
+| Settings | A wall of blue headings over black, a text field 1 700 dp wide and a huge empty area. |
+| Playlists | The content is pinned to the left edge while the button that adds one sits 1 600 dp away from it. |
+| Navigation rail | Only the selected item shows a label, so the rail reads as an empty black column, and the selection is amber while the app accent is blue. |
+
+## The plan
+
+- S2 is answered with a width class instead of the `isTv` flag: compact, medium and expanded decide the navigation, the filters and the grid.
+- The shared kit is written by the parent first, because three units consume it: the width class, the type scale, the navigation rail and the category rail.
+- The screens are then written in parallel by three units over disjoint surfaces.
+
+## Tasks
+
+- T1 (S1, S3) Route: inline — capture and read every screen of the running app. Status: done.
+- T2 (S2) Route: inline — the shared kit: the width class, the type scale, the navigation rail and the category rail. Status: done.
+- T3 (S2, S3) Route: delegated — three units over disjoint surfaces: live TV and the guide, the catalogue, the settings and the playlists. Status: done.
+- T4 (S3) Route: inline — build, tests, install on the Shield, capture every screen again and compare. Status: done.
+
+## Log
+
+- L1 (2026-10-19): "Ahora una verificacion completa con errores bugs y mejoras de ux ui / Quiero una app responsiva y moderna / Lo que encuentres lo aplicas y verificas en la shield"
+- L2 (2026-10-19): The screen dumps could not be judged: they carry no colour, no type size and no balance. The captures could be read, so the audit is visual.
+- L3 (2026-10-19): The captures show the app is functionally complete but visually unfinished: the type is oversized for the space, the category rail is a third of the width, the guide is broken and the settings screen has no layout at all.
+- L4 (2026-10-19): The seam check found the Coil 2 signature of `onError` (one parameter) written as the Coil 3 one. The parent fixed the three call sites.
+- L5 (2026-10-19): The captures found a regression the units introduced: the row buttons of the live TV list stopped drawing. A `widthIn` cap and a `weight` on the same row let the content overlap the buttons and pushed them off the screen. The content is now weighted only when the width is not expanded.
+- L6 (2026-10-19): The screen is 960 dp wide, not 1920: the captures are 3840 px at a density of two. Every cap of 880 dp was therefore the full width of the content area and never bit. The settings form is 640 dp and the playlist card 720 dp, and both are centred.
+- L7 (2026-10-19): Three work-unit commits, each one compiling on its own: the kit, the television layout and the forms. The unit tests went from 57 to 59, with no failures and no warnings.
+- L8 (2026-10-19): Verified on the Shield: the favourite toggles from the list, the player opens with the focus on play/pause, the zapping changes the channel, the series show a placeholder instead of a black rectangle, and no screen crashes.
+- L9 (2026-10-19): Engram mirror pending: the Engram server rejects writes with "could not resolve an authoritative OpenCode runtime session". This document stays the source of truth until it recovers.
