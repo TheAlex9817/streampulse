@@ -17,6 +17,17 @@ class FavouriteRepository @Inject constructor(
     fun observeUids(playlistId: Long, kind: StreamKind): Flow<Set<String>> =
         dao.observeUids(playlistId, kind).map { it.toSet() }
 
+    /**
+     * Favourite keys of one playlist. The key carries the playlist id because
+     * the uid alone is only unique inside a playlist.
+     */
+    fun observeKeys(playlistId: Long, kind: StreamKind): Flow<Set<String>> =
+        dao.observeUids(playlistId, kind).map { uids -> uids.map { "$playlistId:$it" }.toSet() }
+
+    /** Favourite keys of every playlist, for the browsers that show them all. */
+    fun observeAllKeys(kind: StreamKind): Flow<Set<String>> =
+        dao.observeAll(kind).map { rows -> rows.map { "${it.playlistId}:${it.uid}" }.toSet() }
+
     suspend fun isFavourite(playlistId: Long, uid: String): Boolean =
         dao.isFavourite(playlistId, uid)
 

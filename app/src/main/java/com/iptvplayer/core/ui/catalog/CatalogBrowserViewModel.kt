@@ -70,13 +70,13 @@ abstract class CatalogBrowserViewModel(
         .map { catalog.count(kind, it.playlistId, it.categoryId, favouritesOnly = it.favouritesOnly) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), null)
 
-    /** Uids of favourited items for the selected playlist. */
+    /** Favourite keys of the selected playlist, or of every playlist. */
     val favouriteUids: StateFlow<Set<String>> = _filters
         .map { it.playlistId }
         .distinctUntilChanged()
         .flatMapLatest { pid ->
-            if (pid == null) kotlinx.coroutines.flow.flowOf(emptySet())
-            else favourites.observeUids(pid, kind)
+            if (pid == null) favourites.observeAllKeys(kind)
+            else favourites.observeKeys(pid, kind)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptySet())
 

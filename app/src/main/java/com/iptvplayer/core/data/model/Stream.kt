@@ -94,4 +94,13 @@ data class Stream(
     val sortIndex: Int = 0,
 ) {
     val displayName: String get() = name.ifBlank { channelNumber?.toString() ?: uid }
+
+    /**
+     * Identity of the favourite of this item.
+     *
+     * The uid is only unique inside its playlist, so a favourite looked up
+     * across every playlist needs the playlist id with it: two panels can
+     * both have a stream with the same remote id.
+     */
+    val favouriteKey: String get() = "$playlistId:$uid"
 }

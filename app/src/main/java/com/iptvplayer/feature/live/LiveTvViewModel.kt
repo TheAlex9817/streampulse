@@ -72,13 +72,13 @@ class LiveTvViewModel @Inject constructor(
     val nowPlaying: StateFlow<Map<String, EpgProgram>> = epg.observeNowPlaying()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyMap())
 
-    /** Uids of favourited channels for the selected playlist. */
+    /** Favourite keys of the selected playlist, or of every playlist. */
     val favouriteUids: StateFlow<Set<String>> = _filters
         .map { it.playlistId }
         .distinctUntilChanged()
         .flatMapLatest { pid ->
-            if (pid == null) kotlinx.coroutines.flow.flowOf(emptySet())
-            else favourites.observeUids(pid, StreamKind.LIVE)
+            if (pid == null) favourites.observeAllKeys(StreamKind.LIVE)
+            else favourites.observeKeys(pid, StreamKind.LIVE)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptySet())
 

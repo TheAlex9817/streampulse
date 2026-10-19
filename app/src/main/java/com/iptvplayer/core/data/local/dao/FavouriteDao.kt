@@ -20,6 +20,13 @@ interface FavouriteDao {
     @Query("SELECT uid FROM favourites WHERE playlistId = :playlistId AND kind = :kind")
     fun observeUids(playlistId: Long, kind: StreamKind): Flow<List<String>>
 
+    // The browser shows every playlist, so favourites must be looked up by
+    // kind alone: the playlist-scoped query would render stars empty there.
+    // The uid is only unique inside a playlist, so the playlist id travels
+    // with it.
+    @Query("SELECT * FROM favourites WHERE kind = :kind")
+    fun observeAll(kind: StreamKind): Flow<List<Favourite>>
+
     @Query("SELECT COUNT(*) FROM favourites WHERE playlistId = :playlistId AND uid = :uid")
     suspend fun isFavourite(playlistId: Long, uid: String): Boolean
 
