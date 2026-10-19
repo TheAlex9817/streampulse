@@ -9,16 +9,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.navigation.NavDestination
@@ -135,7 +138,9 @@ private fun AppNavigationRail(
     currentDestination: NavDestination?,
     onSelect: (TopLevelDestination) -> Unit,
 ) {
-    NavigationRail {
+    NavigationRail(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+    ) {
         destinations.forEach { destination ->
             val selected = currentDestination.isOn(destination)
             NavigationRailItem(
@@ -145,11 +150,22 @@ private fun AppNavigationRail(
                     Icon(
                         imageVector = if (selected) destination.selectedIcon else destination.icon,
                         contentDescription = null,
+                        modifier = Modifier.size(26.dp),
                     )
                 },
-                label = { Text(stringResource(destination.labelRes)) },
-                // Apple TV style: icons only, label appears on focus.
-                alwaysShowLabel = false,
+                label = { Text(stringResource(destination.labelRes), maxLines = 1) },
+                // The label of every destination stays on screen: a rail that
+                // only names the selected section reads as an empty column.
+                alwaysShowLabel = true,
+                colors = NavigationRailItemDefaults.colors(
+                    // The app accent is blue; Material would pick the amber
+                    // secondary for the indicator and clash with it.
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    indicatorColor = MaterialTheme.colorScheme.primary,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
             )
         }
     }

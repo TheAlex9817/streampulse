@@ -37,4 +37,12 @@ internal fun Typography.scaledBy(scale: Float): Typography {
 
 internal val PhoneTypography: Typography = BaseTypography
 
-internal val TvTypography: Typography = BaseTypography.scaledBy(1.3f)
+/**
+ * Television scale.
+ *
+ * The distance to a television is real, so the type is bigger than on a phone.
+ * At 1.3x the lists were overfed: a category rail item wrapped over two lines
+ * and only six channels fitted on the screen. 1.2x keeps the legibility and
+ * gives the rows back their density.
+ */
+internal val TvTypography: Typography = BaseTypography.scaledBy(1.2f)

@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.iptvplayer.core.data.prefs.ThemeMode
+import com.iptvplayer.core.ui.ProvideWindowWidth
 
 /** True when running on a television (set once at the activity root). */
 val LocalIsTv = staticCompositionLocalOf { false }
@@ -120,11 +121,13 @@ fun IptvTheme(
         MaterialTheme(
             colorScheme = if (dark) DarkScheme else LightScheme,
             typography = if (isTv) TvTypography else PhoneTypography,
-            content = content,
-        )
+        ) {
+            // The width class is published here so every screen reads the same
+            // answer instead of measuring the window on its own.
+            ProvideWindowWidth(content)
+        }
     }
 }
-
 /**
  * Colours Material3 does not cover but the app needs: live indicators, recording
  * state, EPG progress bars.

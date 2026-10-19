@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,12 +31,35 @@ import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.ui.modifier.tvFocusable
 
 /**
+ * Chip colours that keep the app accent.
+ *
+ * Material picks the secondary container for a selected chip, and the secondary
+ * of this palette is amber: the selection of a filter ended up in a different
+ * colour than the selection of the navigation.
+ */
+@Composable
+fun appChipColors(): androidx.compose.material3.SelectableChipColors = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = MaterialTheme.colorScheme.primary,
+    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+)
+
+/**
  * Category and playlist filters, shared by every browsing screen (live TV,
  * movies, series).
  *
  * Televisions get a vertical column — it is the fastest way to move around with
  * a remote — while phones get chips, which need no screen estate.
  */
+
+/**
+ * Width of the vertical filter column on a television.
+ *
+ * The column used to take 240 dp, a third of a 1920 dp screen, and the items
+ * wrapped over two lines. 176 dp keeps the names on one line and gives the
+ * content back the room.
+ */
+val CategoryRailWidth = 176.dp
 
 @Composable
 fun CategoryRail(
@@ -47,8 +71,8 @@ fun CategoryRail(
 ) {
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         item(key = "all") {
             CategoryRailItem(
@@ -76,13 +100,13 @@ private fun CategoryRailItem(
     val shape = RoundedCornerShape(10.dp)
     Text(
         text = label,
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.bodyLarge,
         color = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
+            MaterialTheme.colorScheme.onPrimary
         } else {
-            MaterialTheme.colorScheme.onSurface
+            MaterialTheme.colorScheme.onSurfaceVariant
         },
-        maxLines = 2,
+        maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .fillMaxWidth()
@@ -90,13 +114,13 @@ private fun CategoryRailItem(
             .clip(shape)
             .background(
                 if (selected) {
-                    MaterialTheme.colorScheme.primaryContainer
+                    MaterialTheme.colorScheme.primary
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
+                    androidx.compose.ui.graphics.Color.Transparent
                 },
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
     )
 }
 
@@ -118,6 +142,7 @@ fun CategoryChips(
                 selected = selectedId == null,
                 onClick = { onSelect(null) },
                 label = { Text(allLabel) },
+                colors = appChipColors(),
             )
         }
         items(categories, key = { it.id }) { category ->
@@ -125,6 +150,7 @@ fun CategoryChips(
                 selected = category.id == selectedId,
                 onClick = { onSelect(category.id) },
                 label = { Text(category.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                colors = appChipColors(),
             )
         }
     }
@@ -149,6 +175,7 @@ fun PlaylistChips(
                 selected = selectedId == null,
                 onClick = { onSelect(null) },
                 label = { Text(allLabel) },
+                colors = appChipColors(),
             )
         }
         items(playlists, key = { it.id }) { playlist ->
@@ -156,6 +183,7 @@ fun PlaylistChips(
                 selected = playlist.id == selectedId,
                 onClick = { onSelect(playlist.id) },
                 label = { Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                colors = appChipColors(),
             )
         }
     }
@@ -175,6 +203,7 @@ fun FavouritesFilterChip(
         selected = selected,
         onClick = onToggle,
         label = { Text(stringResource(R.string.favourite_filter)) },
+        colors = appChipColors(),
         leadingIcon = {
             Icon(
                 imageVector = if (selected) Icons.Filled.Star else Icons.Outlined.StarBorder,
