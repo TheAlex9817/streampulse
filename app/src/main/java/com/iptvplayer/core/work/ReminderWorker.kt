@@ -35,6 +35,11 @@ class ReminderWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        // A denied permission means the notification would be silently
+        // dropped; leave the reminder unnotified so a later run can retry it.
+        if (!NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()) {
+            return Result.success()
+        }
         val now = System.currentTimeMillis()
         val due = reminders.due(now)
         for (reminder in due) {
@@ -55,7 +60,7 @@ class ReminderWorker @AssistedInject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(reminder.title)
             .setContentText(context.getString(R.string.reminder_fires, reminder.title))
             .setStyle(NotificationCompat.BigTextStyle().bigText(reminder.title))

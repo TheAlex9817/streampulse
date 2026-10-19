@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Recordings are multi-gigabyte media and the settings store holds the
+     provider credentials; the rest of the app data stays backed up. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="recordings/" />
+        <exclude domain="file" path="datastore/settings.preferences_pb" />
+    </cloud-backup>
+</data-extraction-rules>

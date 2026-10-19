@@ -1,5 +1,9 @@
 package com.iptvplayer.feature.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,8 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -23,9 +27,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -77,9 +81,14 @@ fun SettingsScreen(
             }
         }
     }
+    val reminderPermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
-    // Edited locally so the fields do not fight the DataStore round trip.
-    var bufferSeconds by remember { mutableFloatStateOf(settings.bufferSizeMs / 1000f) }
+    // Local edit state must stay null until the user touches a field, and the
+    // UI falls back to the stored value at read time: seeding a local from
+    // `settings` captures the DataStore placeholder instead of the stored value.
+    var pin by remember { mutableStateOf<String?>(null) }
+    var bufferSeconds by remember { mutableStateOf<Float?>(null) }
     var userAgent by remember { mutableStateOf<String?>(null) }
     var audioLanguage by remember { mutableStateOf<String?>(null) }
 
@@ -97,16 +106,19 @@ fun SettingsScreen(
         }
 
         SettingsSection(stringResource(R.string.settings_parental_pin)) {
-            var pin by remember { mutableStateOf(settings.parentalPin.orEmpty()) }
             OutlinedTextField(
-                value = pin,
+                value = displayedSetting(pin, settings.parentalPin),
                 onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) pin = it },
                 singleLine = true,
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                 label = { Text(stringResource(R.string.settings_parental_pin_value)) },
                 modifier = Modifier.fillMaxWidth(),
             )
-            TextButton(onClick = { viewModel.setParentalPin(pin.takeIf { it.length == 4 }) }) {
+            TextButton(onClick = {
+                // Skip the write when the field was not touched: Save on a
+                // fresh screen must never delete the stored PIN.
+                pin?.let { edited -> viewModel.setParentalPin(edited.takeIf { it.length == 4 }) }
+            }) {
                 Text(stringResource(R.string.action_save))
             }
         }
@@ -137,16 +149,20 @@ fun SettingsScreen(
                 checked = settings.lowLatencyMode,
                 onCheckedChange = viewModel::setLowLatencyMode,
             )
+            val bufferValue = displayedBufferSeconds(bufferSeconds, settings.bufferSizeMs)
             SliderRow(
                 title = stringResource(R.string.settings_buffer),
                 summary = stringResource(R.string.settings_buffer_summary),
-                value = bufferSeconds,
+                value = bufferValue,
                 valueLabel = stringResource(
                     R.string.settings_buffer_value,
-                    String.format("%.1f", bufferSeconds),
+                    String.format("%.1f", bufferValue),
                 ),
                 onValueChange = { bufferSeconds = it },
-                onValueChangeFinished = { viewModel.setBufferSeconds(bufferSeconds) },
+                onValueChangeFinished = {
+                    // Only a moved slider writes, so the stored value survives the release tap.
+                    bufferSeconds?.let(viewModel::setBufferSeconds)
+                },
             )
             OutlinedTextField(
                 value = audioLanguage ?: settings.preferredAudioLanguage,
@@ -207,6 +223,19 @@ fun SettingsScreen(
         }
 
         SettingsSection(stringResource(R.string.settings_reminders)) {
+            // Reminder notifications need the POST_NOTIFICATIONS runtime grant
+            // from API 33 up; ask once per screen visit, when the user reaches
+            // the reminders section, not on the app's first frame.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                LaunchedEffect(Unit) {
+                    reminderPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
             val reminders by viewModel.reminders.collectAsStateWithLifecycle()
             if (reminders.isEmpty()) {
                 Text(
@@ -230,7 +259,7 @@ fun SettingsScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = TimeFormat.dayLabel(reminder.startUtc) + " · " +
+                                    text = TimeFormat.dayLabel(reminder.startUtc, context.resources) + " · " +
                                         TimeFormat.time(reminder.startUtc),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -339,9 +368,23 @@ fun SettingsScreen(
             )
         }
 
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.height(8.dp))
     }
 }
+
+/**
+ * Text shown for an optional settings field: what the user typed wins, an
+ * untouched field falls back to the value already stored in the DataStore.
+ */
+internal fun displayedSetting(edited: String?, stored: String?): String =
+    edited ?: stored.orEmpty()
+
+/**
+ * Seconds shown by the buffer slider: a user edit wins, otherwise the stored
+ * delay, so a late DataStore arrival is never mistaken for the default.
+ */
+internal fun displayedBufferSeconds(edited: Float?, storedMs: Int): Float =
+    edited ?: storedMs / 1000f
 
 @Composable
 private fun SettingsSection(
