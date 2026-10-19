@@ -19,6 +19,7 @@ import com.iptvplayer.core.data.remote.XtreamClient
 import com.iptvplayer.core.data.remote.XtreamEndpoint
 import com.iptvplayer.core.data.remote.XtreamStreamInfo
 import com.iptvplayer.core.data.remote.XtreamUrls
+import com.iptvplayer.core.data.repo.rethrowIfCancelled
 import kotlinx.coroutines.flow.first
 import java.io.IOException
 import javax.inject.Inject
@@ -72,6 +73,8 @@ class PlaylistImporter @Inject constructor(
             }
             result
         } catch (e: Exception) {
+            // A cancelled coroutine must propagate, not be recorded as an error.
+            rethrowIfCancelled(e)
             db.playlistDao().setImportError(
                 playlist.id,
                 e.message?.takeIf { it.isNotBlank() } ?: "The import failed",
@@ -96,7 +99,7 @@ class PlaylistImporter @Inject constructor(
 
         val categories = xtreamClient.categories(endpoint, StreamKind.LIVE)
         val streams = xtreamClient.streams(endpoint, StreamKind.LIVE)
-        val liveCount = replaceStreams(
+        val liveCount = if (streams.isEmpty()) clearKind(playlist.id, StreamKind.LIVE) else replaceStreams(
             playlistId = playlist.id,
             kind = StreamKind.LIVE,
             drafts = streams.map { info -> info.toDraft(endpoint, extension) },
@@ -108,7 +111,7 @@ class PlaylistImporter @Inject constructor(
         // therefore fetched lazily by SeriesRepository when it is opened.
         val movieCategories = xtreamClient.categories(endpoint, StreamKind.MOVIE)
         val movieStreams = xtreamClient.streams(endpoint, StreamKind.MOVIE)
-        val movieCount = replaceStreams(
+        val movieCount = if (movieStreams.isEmpty()) clearKind(playlist.id, StreamKind.MOVIE) else replaceStreams(
             playlistId = playlist.id,
             kind = StreamKind.MOVIE,
             drafts = movieStreams.map { info -> info.toMovieDraft(endpoint) },
@@ -117,7 +120,7 @@ class PlaylistImporter @Inject constructor(
 
         val seriesCategories = xtreamClient.categories(endpoint, StreamKind.SERIES)
         val seriesStreams = xtreamClient.streams(endpoint, StreamKind.SERIES)
-        val seriesCount = replaceStreams(
+        val seriesCount = if (seriesStreams.isEmpty()) clearKind(playlist.id, StreamKind.SERIES) else replaceStreams(
             playlistId = playlist.id,
             kind = StreamKind.SERIES,
             drafts = seriesStreams.map { info -> info.toSeriesDraft() },
@@ -145,6 +148,9 @@ class PlaylistImporter @Inject constructor(
             }
         }
         val byKind = entries.groupBy { it.kind }
+        // An M3U URL answering 200 with an HTML error page parses to zero
+        // entries; that must not wipe the stored channels or report success.
+        if (entries.isEmpty()) throw IOException("The provider returned no channels")
         val liveCount = importEntries(playlist.id, StreamKind.LIVE, byKind[StreamKind.LIVE].orEmpty())
         val movieCount = importEntries(playlist.id, StreamKind.MOVIE, byKind[StreamKind.MOVIE].orEmpty())
         val seriesCount = importEntries(playlist.id, StreamKind.SERIES, byKind[StreamKind.SERIES].orEmpty())
@@ -176,6 +182,9 @@ class PlaylistImporter @Inject constructor(
                 categoryName = "Live",
             )
         }
+        // A portal that answers but yields nothing playable must not delete the
+        // previous channels either.
+        if (drafts.isEmpty()) throw IOException("The provider returned no channels")
         val liveCount = replaceStreams(playlist.id, StreamKind.LIVE, drafts)
         return ImportResult(live = liveCount, movies = 0, series = 0, epgUrl = null)
     }
@@ -222,69 +231,84 @@ class PlaylistImporter @Inject constructor(
         kind: StreamKind,
         drafts: List<StreamDraft>,
         remoteCategories: List<XtreamCategory> = emptyList(),
-    ): Int = db.withTransaction {
-        val catalog = db.catalogDao()
-        catalog.deleteStreamsOfKind(playlistId, kind)
+    ): Int {
+        // An import that parsed to nothing must not delete-and-replace: the
+        // previous rows stay and the caller records the failure instead.
+        if (drafts.isEmpty()) throw IOException("The provider returned no channels")
+        return db.withTransaction {
+            val catalog = db.catalogDao()
+            catalog.deleteStreamsOfKind(playlistId, kind)
 
-        val idByRemoteCategory = HashMap<String, Long>()
-        val idByName = HashMap<String, Long>()
-        var categoryOrder = 0
+            val idByRemoteCategory = HashMap<String, Long>()
+            val idByName = HashMap<String, Long>()
+            var categoryOrder = 0
 
-        // Categories the provider itself listed keep their order and remote id.
-        remoteCategories.forEach { category ->
-            val existing = catalog.findCategory(playlistId, kind, category.name)
-            val id = existing?.id ?: catalog.insertCategory(
-                Category(
-                    playlistId = playlistId,
-                    remoteId = category.id,
-                    name = category.name,
-                    kind = kind,
-                    sortIndex = categoryOrder++,
-                ),
-            )
-            idByRemoteCategory[category.id] = id
-            idByName[category.name] = id
-        }
-
-        val streams = drafts.mapIndexed { index, draft ->
-            val categoryId = when {
-                draft.categoryRemoteId != null -> idByRemoteCategory[draft.categoryRemoteId]
-                draft.categoryName != null -> idByName[draft.categoryName] ?: run {
-                    val name = draft.categoryName
-                    val existing = catalog.findCategory(playlistId, kind, name)
-                    val id = existing?.id ?: catalog.insertCategory(
-                        Category(
-                            playlistId = playlistId,
-                            name = name,
-                            kind = kind,
-                            sortIndex = categoryOrder++,
-                        ),
-                    )
-                    idByName[name] = id
-                    id
-                }
-
-                else -> null
+            // Categories the provider itself listed keep their order and remote id.
+            remoteCategories.forEach { category ->
+                val existing = catalog.findCategory(playlistId, kind, category.name)
+                val id = existing?.id ?: catalog.insertCategory(
+                    Category(
+                        playlistId = playlistId,
+                        remoteId = category.id,
+                        name = category.name,
+                        kind = kind,
+                        sortIndex = categoryOrder++,
+                    ),
+                )
+                idByRemoteCategory[category.id] = id
+                idByName[category.name] = id
             }
-            Stream(
-                playlistId = playlistId,
-                categoryId = categoryId,
-                kind = kind,
-                uid = draft.uid,
-                remoteId = draft.remoteId,
-                name = draft.name,
-                streamUrl = draft.url,
-                logoUrl = draft.logoUrl,
-                epgKey = draft.epgKey,
-                tvgName = draft.tvgName,
-                channelNumber = draft.channelNumber,
-                sortIndex = index,
-            )
+
+            val streams = drafts.mapIndexed { index, draft ->
+                val categoryId = when {
+                    draft.categoryRemoteId != null -> idByRemoteCategory[draft.categoryRemoteId]
+                    draft.categoryName != null -> idByName[draft.categoryName] ?: run {
+                        val name = draft.categoryName
+                        val existing = catalog.findCategory(playlistId, kind, name)
+                        val id = existing?.id ?: catalog.insertCategory(
+                            Category(
+                                playlistId = playlistId,
+                                name = name,
+                                kind = kind,
+                                sortIndex = categoryOrder++,
+                            ),
+                        )
+                        idByName[name] = id
+                        id
+                    }
+
+                    else -> null
+                }
+                Stream(
+                    playlistId = playlistId,
+                    categoryId = categoryId,
+                    kind = kind,
+                    uid = draft.uid,
+                    remoteId = draft.remoteId,
+                    name = draft.name,
+                    streamUrl = draft.url,
+                    logoUrl = draft.logoUrl,
+                    epgKey = draft.epgKey,
+                    tvgName = draft.tvgName,
+                    channelNumber = draft.channelNumber,
+                    sortIndex = index,
+                )
+            }
+            streams.chunked(INSERT_CHUNK).forEach { catalog.insertStreams(it) }
+            // Categories that vanished from the provider and have no channels left.
+            catalog.deleteEmptyCategories(playlistId)
+            streams.size
         }
-        streams.chunked(INSERT_CHUNK).forEach { catalog.insertStreams(it) }
-        // Categories that vanished from the provider and have no channels left.
-        catalog.deleteEmptyCategories(playlistId)
-        streams.size
+    }
+
+    /**
+     * A provider that deliberately lists zero entries of a kind still owns that
+     * kind: its old rows go away without failing the import.
+     */
+    private suspend fun clearKind(playlistId: Long, kind: StreamKind): Int = db.withTransaction {
+        db.catalogDao().deleteStreamsOfKind(playlistId, kind)
+        db.catalogDao().deleteEmptyCategories(playlistId)
+        0
     }
 
     private fun XtreamStreamInfo.toDraft(

@@ -7,10 +7,20 @@ import com.iptvplayer.core.data.importer.PlaylistImporter
 import com.iptvplayer.core.data.local.AppDatabase
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * `runCatching` and `catch (e: Exception)` swallow CancellationException; left
+ * alone, a cancelled worker keeps hitting the network and the database. Call
+ * this first in every broad failure handler.
+ */
+internal fun rethrowIfCancelled(e: Throwable) {
+    if (e is CancellationException) throw e
+}
 
 data class PlaylistDraft(
     val name: String,
@@ -35,6 +45,9 @@ class PlaylistRepository @Inject constructor(
 
     suspend fun playlists(): List<Playlist> = db.playlistDao().enabled()
 
+    /** Every playlist, disabled ones included, for backup and restore. */
+    suspend fun allPlaylists(): List<Playlist> = db.playlistDao().all()
+
     suspend fun playlist(id: Long): Playlist? = db.playlistDao().byId(id)
 
     suspend fun count(): Int = db.playlistDao().count()
@@ -50,6 +63,8 @@ class PlaylistRepository @Inject constructor(
         try {
             importer.refresh(playlist.copy(id = id))
         } catch (e: Exception) {
+            // A cancelled coroutine must propagate, not delete the fresh row.
+            rethrowIfCancelled(e)
             // A failed import must not leave an empty playlist behind: the user
             // would see a dead entry and could not tell it apart from a source
             // that simply has no channels.
@@ -70,7 +85,10 @@ class PlaylistRepository @Inject constructor(
         val failures = ArrayList<Pair<Playlist, String>>()
         for (playlist in db.playlistDao().enabled()) {
             runCatching { importer.refresh(playlist) }
-                .onFailure { failures += playlist to (it.message ?: "Import failed") }
+                .onFailure {
+                    rethrowIfCancelled(it)
+                    failures += playlist to (it.message ?: "Import failed")
+                }
         }
         return failures
     }

@@ -1,0 +1,71 @@
+package com.iptvplayer.core.data.backup
+
+import com.iptvplayer.core.data.model.PlaylistType
+import com.iptvplayer.core.data.prefs.OutputFormat
+import com.iptvplayer.core.data.prefs.ThemeMode
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/**
+ * Pure restore-mapping logic, reachable without a device.
+ *
+ * A backup file can come from an older build or a different language pack, so
+ * an unknown value must fall back to a default instead of crashing the restore,
+ * and a Stalker playlist must keep its MAC (stored in the username column).
+ */
+class BackupManagerTest {
+
+    @Test
+    fun `an unknown theme mode falls back to the default`() {
+        assertEquals(ThemeMode.Dark, backupThemeMode("Comic Sans Mode"))
+        assertEquals(ThemeMode.Dark, backupThemeMode(null))
+        assertEquals(ThemeMode.Light, backupThemeMode("Light"))
+        assertEquals(ThemeMode.System, backupThemeMode("System"))
+    }
+
+    @Test
+    fun `an unknown output format falls back to TS`() {
+        assertEquals(OutputFormat.TS, backupOutputFormat("MPEG-4"))
+        assertEquals(OutputFormat.TS, backupOutputFormat(null))
+        assertEquals(OutputFormat.HLS, backupOutputFormat("HLS"))
+    }
+
+    @Test
+    fun `an unknown playlist type falls back to M3U`() {
+        assertEquals(PlaylistType.M3U, backupPlaylistType("RSS Feed"))
+        assertEquals(PlaylistType.M3U, backupPlaylistType(null))
+        assertEquals(PlaylistType.XTREAM, backupPlaylistType("XTREAM"))
+    }
+
+    @Test
+    fun `a Stalker playlist restores the MAC into the username column`() {
+        val draft = backupPlaylistToDraft(
+            BackupPlaylist(
+                name = "Portal",
+                type = "STALKER",
+                url = "http://portal.example/c/",
+                username = null,
+                mac = "00:1A:79:AA:BB:CC",
+            ),
+        )
+
+        assertEquals("00:1A:79:AA:BB:CC", draft.username)
+        assertEquals(PlaylistType.STALKER, draft.type)
+    }
+
+    @Test
+    fun `a playlist entry keeps its explicit username`() {
+        val draft = backupPlaylistToDraft(
+            BackupPlaylist(
+                name = "Panel",
+                type = "XTREAM",
+                url = "http://panel.example",
+                username = "user",
+                password = "pass",
+            ),
+        )
+
+        assertEquals("user", draft.username)
+        assertEquals("pass", draft.password)
+    }
+}

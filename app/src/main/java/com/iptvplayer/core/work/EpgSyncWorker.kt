@@ -7,6 +7,7 @@ import androidx.work.WorkerParameters
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.repo.EpgRepository
 import com.iptvplayer.core.data.repo.PlaylistRepository
+import com.iptvplayer.core.data.repo.rethrowIfCancelled
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.flow.first
@@ -23,7 +24,10 @@ class EpgSyncWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         val snapshot = settings.settings.first()
-        if (!snapshot.epgSyncEnabled) return Result.success()
+        // "Sync the guide now" is an explicit user request: it overrides the
+        // setting, which the periodic work (no flag set) still honours.
+        val onDemand = inputData.getBoolean(KEY_ON_DEMAND, false)
+        if (!snapshot.epgSyncEnabled && !onDemand) return Result.success()
 
         val targetId = inputData.getLong(KEY_PLAYLIST_ID, NO_PLAYLIST)
         val targets = playlists.playlists()
@@ -33,7 +37,11 @@ class EpgSyncWorker @AssistedInject constructor(
 
         var failures = 0
         for (playlist in targets) {
-            runCatching { epg.sync(playlist.id) }.onFailure { failures++ }
+            runCatching { epg.sync(playlist.id) }.onFailure {
+                // A cancelled worker must stop, not count towards retrying.
+                rethrowIfCancelled(it)
+                failures++
+            }
         }
         val allFailed = failures == targets.size
         return if (allFailed && runAttemptCount < 3) Result.retry() else Result.success()
@@ -42,5 +50,6 @@ class EpgSyncWorker @AssistedInject constructor(
     companion object {
         const val KEY_PLAYLIST_ID = RefreshPlaylistsWorker.KEY_PLAYLIST_ID
         const val NO_PLAYLIST = RefreshPlaylistsWorker.NO_PLAYLIST
+        const val KEY_ON_DEMAND = RefreshPlaylistsWorker.KEY_ON_DEMAND
     }
 }

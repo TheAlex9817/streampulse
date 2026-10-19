@@ -23,8 +23,10 @@ data class EpgSyncResult(
  * Downloads and stores the XMLTV guide of a playlist.
  *
  * Programmes are written in batches while the guide is still being parsed, so a
- * 200 MB file never has to fit in memory. Rows are matched on
- * (playlist, channel, start time), which makes re-syncing idempotent.
+ * 200 MB file never has to fit in memory. Before the first batch of a sync is
+ * stored, the playlist's rows inside the window are removed, so re-syncing is
+ * idempotent and a programme whose start the provider moved is a single row
+ * again, not two.
  */
 @Singleton
 class EpgImporter @Inject constructor(
@@ -44,6 +46,25 @@ class EpgImporter @Inject constructor(
 
         val parser = XmltvParser(preferredLanguages = preferredLanguages(snapshot.preferredAudioLanguage))
         val buffer = ArrayList<EpgProgram>(BATCH_SIZE)
+        var windowCleared = false
+
+        // The parser callback cannot suspend and the download must not sit
+        // inside a Room transaction (that would hold the write lock over the
+        // network), so the clear-and-insert is split at the first flush instead.
+        fun flush(batches: ArrayList<EpgProgram>) {
+            if (batches.isEmpty()) return
+            if (!windowCleared) {
+                runBlocking {
+                    db.epgDao().deleteWindowForPlaylist(playlist.id, windowStart, windowEnd)
+                }
+                windowCleared = true
+            }
+            val chunk = ArrayList(batches)
+            batches.clear()
+            runBlocking {
+                db.epgDao().insertPrograms(chunk)
+            }
+        }
 
         val stats = downloads.open(url) { input ->
             parser.parse(input, windowStart, windowEnd) { programme ->
@@ -75,20 +96,6 @@ class EpgImporter @Inject constructor(
             channels = db.epgDao().epgChannelCount(playlist.id, now),
             skipped = stats.skipped,
         )
-    }
-
-    /**
-     * Called from inside the SAX callback, which cannot suspend. Blocking here is
-     * safe: the whole sync already runs on a background IO thread and Room writes
-     * on its own executor.
-     */
-    private fun flush(buffer: ArrayList<EpgProgram>) {
-        if (buffer.isEmpty()) return
-        val chunk = ArrayList(buffer)
-        buffer.clear()
-        runBlocking {
-            db.epgDao().insertPrograms(chunk)
-        }
     }
 
     private fun preferredLanguages(configured: String): List<String> {

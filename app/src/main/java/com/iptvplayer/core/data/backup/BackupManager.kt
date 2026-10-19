@@ -1,20 +1,26 @@
 package com.iptvplayer.core.data.backup
 
+import com.iptvplayer.core.data.local.AppDatabase
 import com.iptvplayer.core.data.model.Favourite
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.data.model.Profile
 import com.iptvplayer.core.data.model.Reminder
-import com.iptvplayer.core.data.prefs.AppSettings
+import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.SettingsRepository
+import com.iptvplayer.core.data.prefs.ThemeMode
 import com.iptvplayer.core.data.repo.FavouriteRepository
+import com.iptvplayer.core.data.repo.PlaylistDraft
 import com.iptvplayer.core.data.repo.PlaylistRepository
 import com.iptvplayer.core.data.repo.ProfileRepository
 import com.iptvplayer.core.data.repo.ReminderRepository
+import com.iptvplayer.core.data.repo.rethrowIfCancelled
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -25,10 +31,15 @@ data class BackupPlaylist(
     val url: String,
     val username: String? = null,
     val password: String? = null,
+    // The Stalker MAC lives in the username column (see PlaylistDetector); the
+    // extra field has a default, so older exported files still decode.
     val mac: String? = null,
     val epgUrl: String? = null,
     val userAgent: String? = null,
     val autoRefresh: Boolean = true,
+    // Keeps a disabled playlist disabled after the restore; the default keeps
+    // files exported by older builds valid.
+    val enabled: Boolean = true,
 )
 
 @Serializable
@@ -79,6 +90,33 @@ data class Backup(
     val settings: BackupSettings? = null,
 )
 
+/** These remapping helpers are top-level and `internal` so they stay
+ * unit-testable without a device. */
+internal fun backupThemeMode(value: String?): ThemeMode =
+    ThemeMode.entries.firstOrNull { it.name == value } ?: ThemeMode.Dark
+
+internal fun backupOutputFormat(value: String?): OutputFormat =
+    OutputFormat.entries.firstOrNull { it.name == value } ?: OutputFormat.TS
+
+internal fun backupPlaylistType(value: String?): PlaylistType =
+    PlaylistType.entries.firstOrNull { it.name == value } ?: PlaylistType.M3U
+
+/**
+ * A Stalker portal stores the MAC in the username column (see
+ * [com.iptvplayer.core.data.importer.PlaylistDetector]), so the restore puts it
+ * back there; otherwise the re-import would demand "a MAC address".
+ */
+internal fun backupPlaylistToDraft(bp: BackupPlaylist): PlaylistDraft = PlaylistDraft(
+    name = bp.name,
+    type = backupPlaylistType(bp.type),
+    url = bp.url,
+    username = bp.username?.takeIf { it.isNotBlank() } ?: bp.mac,
+    password = bp.password,
+    epgUrl = bp.epgUrl,
+    userAgent = bp.userAgent,
+    autoRefresh = bp.autoRefresh,
+)
+
 @Singleton
 class BackupManager @Inject constructor(
     private val playlists: PlaylistRepository,
@@ -86,24 +124,58 @@ class BackupManager @Inject constructor(
     private val reminders: ReminderRepository,
     private val profiles: ProfileRepository,
     private val settings: SettingsRepository,
+    private val db: AppDatabase,
 ) {
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
 
     suspend fun export(): String {
-        val playlistRows = playlists.playlists()
+        // Disabled playlists belong in a backup too: they are users' sources.
+        val playlistRows = playlists.allPlaylists()
+        val indexByPlaylistId = HashMap<Long, Int>()
+        playlistRows.forEachIndexed { index, p -> indexByPlaylistId[p.id] = index }
         val backupPlaylists = playlistRows.map { p ->
+            val mac = p.mac ?: p.username?.takeIf { p.type == PlaylistType.STALKER && it.isNotBlank() }
             BackupPlaylist(
                 name = p.name,
                 type = p.type.name,
                 url = p.url,
                 username = p.username,
                 password = p.password,
-                mac = p.mac,
+                mac = mac,
                 epgUrl = p.epgUrl,
                 userAgent = p.userAgent,
                 autoRefresh = p.autoRefresh,
+                enabled = p.enabled,
             )
         }
+
+        // Favourites and reminders are keyed by (playlistId, uid); the backup
+        // carries the playlist index instead of the row id so the restore can
+        // remap them onto the freshly inserted playlists.
+        val backupFavourites = ArrayList<BackupFavourite>()
+        for (kind in StreamKind.entries) {
+            playlistRows.forEach { p ->
+                favourites.observeUids(p.id, kind).first().forEach { uid ->
+                    backupFavourites += BackupFavourite(
+                        playlistIndex = indexByPlaylistId.getValue(p.id),
+                        uid = uid,
+                        kind = kind.name,
+                    )
+                }
+            }
+        }
+        val backupReminders = reminders.observeAll().first().mapNotNull { r ->
+            val index = indexByPlaylistId[r.playlistId] ?: return@mapNotNull null
+            BackupReminder(
+                playlistIndex = index,
+                uid = r.uid,
+                xmltvChannelId = r.xmltvChannelId,
+                title = r.title,
+                startUtc = r.startUtc,
+                fireAt = r.fireAt,
+            )
+        }
+
         val settingsSnapshot = settings.settings.first()
         val backupSettings = BackupSettings(
             themeMode = settingsSnapshot.themeMode.name,
@@ -121,8 +193,6 @@ class BackupManager @Inject constructor(
             parentalPin = settingsSnapshot.parentalPin,
         )
 
-        // Profiles: read current list
-        // (ProfileRepository.observeAll is a Flow; collect first)
         val profileList = profiles.observeAll().first()
         val backupProfiles = profileList.map { p ->
             BackupProfile(name = p.name, avatarIndex = p.avatarIndex, pin = p.pin, isDefault = p.isDefault)
@@ -130,6 +200,8 @@ class BackupManager @Inject constructor(
 
         val backup = Backup(
             playlists = backupPlaylists,
+            favourites = backupFavourites,
+            reminders = backupReminders,
             profiles = backupProfiles,
             settings = backupSettings,
         )
@@ -138,42 +210,88 @@ class BackupManager @Inject constructor(
 
     suspend fun import(raw: String) {
         val backup = json.decodeFromString<Backup>(raw)
-        // Clear existing data.
-        // (Playlists cascade-delete streams/epg/favourites/reminders.)
-        for (p in playlists.playlists()) playlists.delete(p.id)
 
-        // Restore profiles.
+        // Nothing is deleted until the new data is proven good: a restore that
+        // wipes the library before the imports succeed destroys it halfway.
+        val oldPlaylists = if (backup.playlists.isNotEmpty()) playlists.allPlaylists() else emptyList()
+        val oldProfiles = if (backup.profiles.isNotEmpty()) profiles.observeAll().first() else emptyList()
+
+        val newIds = arrayOfNulls<Long>(backup.playlists.size)
+        val failures = ArrayList<String>()
+        for ((index, bp) in backup.playlists.withIndex()) {
+            try {
+                val id = playlists.addAndImport(backupPlaylistToDraft(bp))
+                newIds[index] = id
+                if (!bp.enabled) {
+                    // addAndImport always inserts enabled; the exported state
+                    // is applied afterwards so the restore keeps it.
+                    playlists.playlist(id)?.let { row -> playlists.update(row.copy(enabled = false)) }
+                }
+            } catch (e: Exception) {
+                rethrowIfCancelled(e)
+                failures += "${bp.name}: ${e.message?.takeIf { it.isNotBlank() } ?: "the import failed"}"
+            }
+        }
+
+        // New profiles are in place first; the old rows are duplicates now.
         for (p in backup.profiles) {
             profiles.add(Profile(name = p.name, avatarIndex = p.avatarIndex, pin = p.pin, isDefault = p.isDefault))
         }
+        oldProfiles.forEach { db.profileDao().delete(it.id) }
 
-        // Restore playlists + import.
-        val newPlaylistIds = mutableListOf<Long>()
-        for (bp in backup.playlists) {
-            val type = runCatching { PlaylistType.valueOf(bp.type) }.getOrDefault(PlaylistType.M3U)
-            val draft = com.iptvplayer.core.data.repo.PlaylistDraft(
-                name = bp.name,
-                type = type,
-                url = bp.url,
-                username = bp.username,
-                password = bp.password,
-                epgUrl = bp.epgUrl,
-                userAgent = bp.userAgent,
-                autoRefresh = bp.autoRefresh,
-            )
-            // mac is not in PlaylistDraft; set it after via update. For now skip mac.
-            val id = playlists.addAndImport(draft)
-            newPlaylistIds += id
+        // Old rows would duplicate the restored ones (and cascade identical
+        // streams/favourites). Only rows of playlists that just failed to import
+        // are kept, so their channel list is not lost, and only when this
+        // library actually held the same source.
+        val survivors = ArrayList<Playlist>()
+        for (old in oldPlaylists) {
+            val kept = backup.playlists.withIndex().any { (index, bp) ->
+                newIds[index] == null && oldMatchesBackup(old, bp)
+            }
+            if (kept) {
+                survivors += old
+            } else {
+                db.playlistDao().deleteById(old.id)
+            }
         }
 
-        // Apply settings.
+        val idByIndex = HashMap<Int, Long>()
+        backup.playlists.forEachIndexed { index, bp ->
+            val newId = newIds[index]
+            when {
+                newId != null -> idByIndex[index] = newId
+                else -> survivors.firstOrNull { oldMatchesBackup(it, bp) }?.let { idByIndex[index] = it.id }
+            }
+        }
+
+        for (f in backup.favourites) {
+            val kind = StreamKind.entries.firstOrNull { it.name == f.kind } ?: continue
+            val playlistId = idByIndex[f.playlistIndex] ?: continue
+            db.favouriteDao().insert(Favourite(playlistId = playlistId, uid = f.uid, kind = kind))
+        }
+        for (r in backup.reminders) {
+            val playlistId = idByIndex[r.playlistIndex] ?: continue
+            db.reminderDao().insert(
+                Reminder(
+                    playlistId = playlistId,
+                    uid = r.uid,
+                    xmltvChannelId = r.xmltvChannelId,
+                    title = r.title,
+                    startUtc = r.startUtc,
+                    fireAt = r.fireAt,
+                ),
+            )
+        }
+
+        // Apply settings last: an unreadable value is safely defaulted, so an
+        // unknown enum never aborts a restore that already wrote the playlists.
         backup.settings?.let { s ->
-            settings.setThemeMode(com.iptvplayer.core.data.prefs.ThemeMode.valueOf(s.themeMode))
+            settings.setThemeMode(backupThemeMode(s.themeMode))
             settings.setHardwareDecoding(s.useHardwareDecoding)
             settings.setBufferSize(s.bufferSizeMs)
             settings.setLowLatencyMode(s.lowLatencyMode)
             settings.setUserAgent(s.userAgent)
-            settings.setOutputFormat(com.iptvplayer.core.data.prefs.OutputFormat.valueOf(s.outputFormat))
+            settings.setOutputFormat(backupOutputFormat(s.outputFormat))
             settings.setAutoRefresh(s.autoRefreshEnabled)
             settings.setRefreshIntervalHours(s.refreshIntervalHours)
             settings.setEpgSync(s.epgSyncEnabled)
@@ -182,5 +300,18 @@ class BackupManager @Inject constructor(
             settings.setPreferredAudioLanguage(s.preferredAudioLanguage)
             settings.setParentalPin(s.parentalPin)
         }
+
+        if (failures.isNotEmpty()) {
+            throw IOException(
+                "The restore kept the old channels, but these playlists failed to import: " +
+                    failures.joinToString("; "),
+            )
+        }
     }
 }
+
+/** Whether an old row and a backed-up playlist are the same source. */
+private fun oldMatchesBackup(old: Playlist, bp: BackupPlaylist): Boolean =
+    old.type == backupPlaylistType(bp.type) &&
+        old.url.trim() == bp.url.trim() &&
+        (old.type != PlaylistType.STALKER || old.username?.trim() == bp.mac?.trim())

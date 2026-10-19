@@ -13,6 +13,9 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlists ORDER BY createdAt ASC")
     fun observeAll(): Flow<List<Playlist>>
 
+    @Query("SELECT * FROM playlists ORDER BY createdAt ASC")
+    suspend fun all(): List<Playlist>
+
     @Query("SELECT * FROM playlists WHERE id = :id")
     fun observeById(id: Long): Flow<Playlist?>
 
