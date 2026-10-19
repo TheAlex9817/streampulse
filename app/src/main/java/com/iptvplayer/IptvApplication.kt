@@ -3,6 +3,9 @@ package com.iptvplayer
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import okhttp3.OkHttpClient
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.remote.UserAgentHolder
 import com.iptvplayer.core.di.ApplicationScope
@@ -18,10 +21,13 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltAndroidApp
-class IptvApplication : Application(), Configuration.Provider {
+class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactory {
 
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
+
+    @Inject
+    lateinit var httpClient: OkHttpClient
 
     @Inject
     lateinit var settings: SettingsRepository
@@ -53,6 +59,23 @@ class IptvApplication : Application(), Configuration.Provider {
                 .collectLatest { userAgentHolder.set(it) }
         }
 
+        // Reminders: the notification channel is a cheap system call, and the
+        // channel has to exist before a reminder can fire.
+        ReminderWorker.createChannel(this)
+    }
+
+    /**
+     * The work that needs WorkManager starts once the app is on screen.
+     *
+     * Initialising WorkManager walks the job scheduler of the system and
+     * reconciles the pending jobs, and on a television that is a second of
+     * work the viewer does not need before the first frame. The screen comes
+     * first, the background work follows.
+     */
+    fun startBackgroundWork() {
+        if (backgroundWorkStarted) return
+        backgroundWorkStarted = true
+
         // Background refreshes follow the settings, wherever they are changed.
         appScope.launch {
             settings.settings
@@ -73,8 +96,19 @@ class IptvApplication : Application(), Configuration.Provider {
             syncScheduler.ensureFreshData(snapshot.refreshIntervalHours)
         }
 
-        // Reminders: notification channel + periodic worker.
-        ReminderWorker.createChannel(this)
         ReminderWorker.schedule(this)
     }
+
+    /**
+     * The images share the client of the app: one connection pool and one
+     * handshake with the provider instead of two, which is what the first
+     * screen of logos pays for.
+     */
+    override fun newImageLoader(): ImageLoader =
+        ImageLoader.Builder(this)
+            .okHttpClient { httpClient }
+            .crossfade(true)
+            .build()
+
+    private var backgroundWorkStarted = false
 }

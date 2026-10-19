@@ -7,7 +7,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -34,6 +36,13 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     AppShell()
+                }
+                // The background work starts once the first frame is on screen:
+                // WorkManager is slow to wake up and the viewer does not need
+                // it before the app appears.
+                LaunchedEffect(Unit) {
+                    withFrameNanos { }
+                    (application as? IptvApplication)?.startBackgroundWork()
                 }
             }
         }
