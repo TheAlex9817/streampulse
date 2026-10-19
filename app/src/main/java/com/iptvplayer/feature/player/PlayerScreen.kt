@@ -169,27 +169,37 @@ fun PlayerScreen(
     val keepAlive: () -> Unit = { interaction++ }
 
     // The picker lists whatever the current queue is: channels while playing a
-    // stream, episodes while watching a series.
+    // stream, episodes while watching a series. The list is rebuilt only when an
+    // input changes, and the resource formats are resolved once instead of once
+    // per row: a 5 000-channel playlist would otherwise re-hit the resources on
+    // every recomposition, and this screen recomposes on every D-pad press.
     val episodesMode = episode != null || episodeList.isNotEmpty()
-    val pickerEntries = if (episodesMode) {
-        episodeList.map { item ->
-            PickerEntry(
-                id = item.id,
-                title = item.title,
-                subtitle = episodeLabel(item),
-                logoUrl = item.logoUrl,
-            )
-        }
-    } else {
-        channels.map { channel ->
-            PickerEntry(
-                id = channel.id,
-                title = channel.displayName,
-                subtitle = channel.channelNumber?.let {
-                    stringResource(R.string.player_channel_number, it)
-                },
-                logoUrl = channel.logoUrl,
-            )
+    val channelNumberFormat = stringResource(R.string.player_channel_number)
+    val seasonFormat = stringResource(R.string.series_episode_label)
+    val episodeNumberFormat = stringResource(R.string.series_episode_number)
+    val pickerEntries = remember(episodesMode, channels, episodeList, channelNumberFormat, seasonFormat, episodeNumberFormat) {
+        if (episodesMode) {
+            episodeList.map { item ->
+                PickerEntry(
+                    id = item.id,
+                    title = item.title,
+                    subtitle = if (item.season > 0) {
+                        seasonFormat.format(item.season, item.episodeNumber)
+                    } else {
+                        episodeNumberFormat.format(item.episodeNumber)
+                    },
+                    logoUrl = item.logoUrl,
+                )
+            }
+        } else {
+            channels.map { channel ->
+                PickerEntry(
+                    id = channel.id,
+                    title = channel.displayName,
+                    subtitle = channel.channelNumber?.let { channelNumberFormat.format(it) },
+                    logoUrl = channel.logoUrl,
+                )
+            }
         }
     }
 
@@ -309,6 +319,10 @@ fun PlayerScreen(
                     view.player = player?.exoPlayer
                     view.resizeMode = aspectRatio.resizeMode
                 },
+                // Leaving the composition detaches the player: otherwise the
+                // view keeps calling into an instance released by the
+                // ViewModel during back navigation.
+                onRelease = { view -> view.player = null },
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (!failed) {
@@ -784,10 +798,10 @@ private fun ChannelOverlay(
     val currentItem = remember { FocusRequester() }
     val currentIndex = remember(entries, currentId) { entries.indexOfFirst { it.id == currentId } }
 
-    // Wait for the row to actually be laid out before asking for focus: a focus
-    // request on a not-yet-composed item is silently dropped, and the D-pad would
-    // stay on the video with no way into the list.
-    LaunchedEffect(entries, currentIndex) {
+    // Keyed on the index alone: a fresh entries list on every recomposition
+    // restarted this effect and scrolled the picker back to the current
+    // channel on every key press, so the viewer could not browse down.
+    LaunchedEffect(currentIndex) {
         if (currentIndex < 0) return@LaunchedEffect
         listState.scrollToItem((currentIndex - 2).coerceAtLeast(0))
         withFrameNanos { }
@@ -923,9 +937,17 @@ private fun TimeshiftBar(
 ) {
     if (bufferedPosition <= 0L) return
     val max = bufferedPosition.coerceAtLeast(1L).toFloat()
+    // While dragging, the thumb follows the finger: the position poll would
+    // otherwise fight it and snap it back every 500 ms, and seeking on every
+    // drag pixel hammers the player. The seek happens once, on release.
+    var draggedValue by remember { mutableStateOf<Float?>(null) }
     Slider(
-        value = position.coerceIn(0L, bufferedPosition.toLong()).toFloat(),
-        onValueChange = { onSeek(it.toLong()) },
+        value = draggedValue ?: position.coerceIn(0L, bufferedPosition).toFloat(),
+        onValueChange = { draggedValue = it },
+        onValueChangeFinished = {
+            draggedValue?.let { onSeek(it.toLong()) }
+            draggedValue = null
+        },
         valueRange = 0f..max,
         colors = SliderDefaults.colors(
             thumbColor = Color.White,

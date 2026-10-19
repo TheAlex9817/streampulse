@@ -10,12 +10,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import androidx.media3.database.StandaloneDatabaseProvider
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
-import androidx.media3.datasource.cache.SimpleCache
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
-import java.io.File
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
@@ -76,20 +72,6 @@ object NetworkModule {
         .readTimeout(60, TimeUnit.SECONDS)
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .build()
-
-    /**
-     * On-disk cache for media (mostly VOD). Live streams are cached too but
-     * their segments are evicted by LRU once the 100 MB budget is full, so
-     * there is no unbounded growth on a 20k-channel playlist.
-     */
-    @Provides
-    @Singleton
-    fun provideCache(@ApplicationContext context: Context): androidx.media3.datasource.cache.Cache =
-        SimpleCache(
-            File(context.cacheDir, "exoplayer"),
-            LeastRecentlyUsedCacheEvictor(100L * 1024 * 1024),
-            StandaloneDatabaseProvider(context),
-        )
 }
 
 private fun Context.isDebuggable(): Boolean =

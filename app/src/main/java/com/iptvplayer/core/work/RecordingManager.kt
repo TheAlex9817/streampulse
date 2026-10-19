@@ -8,15 +8,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Records a live stream to a file on disk.
@@ -36,52 +40,98 @@ class RecordingManager @Inject constructor(
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var job: Job? = null
-    private var currentFile: File? = null
 
-    val isRecording: Boolean get() = job?.isActive == true
+    @Volatile
+    private var job: Job? = null
+
+    @Volatile
+    private var call: Call? = null
+
+    private val _isRecording = MutableStateFlow(false)
+
+    /** Observable truth of the download job: the UI follows this, never a hand-written flag. */
+    val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
 
     fun start(stream: Stream): File {
         stop()
         val dir = File(context.filesDir, "recordings").apply { mkdirs() }
         val safe = stream.displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(40)
         val file = File(dir, "${safe}_${System.currentTimeMillis()}.ts")
-        currentFile = file
+        // The bytes land on a .part sibling first and are renamed only when the
+        // copy ends, so a failed recording never shows up in the list as a
+        // broken file.
+        val temp = File(dir, "${file.name}.part")
+        _isRecording.value = true
         job = scope.launch {
-            runCatching {
+            val self = coroutineContext[Job]
+            var copied = false
+            try {
                 val request = Request.Builder().url(stream.streamUrl).get().build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use
-                    val body = response.body ?: return@use
-                    FileOutputStream(file).use { out ->
-                        body.byteStream().use { input ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                out.write(buf, 0, n)
-                                out.flush()
+                val active = client.newCall(request)
+                call = active
+                active.execute().use { response ->
+                    val body = if (response.isSuccessful) response.body else null
+                    if (body != null) {
+                        FileOutputStream(temp).use { out ->
+                            body.byteStream().use { input ->
+                                val buf = ByteArray(64 * 1024)
+                                // isActive is the cancellation point: the read is
+                                // blocking IO, only the cancelled call unblocks it.
+                                while (isActive) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    out.flush()
+                                }
                             }
                         }
+                        copied = true
                     }
+                }
+                if (copied) publish(temp, file) else temp.delete()
+            } catch (e: CancellationException) {
+                // The viewer stopped the recording: what was captured is a valid
+                // recording, so it is kept.
+                publish(temp, file)
+                throw e
+            } catch (e: Exception) {
+                // A cancelled call surfaces as a plain IOException, and the job
+                // is already cancelled by then: that is a deliberate stop, not
+                // a failure. Anything else is a real error and the partial file
+                // stays hidden.
+                if (!isActive) publish(temp, file) else temp.delete()
+            } finally {
+                // Only the still-current job may clear the shared fields, so a
+                // stale cleanup cannot unset a recording started right after.
+                if (self != null && job === self) {
+                    call = null
+                    _isRecording.value = false
                 }
             }
         }
         return file
     }
 
+    /** Renames the finished capture into the list; a clash loses the file. */
+    private fun publish(temp: File, file: File) {
+        if (!temp.exists()) return
+        if (!temp.renameTo(file)) temp.delete()
+    }
+
     fun stop() {
+        // The job is cancelled first so the copy loop knows the stop was
+        // deliberate; the cancelled call is what unblocks the thread parked in
+        // execute(), so it has to follow.
         val j = job
         job = null
-        scope.launch {
-            j?.cancelAndJoin()
-        }
-        currentFile = null
+        j?.cancel()
+        call?.cancel()
+        _isRecording.value = false
     }
 
     fun recordings(): List<File> =
         File(context.filesDir, "recordings").listFiles()
-            ?.filter { it.isFile }
+            ?.filter { it.isFile && !it.name.endsWith(".part") }
             ?.sortedByDescending { it.lastModified() }
             .orEmpty()
 

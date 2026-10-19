@@ -62,18 +62,19 @@ class PlayerViewModel @Inject constructor(
     private val _seriesTitle = MutableStateFlow<String?>(null)
     val seriesTitle: StateFlow<String?> = _seriesTitle.asStateFlow()
 
-    private val _isRecording = MutableStateFlow(false)
-    val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
+    // No hand-written mirror: the RecordingManager is a singleton that owns the
+    // download job, so the overlay shows the real state even when a download
+    // dies on its own right after starting.
+    val isRecording: StateFlow<Boolean> = recording.isRecording
+
+    /** Category the viewer was browsing when the player opened; null = whole playlist. */
+    private val _selectedCategoryId = MutableStateFlow(streamRoute?.categoryId)
 
     fun toggleRecording() {
-        val current = _stream.value
-        if (current == null) return
-        if (recording.isRecording) {
+        if (recording.isRecording.value) {
             recording.stop()
-            _isRecording.value = false
         } else {
-            recording.start(current)
-            _isRecording.value = true
+            _stream.value?.let(recording::start)
         }
     }
 
@@ -114,6 +115,8 @@ class PlayerViewModel @Inject constructor(
     private val playerLock = Mutex()
     private var playbackJob: Job? = null
     private var positionJob: Job? = null
+    private var epgJob: Job? = null
+    private var channelListJob: Job? = null
     private var resumeWhenVisible = false
 
     init {
@@ -191,6 +194,9 @@ class PlayerViewModel @Inject constructor(
     override fun onCleared() {
         playbackJob?.cancel()
         positionJob?.cancel()
+        epgJob?.cancel()
+        channelListJob?.cancel()
+        recording.stop()
         _player.value?.release()
         _player.value = null
     }
@@ -220,21 +226,33 @@ class PlayerViewModel @Inject constructor(
     }
 
     private suspend fun switchTo(target: Stream) = switchLock.withLock {
+        // A recording is tied to one channel: zapping stops it instead of
+        // leaving a parallel download of the old stream running.
+        recording.stop()
         _stream.value = target
         _now.value = null
         _next.value = null
 
-        viewModelScope.launch {
+        // The guide read is bound to this target: cancelled on the next switch,
+        // and published only while this channel is still the one on screen.
+        epgJob?.cancel()
+        epgJob = viewModelScope.launch {
             val (current, upcoming) = epg.nowNext(target)
-            _now.value = current
-            _next.value = upcoming
+            if (_stream.value?.id == target.id) {
+                _now.value = current
+                _next.value = upcoming
+            }
         }
-        viewModelScope.launch {
+        // Same for the zap list: a slower read of the previous target must not
+        // overwrite the list of the channel being watched.
+        channelListJob?.cancel()
+        channelListJob = viewModelScope.launch {
             val channels = catalog.channelsOf(target.playlistId, target.kind)
-            // Zapping follows the list the user was browsing: the whole playlist
-            // when no category is selected, otherwise just that category.
+            // Zapping follows the category the viewer is actually browsing:
+            // the whole playlist when none is selected.
+            val categoryId = _selectedCategoryId.value
             _channelList.value = channels.filter {
-                streamRoute?.categoryId == null || it.categoryId == streamRoute.categoryId
+                categoryId == null || it.categoryId == categoryId
             }
         }
 
@@ -242,6 +260,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     private suspend fun switchToEpisode(target: Episode) = switchLock.withLock {
+        recording.stop()
         _episode.value = target
         _now.value = null
         _next.value = null

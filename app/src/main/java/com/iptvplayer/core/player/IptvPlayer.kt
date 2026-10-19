@@ -9,13 +9,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.cache.Cache
-import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
-import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.database.StandaloneDatabaseProvider
-import java.io.File
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -131,13 +125,21 @@ class IptvPlayer(
     private var attempts: List<String?> = emptyList()
     private var attemptIndex = 0
 
-    fun play(stream: Stream, mimeHint: String? = null) = play(stream.streamUrl, stream.kind, mimeHint)
+    // Populated during construction and made true by release(): afterwards every
+    // public call is a no-op, so a queued switchTo coroutine cannot touch the
+    // released ExoPlayer.
+    @Volatile
+    private var released = false
+
+    fun play(stream: Stream, mimeHint: String? = null) =
+        play(stream.streamUrl, stream.kind, mimeHint)
 
     /**
      * Same as [play] for callers that only hold the pieces: a series episode is
      * not a stream, it is its own row in the database.
      */
     fun play(url: String, kind: StreamKind, mimeHint: String? = null) {
+        if (released) return
         current = Playable(url, kind)
         attempts = mimeHint?.let { listOf(it) } ?: attemptsFor(url, kind)
         attemptIndex = 0
@@ -145,27 +147,30 @@ class IptvPlayer(
     }
 
     fun togglePlayPause() {
+        if (released) return
         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
     }
 
-    /** Manual retry from the error overlay, restarting the whole ladder. */
+    /** Manual retry from the error overlay: replay the source that just failed. */
     fun retry() {
-        val source = current ?: return
-        attemptIndex = 0
-        prepare(attempts.firstOrNull() ?: attemptsFor(source.url, source.kind).first())
+        if (released || current == null) return
+        prepare(attempts.getOrNull(attemptIndex))
     }
 
+    /**
+     * "Try another source" from the error overlay. With the ladder exhausted it
+     * wraps around, so the picker always lands on a source different from the
+     * one that just failed instead of reloading the first guess again.
+     */
     fun retryNextSource() {
-        if (current == null) return
-        if (attemptIndex < attempts.size - 1) {
-            attemptIndex++
-            prepare(attempts[attemptIndex])
-        } else {
-            retry()
-        }
+        if (released || current == null) return
+        attemptIndex = nextAttemptIndex(attempts.size, attemptIndex)
+        prepare(attempts.getOrNull(attemptIndex))
     }
 
     fun release() {
+        if (released) return
+        released = true
         exoPlayer.removeListener(playerListener)
         exoPlayer.stop()
         exoPlayer.release()
@@ -173,11 +178,16 @@ class IptvPlayer(
 
     private fun prepare(mimeHint: String?) {
         val source = current ?: return
+        // The new stream starts with a blank slate: resolution and the live flag
+        // belong to the previous channel until the player reports otherwise.
         _state.update {
             it.copy(
                 status = PlaybackStatus.Buffering,
                 attempt = attemptIndex,
                 error = null,
+                isLive = PlayerState().isLive,
+                videoWidth = 0,
+                videoHeight = 0,
             )
         }
         val item = MediaItem.Builder()
@@ -223,33 +233,15 @@ class IptvPlayer(
         // TiViMate-style aggressive buffers for fast zapping, or the user's
         // stable profile. Low latency trades rebuffer resilience for startup
         // speed, which is the right call while zapping through a 20k list.
-        val minBufferMs: Int
-        val maxBufferMs: Int
-        val playbackMs: Int
-        val rebufferMs: Int
-        if (settings.lowLatencyMode) {
-            minBufferMs = 1_000
-            maxBufferMs = 2_500
-            playbackMs = 500
-            rebufferMs = 1_000
-        } else {
-            val buffer = settings.bufferSizeMs.coerceIn(500, 10_000)
-            minBufferMs = buffer
-            maxBufferMs = maxOf(buffer * 4, 20_000)
-            playbackMs = maxOf(buffer / 3, 300)
-            rebufferMs = maxOf(buffer / 2, 500)
-        }
-        // Small back buffer in stable mode keeps a few seconds available for
-        // quick rewind; low-latency mode stays at 0 to save memory.
-        val backBufferMs = if (settings.lowLatencyMode) 0 else 120_000
+        val profile = bufferProfile(settings.lowLatencyMode, settings.bufferSizeMs)
         return DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ minBufferMs,
-                /* maxBufferMs = */ maxBufferMs,
-                /* bufferForPlaybackMs = */ playbackMs,
-                /* bufferForPlaybackAfterRebufferMs = */ rebufferMs,
+                /* minBufferMs = */ profile.minBufferMs,
+                /* maxBufferMs = */ profile.maxBufferMs,
+                /* bufferForPlaybackMs = */ profile.playbackMs,
+                /* bufferForPlaybackAfterRebufferMs = */ profile.rebufferMs,
             )
-            .setBackBuffer(backBufferMs, false)
+            .setBackBuffer(profile.backBufferMs, false)
             .build()
     }
 
@@ -278,6 +270,56 @@ class IptvPlayer(
     private companion object {
         val MOVIE_EXTENSIONS = listOf(".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".flv", ".wmv")
     }
+}
+
+/**
+ * Buffer windows for one playback profile, in milliseconds.
+ *
+ * Invariant: the rebuffer threshold must stay strictly below the minimum buffer,
+ * otherwise a single starvation forces a full extra buffer fill before playback
+ * resumes.
+ */
+internal data class BufferProfile(
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val playbackMs: Int,
+    val rebufferMs: Int,
+    val backBufferMs: Int,
+)
+
+internal fun bufferProfile(lowLatencyMode: Boolean, bufferSizeMs: Int): BufferProfile =
+    if (lowLatencyMode) {
+        BufferProfile(
+            minBufferMs = 1_000,
+            maxBufferMs = 2_500,
+            playbackMs = 500,
+            rebufferMs = 750,
+            // A zero back buffer leaves no cushion for a seek or a hiccup; a few
+            // seconds are cheap and keep the recovery path usable.
+            backBufferMs = 5_000,
+        )
+    } else {
+        val buffer = bufferSizeMs.coerceIn(500, 10_000)
+        BufferProfile(
+            minBufferMs = buffer,
+            maxBufferMs = maxOf(buffer * 4, 20_000),
+            playbackMs = maxOf(buffer / 3, 300),
+            // Roughly half the minimum buffer, clamped strictly below it so
+            // short buffers keep some resilience instead of needing a full refill.
+            rebufferMs = minOf(maxOf(buffer / 2, 250), buffer - 1),
+            backBufferMs = 120_000,
+        )
+    }
+
+/**
+ * Next index in a MIME-type attempt ladder, wrapping around: "try another
+ * source" must always move to a source different from the one that just failed,
+ * even after every entry has been tried once.
+ */
+internal fun nextAttemptIndex(ladderSize: Int, currentIndex: Int): Int = when {
+    ladderSize <= 1 -> 0
+    currentIndex < ladderSize - 1 -> currentIndex + 1
+    else -> 0
 }
 
 internal fun PlaybackException.toUserMessage(): String = when (errorCode) {
