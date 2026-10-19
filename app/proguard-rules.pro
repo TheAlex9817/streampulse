@@ -26,6 +26,15 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+# The enums are stored by name in the database and in the backup file, and read
+# back with valueOf: R8 must not rename the constants, or every stored row
+# falls back to the default (every movie would become a live channel).
+-keepclassmembers enum com.iptvplayer.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+    public static ** <fields>;
+}
+
 # Room: the generated implementations are instantiated by name.
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
 -keep @androidx.room.Entity class * { *; }
