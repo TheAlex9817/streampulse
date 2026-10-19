@@ -24,8 +24,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,6 +41,7 @@ import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.LocalWindowWidth
+import com.iptvplayer.core.ui.components.MarqueeText
 import com.iptvplayer.core.ui.modifier.tvFocusable
 
 /**
@@ -129,10 +135,13 @@ fun ChannelRow(
             // buttons stay next to the channel instead of drifting to the far
             // edge of a 1 900 dp screen. On a phone it fills the row, because
             // there is no room for anything else.
-            val wide = LocalWindowWidth.current.isExpanded
+            // The content takes the room the row has, so a long channel name
+            // uses the space instead of being cut next to an empty screen.
+            var contentFocused by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
-                    .weight(1f, fill = !wide)
+                    .weight(1f)
+                    .onFocusChanged { contentFocused = it.isFocused }
                     .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
                     .clickable(onClick = onClick),
                 verticalAlignment = Alignment.CenterVertically,
@@ -142,21 +151,19 @@ fun ChannelRow(
                     contentDescription = name,
                 )
                 Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.widthIn(max = 1200.dp)) {
-                    Text(
+                Column(modifier = Modifier.weight(1f)) {
+                    MarqueeText(
                         text = name,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        focused = contentFocused,
                     )
-                    Text(
+                    MarqueeText(
                         text = program?.let { "${it.title}  ·  ${TimeFormat.range(it.startUtc, it.endUtc)}" }
                             ?: stringResource(R.string.live_no_guide),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        focused = contentFocused,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                     // The progress bar belongs to the programme line: it sits
@@ -205,8 +212,6 @@ fun ChannelRow(
                     )
                 }
             }
-            // Whatever is left of a very wide screen stays empty on the right.
-            Spacer(Modifier.weight(1f))
         }
     }
 }
