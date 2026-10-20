@@ -171,6 +171,12 @@ fun SettingsScreen(
                 checked = settings.lowLatencyMode,
                 onCheckedChange = viewModel::setLowLatencyMode,
             )
+            SwitchRow(
+                title = stringResource(R.string.settings_match_frame_rate),
+                summary = stringResource(R.string.settings_match_frame_rate_summary),
+                checked = settings.matchDisplayFrameRate,
+                onCheckedChange = viewModel::setMatchDisplayFrameRate,
+            )
             val bufferValue = displayedBufferSeconds(bufferSeconds, settings.bufferSizeMs)
             SliderRow(
                 title = stringResource(R.string.settings_buffer),

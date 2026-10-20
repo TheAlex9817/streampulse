@@ -60,6 +60,9 @@ class SettingsViewModel @Inject constructor(
     fun setHardwareDecoding(value: Boolean) =
         update { settingsRepository.setHardwareDecoding(value) }
 
+    fun setMatchDisplayFrameRate(value: Boolean) =
+        viewModelScope.launch { settingsRepository.setMatchDisplayFrameRate(value) }
+
     fun setLowLatencyMode(value: Boolean) =
         update { settingsRepository.setLowLatencyMode(value) }
 

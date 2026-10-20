@@ -22,6 +22,7 @@ class SettingsRepository @Inject constructor(
             themeMode = prefs[KEY_THEME_MODE].toThemeMode(),
             useHardwareDecoding = prefs[KEY_HARDWARE_DECODING] ?: true,
             lowLatencyMode = prefs[KEY_LOW_LATENCY] ?: false,
+            matchDisplayFrameRate = prefs[KEY_MATCH_FRAME_RATE] ?: true,
             bufferSizeMs = (prefs[KEY_BUFFER_SIZE] ?: DEFAULT_BUFFER_MS).coerceIn(500, 10_000),
             userAgent = prefs[KEY_USER_AGENT].orEmpty(),
             outputFormat = prefs[KEY_OUTPUT_FORMAT].toOutputFormat(),
@@ -42,6 +43,8 @@ class SettingsRepository @Inject constructor(
     suspend fun setHardwareDecoding(value: Boolean) = put(KEY_HARDWARE_DECODING, value)
 
     suspend fun setLowLatencyMode(value: Boolean) = put(KEY_LOW_LATENCY, value)
+
+    suspend fun setMatchDisplayFrameRate(value: Boolean) = put(KEY_MATCH_FRAME_RATE, value)
 
     suspend fun setBufferSize(ms: Int) = put(KEY_BUFFER_SIZE, ms.coerceIn(500, 10_000))
 
@@ -83,6 +86,7 @@ class SettingsRepository @Inject constructor(
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_HARDWARE_DECODING = booleanPreferencesKey("hardware_decoding")
         private val KEY_LOW_LATENCY = booleanPreferencesKey("low_latency_mode")
+        private val KEY_MATCH_FRAME_RATE = booleanPreferencesKey("match_display_frame_rate")
         private val KEY_BUFFER_SIZE = intPreferencesKey("buffer_size_ms")
         private val KEY_USER_AGENT = stringPreferencesKey("user_agent")
         private val KEY_OUTPUT_FORMAT = stringPreferencesKey("output_format")

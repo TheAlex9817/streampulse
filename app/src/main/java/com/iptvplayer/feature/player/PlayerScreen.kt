@@ -340,10 +340,21 @@ fun PlayerScreen(
                     // nothing, so the television never hears about it and
                     // cannot match its refresh to the content.
                     val frameRate = playback.info.frameRate
-                    if (frameRate > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    if (playback.matchDisplayFrameRate && frameRate > 0f &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ) {
                         val surface = (view.videoSurfaceView as? SurfaceView)?.holder?.surface
                         if (surface != null && surface.isValid) {
-                            surface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+                            // The surface says how many frames per second the
+                            // content really has, and the display answers with
+                            // an output that is a multiple of it: a 25 fps
+                            // stream makes a 50 Hz television switch to 50 Hz
+                            // instead of repeating every frame twice and a
+                            // half at 60 Hz.
+                            surface.setFrameRate(
+                                frameRate,
+                                Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                            )
                         }
                     }
                 },

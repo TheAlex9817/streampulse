@@ -57,7 +57,9 @@ class IptvPlayer(
     private val userAgent: String,
     private val settings: AppSettings,
 ) {
-    private val _state = MutableStateFlow(PlayerState())
+    private val _state = MutableStateFlow(
+        PlayerState(matchDisplayFrameRate = settings.matchDisplayFrameRate),
+    )
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
     // Track parameters must be in place before the player is built, so the very

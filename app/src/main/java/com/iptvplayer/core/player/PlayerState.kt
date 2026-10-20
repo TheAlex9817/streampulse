@@ -29,6 +29,11 @@ data class PlayerState(
     val error: PlaybackException? = null,
     /** What the player negotiated with the stream: resolution, codecs, bitrate. */
     val info: StreamInfo = StreamInfo(),
+    /**
+     * Whether the frame rate of the stream is told to the television. With it
+     * off, the television keeps its own refresh mode and the motion judders.
+     */
+    val matchDisplayFrameRate: Boolean = true,
 ) {
     val isPlaying: Boolean get() = status == PlaybackStatus.Playing
     val isBusy: Boolean get() = status == PlaybackStatus.Buffering

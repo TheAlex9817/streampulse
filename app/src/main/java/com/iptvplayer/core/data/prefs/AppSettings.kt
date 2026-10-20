@@ -16,6 +16,11 @@ data class AppSettings(
     val bufferSizeMs: Int = 1500,
     /** Use aggressive (TiViMate-style) buffers for fast zapping. */
     val lowLatencyMode: Boolean = false,
+    /**
+     * Tell the television how many frames per second the stream really has, so
+     * it can match its refresh rate and interpolate the missing ones.
+     */
+    val matchDisplayFrameRate: Boolean = true,
     /** Empty means "use the app default". */
     val userAgent: String = "",
     val outputFormat: OutputFormat = OutputFormat.TS,
