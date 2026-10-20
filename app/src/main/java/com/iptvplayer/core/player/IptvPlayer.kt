@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import android.media.MediaFormat
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
@@ -17,6 +18,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -46,6 +48,9 @@ import java.util.Locale
  *   chokes on certain profiles.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
+/** The window over which the frame rate is measured. */
+private const val FRAME_RATE_WINDOW_NS = 1_000_000_000L
+
 class IptvPlayer(
     private val context: Context,
     private val httpClient: OkHttpClient,
@@ -162,6 +167,44 @@ class IptvPlayer(
         }
     }
 
+    /**
+     * Counts the frames the player renders.
+     *
+     * The container does not always declare a frame rate, and the viewer needs
+     * to know it: a 25 fps stream on a 50 Hz television judders unless the
+     * television interpolates, and that is a setting of the television, not of
+     * the player.
+     */
+    private var framesInWindow = 0
+    private var windowStartNs = 0L
+
+    private val frameRateListener = VideoFrameMetadataListener { _, _, format, mediaFormat ->
+        val now = System.nanoTime()
+        if (windowStartNs == 0L) {
+            windowStartNs = now
+            framesInWindow = 0
+            return@VideoFrameMetadataListener
+        }
+        framesInWindow++
+        val elapsedNs = now - windowStartNs
+        if (elapsedNs < FRAME_RATE_WINDOW_NS) return@VideoFrameMetadataListener
+        val measured = framesInWindow * 1_000_000_000.0 / elapsedNs
+        windowStartNs = now
+        framesInWindow = 0
+        val declared = format.frameRate.takeIf { it > 0f }?.toInt()
+            ?: mediaFormat?.let { mf ->
+                if (mf.containsKey(MediaFormat.KEY_FRAME_RATE)) mf.getInteger(MediaFormat.KEY_FRAME_RATE) else null
+            }
+        _state.update {
+            it.copy(
+                info = it.info.copy(
+                    frameRate = measured.toFloat(),
+                    frameRateDeclared = declared,
+                ),
+            )
+        }
+    }
+
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context, renderersFactory())
         .setTrackSelector(trackSelector)
         .setMediaSourceFactory(
@@ -176,6 +219,7 @@ class IptvPlayer(
         .also { player ->
             player.addListener(playerListener)
             player.addAnalyticsListener(analyticsListener)
+            player.setVideoFrameMetadataListener(frameRateListener)
         }
 
     private var current: Playable? = null
@@ -308,6 +352,10 @@ class IptvPlayer(
     private fun renderersFactory(): DefaultRenderersFactory {
         val factory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
+            // The asynchronous queueing of the decoder is what keeps a stream
+            // with few frames per second from dropping them: the decoder
+            // returns the frame before the display asks for it.
+            .forceEnableMediaCodecAsynchronousQueueing()
         if (!settings.useHardwareDecoding) {
             factory.setMediaCodecSelector(softwareOnlySelector())
         }

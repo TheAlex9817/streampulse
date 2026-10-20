@@ -65,6 +65,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import android.app.Activity
+import android.os.Build
+import android.view.Surface
+import android.view.SurfaceView
 import android.content.pm.ActivityInfo
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -331,6 +334,18 @@ fun PlayerScreen(
                 update = { view ->
                     view.player = player?.exoPlayer
                     view.resizeMode = aspectRatio.resizeMode
+                    // Tell the television how many frames per second the
+                    // stream really has. Media3 passes the frame rate the
+                    // container declares, and an MPEG-TS stream declares
+                    // nothing, so the television never hears about it and
+                    // cannot match its refresh to the content.
+                    val frameRate = playback.info.frameRate
+                    if (frameRate > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val surface = (view.videoSurfaceView as? SurfaceView)?.holder?.surface
+                        if (surface != null && surface.isValid) {
+                            surface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+                        }
+                    }
                 },
                 // Leaving the composition detaches the player: otherwise the
                 // view keeps calling into an instance released by the
@@ -856,6 +871,34 @@ private fun InfoPanel(
                     label = stringResource(R.string.player_info_container),
                     value = info.container ?: unknown,
                 )
+                val refreshRate = rememberDisplayRefreshRate()
+                InfoRow(
+                    label = stringResource(R.string.player_info_frame_rate),
+                    value = info.frameRate.takeIf { it > 0f }
+                        ?.let { "%d fps".format(it.toInt()) } ?: unknown,
+                )
+                if (refreshRate > 0f) {
+                    InfoRow(
+                        label = stringResource(R.string.player_info_display),
+                        value = "%d Hz".format(refreshRate.toInt()),
+                    )
+                }
+                // A stream with fewer frames than the display refreshes cannot
+                // look fluid on its own: the television has to interpolate.
+                if (info.frameRate > 0f && refreshRate > 0f &&
+                    refreshRate / info.frameRate >= 1.8f
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.player_info_motion_hint,
+                            info.frameRate.toInt(),
+                            refreshRate.toInt(),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 if (isLive) {
                     InfoRow(
                         label = stringResource(R.string.player_info_live),
@@ -864,6 +907,23 @@ private fun InfoPanel(
                 }
             }
         }
+    }
+}
+
+/**
+ * The refresh rate of the display.
+ *
+ * It tells the viewer whether a stream with few frames per second can look
+ * fluid: on a 50 Hz television a 25 fps stream judders unless the television
+ * interpolates.
+ */
+@Composable
+private fun rememberDisplayRefreshRate(): Float {
+    val context = LocalContext.current
+    return remember(context) {
+        @Suppress("DEPRECATION")
+        val display = (context as? Activity)?.windowManager?.defaultDisplay
+        display?.refreshRate ?: 0f
     }
 }
 

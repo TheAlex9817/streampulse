@@ -111,6 +111,9 @@
     <string name="player_info_container">Container</string>
     <string name="player_info_live">Live stream</string>
     <string name="player_info_yes">Yes</string>
+    <string name="player_info_frame_rate">Frame rate</string>
+    <string name="player_info_display">Display</string>
+    <string name="player_info_motion_hint">%1$d fps on a %2$d Hz display: turn on the motion compensation of the television to smooth it out.</string>
     <string name="player_info_unknown">Not reported yet</string>
     <string name="player_aspect_fit">Fit</string>
     <string name="player_aspect_stretch">Stretch</string>

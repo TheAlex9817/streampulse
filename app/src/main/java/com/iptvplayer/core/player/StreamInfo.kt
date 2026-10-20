@@ -20,6 +20,10 @@ data class StreamInfo(
     val container: String? = null,
     /** The measured throughput of the stream, in bits per second. */
     val bitrate: Long = 0,
+    /** The frame rate measured while playing, in frames per second. */
+    val frameRate: Float = 0f,
+    /** The frame rate the container declares, when it declares one. */
+    val frameRateDeclared: Int? = null,
 ) {
     /** The resolution as the viewer would say it, for example "1080p". */
     val resolutionLabel: String?
