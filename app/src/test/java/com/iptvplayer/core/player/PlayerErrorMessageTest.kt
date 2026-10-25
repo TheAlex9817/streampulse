@@ -1,0 +1,66 @@
+package com.iptvplayer.core.player
+
+import androidx.media3.common.PlaybackException
+import com.iptvplayer.core.data.remote.sslFailureMessage
+import java.io.IOException
+import javax.net.ssl.SSLHandshakeException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Test
+
+class PlayerErrorMessageTest {
+
+    @Test
+    fun `an untrusted certificate is named instead of a network failure`() {
+        val source = IOException(
+            SSLHandshakeException("Trust anchor for certification path not found"),
+        )
+
+        val message = playbackErrorMessage(
+            errorCode = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            message = "Source error",
+            cause = source,
+        )
+
+        assertEquals(sslFailureMessage(), message)
+    }
+
+    @Test
+    fun `the same failure reads differently once the certificate is trusted`() {
+        val source = IOException(
+            SSLHandshakeException("Trust anchor for certification path not found"),
+        )
+
+        val message = playbackErrorMessage(
+            errorCode = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            message = "Source error",
+            cause = source,
+            trustsUnknownCertificates = true,
+        )
+
+        assertNotEquals(sslFailureMessage(), message)
+        assertEquals("The stream could not be reached. Check the connection or the provider.", message)
+    }
+
+    @Test
+    fun `a missing channel is not blamed on a certificate`() {
+        val message = playbackErrorMessage(
+            errorCode = PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+            message = "Gone",
+            cause = IOException("HTTP 404"),
+        )
+
+        assertEquals("The stream address no longer exists.", message)
+    }
+
+    @Test
+    fun `a decoder failure keeps its own advice`() {
+        val message = playbackErrorMessage(
+            errorCode = PlaybackException.ERROR_CODE_DECODING_FAILED,
+            message = null,
+            cause = null,
+        )
+
+        assertEquals("The device could not decode this stream. Try software decoding in Settings.", message)
+    }
+}

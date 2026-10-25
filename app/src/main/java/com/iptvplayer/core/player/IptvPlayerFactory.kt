@@ -3,6 +3,7 @@ package com.iptvplayer.core.player
 import android.content.Context
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.di.PlaybackClient
+import com.iptvplayer.core.data.remote.CertificatePolicy
 import com.iptvplayer.core.data.remote.UserAgentHolder
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
@@ -21,6 +22,7 @@ class IptvPlayerFactory @Inject constructor(
     @PlaybackClient private val httpClient: OkHttpClient,
     private val userAgentHolder: UserAgentHolder,
     private val settingsRepository: SettingsRepository,
+    private val certificatePolicy: CertificatePolicy,
 ) {
 
     suspend fun create(): IptvPlayer {
@@ -30,6 +32,7 @@ class IptvPlayerFactory @Inject constructor(
             httpClient = httpClient,
             userAgent = userAgentHolder.effective(),
             settings = settings,
+            trustsUnknownCertificates = certificatePolicy.trustsEverything(),
         )
     }
 }

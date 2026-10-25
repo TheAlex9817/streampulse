@@ -26,6 +26,8 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.AppSettings
+import com.iptvplayer.core.data.remote.isUntrustedCertificate
+import com.iptvplayer.core.data.remote.sslFailureMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,6 +58,7 @@ class IptvPlayer(
     private val httpClient: OkHttpClient,
     private val userAgent: String,
     private val settings: AppSettings,
+    private val trustsUnknownCertificates: Boolean = false,
 ) {
     private val _state = MutableStateFlow(
         PlayerState(matchDisplayFrameRate = settings.matchDisplayFrameRate),
@@ -144,7 +147,12 @@ class IptvPlayer(
                 return
             }
             _state.update {
-                it.copy(status = PlaybackStatus.Failed(error.toUserMessage()), error = error)
+                it.copy(
+                    status = PlaybackStatus.Failed(
+                        error.toUserMessage(trustsUnknownCertificates),
+                    ),
+                    error = error,
+                )
             }
         }
 
@@ -432,24 +440,49 @@ internal fun nextAttemptIndex(ladderSize: Int, currentIndex: Int): Int = when {
     else -> 0
 }
 
-internal fun PlaybackException.toUserMessage(): String = when (errorCode) {
-    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-    -> "The stream could not be reached. Check the connection or the provider."
+internal fun PlaybackException.toUserMessage(trustsUnknownCertificates: Boolean = false): String =
+    playbackErrorMessage(
+        errorCode = errorCode,
+        message = message,
+        cause = cause,
+        trustsUnknownCertificates = trustsUnknownCertificates,
+    )
 
-    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
-        message?.takeIf { it.isNotBlank() } ?: "The server refused the stream."
-    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "The stream address no longer exists."
-    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
-    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-    PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
-    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
-    -> "The stream format is not supported."
+/**
+ * The sentence of a failure, out of the exception so it can be tested: the
+ * exception itself reaches for the clock of the system when it is built.
+ */
+internal fun playbackErrorMessage(
+    errorCode: Int,
+    message: String?,
+    cause: Throwable?,
+    trustsUnknownCertificates: Boolean = false,
+): String {
+    // A panel behind a certificate nobody signed fails deep inside the source,
+    // and "the stream could not be reached" would send the viewer looking in
+    // the wrong place.
+    if (!trustsUnknownCertificates && cause?.isUntrustedCertificate() == true) {
+        return sslFailureMessage()
+    }
+    return when (errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        -> "The stream could not be reached. Check the connection or the provider."
 
-    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
-    PlaybackException.ERROR_CODE_DECODING_FAILED,
-    -> "The device could not decode this stream. Try software decoding in Settings."
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+            message?.takeIf { it.isNotBlank() } ?: "The server refused the stream."
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "The stream address no longer exists."
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+        -> "The stream format is not supported."
 
-    else -> message?.takeIf { it.isNotBlank() } ?: "Playback failed."
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        -> "The device could not decode this stream. Try software decoding in Settings."
+
+        else -> message?.takeIf { it.isNotBlank() } ?: "Playback failed."
+    }
 }
