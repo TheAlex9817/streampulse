@@ -25,13 +25,16 @@ android {
     }
 
     signingConfigs {
-        // The release build is signed with the debug key so it can be sideloaded
-        // on a television without a keystore of its own.
+        // Sideload key. Locally it is the debug keystore of the developer; in
+        // CI the same key arrives as a secret (IPTV_KEYSTORE and friends) so
+        // the APK that is published installs over the one the user already has.
         create("sideload") {
-            storeFile = file("${System.getProperty("user.home")}/.android/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            val keystorePath = System.getenv("IPTV_KEYSTORE")
+                ?: "${System.getProperty("user.home")}/.android/debug.keystore"
+            storeFile = file(keystorePath)
+            storePassword = System.getenv("IPTV_STORE_PASSWORD") ?: "android"
+            keyAlias = System.getenv("IPTV_KEY_ALIAS") ?: "androiddebugkey"
+            keyPassword = System.getenv("IPTV_KEY_PASSWORD") ?: "android"
         }
     }
 
