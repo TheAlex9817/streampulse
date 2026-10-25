@@ -7,6 +7,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import okhttp3.OkHttpClient
 import com.iptvplayer.core.data.prefs.SettingsRepository
+import com.iptvplayer.core.data.remote.CertificatePolicy
 import com.iptvplayer.core.data.remote.UserAgentHolder
 import com.iptvplayer.core.di.ApplicationScope
 import com.iptvplayer.core.work.ReminderWorker
@@ -36,6 +37,9 @@ class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactor
     lateinit var userAgentHolder: UserAgentHolder
 
     @Inject
+    lateinit var certificatePolicy: CertificatePolicy
+
+    @Inject
     lateinit var syncScheduler: SyncScheduler
 
     @Inject
@@ -57,6 +61,16 @@ class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactor
                 .map { it.userAgent }
                 .distinctUntilChanged()
                 .collectLatest { userAgentHolder.set(it) }
+        }
+
+        // The certificate policy is read on every handshake, and it has to be
+        // right before the first connection: the worker that refreshes the
+        // playlists talks to the panels without any screen being open.
+        appScope.launch {
+            settings.settings
+                .map { it.trustUnknownCertificates }
+                .distinctUntilChanged()
+                .collectLatest { certificatePolicy.set(it) }
         }
 
         // Reminders: the notification channel is a cheap system call, and the

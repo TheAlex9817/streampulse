@@ -60,6 +60,9 @@ class SettingsViewModel @Inject constructor(
     fun setHardwareDecoding(value: Boolean) =
         update { settingsRepository.setHardwareDecoding(value) }
 
+    fun setTrustUnknownCertificates(value: Boolean) =
+        viewModelScope.launch { settingsRepository.setTrustUnknownCertificates(value) }
+
     fun setMatchDisplayFrameRate(value: Boolean) =
         viewModelScope.launch { settingsRepository.setMatchDisplayFrameRate(value) }
 

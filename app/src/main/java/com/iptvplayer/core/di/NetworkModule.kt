@@ -10,6 +10,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import com.iptvplayer.core.data.remote.CertificatePolicy
+import com.iptvplayer.core.data.remote.applyCertificatePolicy
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import java.util.concurrent.TimeUnit
@@ -31,8 +33,10 @@ object NetworkModule {
     fun provideOkHttpClient(
         @ApplicationContext context: Context,
         userAgentInterceptor: UserAgentInterceptor,
+        certificatePolicy: CertificatePolicy,
     ): OkHttpClient {
         val builder = OkHttpClient.Builder()
+            .applyCertificatePolicy(certificatePolicy)
             // Fail fast on zapping: a dead server should surface as an error in
             // ~8s, not leave a black screen for 15s.
             .connectTimeout(8, TimeUnit.SECONDS)

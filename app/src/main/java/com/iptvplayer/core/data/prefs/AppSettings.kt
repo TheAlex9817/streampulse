@@ -21,6 +21,11 @@ data class AppSettings(
      * it can match its refresh rate and interpolate the missing ones.
      */
     val matchDisplayFrameRate: Boolean = true,
+    /**
+     * Accept a TLS certificate the system does not trust. Many panels serve a
+     * self-signed or expired one and are unreachable without this.
+     */
+    val trustUnknownCertificates: Boolean = false,
     /** Empty means "use the app default". */
     val userAgent: String = "",
     val outputFormat: OutputFormat = OutputFormat.TS,

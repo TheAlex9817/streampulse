@@ -229,6 +229,8 @@
     <string name="settings_hardware_decoding_summary">Turn it off if some channels show a black screen or artefacts.</string>
     <string name="settings_low_latency">Low latency mode</string>
     <string name="settings_match_frame_rate">Match the TV frame rate</string>
+    <string name="settings_trust_certs">Trust unknown certificates</string>
+    <string name="settings_trust_certs_summary">Some panels serve a certificate the system does not trust and cannot be reached without this. Your credentials travel through that connection, so only enable it for providers you trust.</string>
     <string name="settings_match_frame_rate_summary">The player tells the television how many frames per second the stream really has, and the television changes its output to a refresh that matches it instead of repeating the frames at another rate.</string>
     <string name="settings_low_latency_summary">Aggressive buffers for fast zapping (TiViMate-style). Less rebuffer resilience on slow networks.</string>
     <string name="settings_buffer">Buffer</string>

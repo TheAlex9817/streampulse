@@ -12,7 +12,10 @@ import com.iptvplayer.core.data.parser.M3uParser
 import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import com.iptvplayer.core.data.remote.CertificatePolicy
 import com.iptvplayer.core.data.remote.HttpDownloads
+import com.iptvplayer.core.data.remote.refusedHandshake
+import com.iptvplayer.core.data.remote.sslFailureMessage
 import com.iptvplayer.core.data.remote.XtreamCategory
 import com.iptvplayer.core.data.remote.StalkerClient
 import com.iptvplayer.core.data.remote.XtreamClient
@@ -50,6 +53,7 @@ class PlaylistImporter @Inject constructor(
     private val xtreamClient: XtreamClient,
     private val stalkerClient: StalkerClient,
     private val settings: SettingsRepository,
+    private val certificatePolicy: CertificatePolicy,
 ) {
 
     suspend fun refresh(playlist: Playlist): ImportResult {
@@ -75,10 +79,14 @@ class PlaylistImporter @Inject constructor(
         } catch (e: Exception) {
             // A cancelled coroutine must propagate, not be recorded as an error.
             rethrowIfCancelled(e)
-            db.playlistDao().setImportError(
-                playlist.id,
-                e.message?.takeIf { it.isNotBlank() } ?: "The import failed",
-            )
+            // A refused handshake has a way forward, and the playlist card is
+            // the only place the viewer reads it.
+            val message = if (certificatePolicy.refusedHandshake(e)) {
+                sslFailureMessage()
+            } else {
+                e.message?.takeIf { it.isNotBlank() } ?: "The import failed"
+            }
+            db.playlistDao().setImportError(playlist.id, message)
             throw e
         }
     }

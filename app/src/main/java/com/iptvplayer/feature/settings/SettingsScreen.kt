@@ -312,6 +312,12 @@ fun SettingsScreen(
                 supportingText = stringResource(R.string.settings_user_agent_summary),
                 modifier = Modifier.fillMaxWidth(),
             )
+            SwitchRow(
+                title = stringResource(R.string.settings_trust_certs),
+                summary = stringResource(R.string.settings_trust_certs_summary),
+                checked = settings.trustUnknownCertificates,
+                onCheckedChange = viewModel::setTrustUnknownCertificates,
+            )
         }
 
         SettingsSection(stringResource(R.string.settings_recordings)) {
