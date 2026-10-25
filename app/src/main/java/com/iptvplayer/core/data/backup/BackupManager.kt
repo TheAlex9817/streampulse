@@ -78,6 +78,9 @@ data class BackupSettings(
     val keepEpgHistoryHours: Int,
     val preferredAudioLanguage: String,
     val parentalPin: String?,
+    // Added later, with a default so a backup from an older build still loads.
+    val matchDisplayFrameRate: Boolean = true,
+    val trustUnknownCertificates: Boolean = false,
 )
 
 @Serializable
@@ -191,6 +194,8 @@ class BackupManager @Inject constructor(
             keepEpgHistoryHours = settingsSnapshot.keepEpgHistoryHours,
             preferredAudioLanguage = settingsSnapshot.preferredAudioLanguage,
             parentalPin = settingsSnapshot.parentalPin,
+            matchDisplayFrameRate = settingsSnapshot.matchDisplayFrameRate,
+            trustUnknownCertificates = settingsSnapshot.trustUnknownCertificates,
         )
 
         val profileList = profiles.observeAll().first()
@@ -299,6 +304,8 @@ class BackupManager @Inject constructor(
             settings.setKeepEpgHistoryHours(s.keepEpgHistoryHours)
             settings.setPreferredAudioLanguage(s.preferredAudioLanguage)
             settings.setParentalPin(s.parentalPin)
+            settings.setMatchDisplayFrameRate(s.matchDisplayFrameRate)
+            settings.setTrustUnknownCertificates(s.trustUnknownCertificates)
         }
 
         if (failures.isNotEmpty()) {

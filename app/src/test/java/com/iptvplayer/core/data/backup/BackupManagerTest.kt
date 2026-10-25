@@ -31,6 +31,39 @@ class BackupManagerTest {
     }
 
     @Test
+    fun `a backup written before the new settings still loads`() {
+        // Exactly the shape the previous build wrote: no frame rate, no
+        // certificates. A restore from a phone must not fail on the fields it
+        // never knew about.
+        val old = """
+            {
+              "version": 1,
+              "settings": {
+                "themeMode": "Dark",
+                "useHardwareDecoding": true,
+                "bufferSizeMs": 3000,
+                "lowLatencyMode": false,
+                "userAgent": "IPTVPlayer/0.1 (Android)",
+                "outputFormat": "TS",
+                "autoRefreshEnabled": true,
+                "refreshIntervalHours": 6,
+                "epgSyncEnabled": true,
+                "epgDaysToKeep": 3,
+                "keepEpgHistoryHours": 12,
+                "preferredAudioLanguage": "",
+                "parentalPin": null
+              }
+            }
+        """.trimIndent()
+
+        val backup = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            .decodeFromString<Backup>(old)
+
+        assertEquals(true, backup.settings?.matchDisplayFrameRate)
+        assertEquals(false, backup.settings?.trustUnknownCertificates)
+    }
+
+    @Test
     fun `an unknown playlist type falls back to M3U`() {
         assertEquals(PlaylistType.M3U, backupPlaylistType("RSS Feed"))
         assertEquals(PlaylistType.M3U, backupPlaylistType(null))
