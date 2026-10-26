@@ -64,7 +64,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -498,7 +500,14 @@ private fun PlayerOverlay(
     var dlnaDiscovering by remember { mutableStateOf(false) }
     val dlnaDevices = remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
     var dlnaTarget by remember { mutableStateOf<DlnaDevice?>(null) }
+    val context = LocalContext.current
     val dlnaScope = rememberCoroutineScope()
+
+    // Chromecast via MediaRouter (avoiding MediaRouteButton crash).
+    var castOpen by remember { mutableStateOf(false) }
+    var castDiscovering by remember { mutableStateOf(false) }
+    val castRoutes = remember { mutableStateListOf<androidx.mediarouter.media.MediaRouter.RouteInfo>() }
+    val castScope = rememberCoroutineScope()
 
     val scrim = Brush.verticalGradient(
         colors = listOf(
@@ -550,28 +559,47 @@ private fun PlayerOverlay(
                     // Cast: the MediaRouteButton opens the device picker and
                     // handles the session itself. Wrapped in AndroidView because
                     // there is no Compose equivalent.
-                    AndroidView(
-                        factory = { ctx ->
-                            // The MediaRouteButton refuses a translucent window
-                            // background ("#0"), which is exactly what the player
-                            // theme has. Wrap it in an opaque theme so it can be
-                            // constructed without crashing.
-                            val themed = android.view.ContextThemeWrapper(
-                                ctx,
-                                android.R.style.Theme_DeviceDefault,
-                            )
-                            MediaRouteButton(themed).apply {
-                                routeSelector = MediaRouteSelector.Builder()
+                    IconButton(
+                        onClick = {
+                            castOpen = true
+                            castDiscovering = true
+                            castRoutes.clear()
+                            castScope.launch {
+                                // Discover Cast routes via MediaRouter instead of
+                                // MediaRouteButton, which crashes on our
+                                // translucent window background.
+                                val router = androidx.mediarouter.media.MediaRouter.getInstance(context)
+                                val selector = androidx.mediarouter.media.MediaRouteSelector.Builder()
                                     .addControlCategory(
                                         com.google.android.gms.cast.CastMediaControlIntent.categoryForCast(
                                             com.google.android.gms.cast.CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID,
                                         ),
                                     )
                                     .build()
+                                val cb = object : androidx.mediarouter.media.MediaRouter.Callback() {
+                                    override fun onRouteAdded(router: androidx.mediarouter.media.MediaRouter, route: androidx.mediarouter.media.MediaRouter.RouteInfo) {
+                                        if (route.matchesSelector(selector) && route !== router.defaultRoute) {
+                                            castRoutes.add(route)
+                                        }
+                                    }
+                                }
+                                router.addCallback(selector, cb, androidx.mediarouter.media.MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
+                                kotlinx.coroutines.delay(3000)
+                                router.removeCallback(cb)
+                                castDiscovering = false
                             }
                         },
-                        modifier = Modifier.size(40.dp),
-                    )
+                        modifier = Modifier.tvFocusable(
+                            androidx.compose.foundation.shape.CircleShape,
+                            borderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Cast,
+                            contentDescription = stringResource(R.string.player_cast),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
 
                     // DLNA: send the stream to any smart TV on the network.
                     IconButton(
@@ -677,6 +705,64 @@ private fun PlayerOverlay(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
+    }
+
+    if (castOpen) {
+        AlertDialog(
+            onDismissRequest = { castOpen = false },
+            title = { Text("Enviar a Chromecast") },
+            text = {
+                if (castDiscovering) {
+                    Text("Buscando dispositivos…")
+                } else if (castRoutes.isEmpty()) {
+                    Text("No se encontró ningún Chromecast. Comprueba que esté encendido y en la misma red.")
+                } else {
+                    Column {
+                        castRoutes.forEach { route ->
+                            TextButton(onClick = {
+                                androidx.mediarouter.media.MediaRouter.getInstance(context).selectRoute(route)
+                                castOpen = false
+                            }) {
+                                Text(route.name)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (!castDiscovering) {
+                    TextButton(onClick = {
+                        castOpen = false
+                        castDiscovering = true
+                        castRoutes.clear()
+                        castScope.launch {
+                            val router = androidx.mediarouter.media.MediaRouter.getInstance(context)
+                            val selector = androidx.mediarouter.media.MediaRouteSelector.Builder()
+                                .addControlCategory(
+                                    com.google.android.gms.cast.CastMediaControlIntent.categoryForCast(
+                                        com.google.android.gms.cast.CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID,
+                                    ),
+                                )
+                                .build()
+                            val cb = object : androidx.mediarouter.media.MediaRouter.Callback() {
+                                override fun onRouteAdded(router: androidx.mediarouter.media.MediaRouter, route: androidx.mediarouter.media.MediaRouter.RouteInfo) {
+                                    if (route.matchesSelector(selector) && route !== router.defaultRoute) {
+                                        castRoutes.add(route)
+                                    }
+                                }
+                            }
+                            router.addCallback(selector, cb, androidx.mediarouter.media.MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
+                            kotlinx.coroutines.delay(3000)
+                            router.removeCallback(cb)
+                            castDiscovering = false
+                        }
+                    }) { Text("Buscar de nuevo") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { castOpen = false }) { Text("Cerrar") }
+            },
+        )
     }
 
     if (dlnaOpen) {
