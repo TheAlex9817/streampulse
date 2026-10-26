@@ -89,7 +89,7 @@ class PlayerViewModel @Inject constructor(
     val bufferedPosition: StateFlow<Long> = _bufferedPosition.asStateFlow()
 
     fun seekTo(positionMs: Long) {
-        _player.value?.exoPlayer?.seekTo(positionMs)
+        _player.value?.activePlayer?.seekTo(positionMs)
     }
 
     private val _player = MutableStateFlow<IptvPlayer?>(null)
@@ -160,11 +160,11 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun play() {
-        _player.value?.exoPlayer?.play()
+        _player.value?.activePlayer?.play()
     }
 
     fun pause() {
-        _player.value?.exoPlayer?.pause()
+        _player.value?.activePlayer?.pause()
     }
 
     fun retry() {
@@ -181,14 +181,14 @@ class PlayerViewModel @Inject constructor(
 
     fun onBackground() {
         val player = _player.value ?: return
-        resumeWhenVisible = player.exoPlayer.isPlaying
-        player.exoPlayer.pause()
+        resumeWhenVisible = player.activePlayer.isPlaying
+        player.activePlayer.pause()
     }
 
     fun onForeground() {
         if (!resumeWhenVisible) return
         resumeWhenVisible = false
-        _player.value?.exoPlayer?.play()
+        _player.value?.activePlayer?.play()
     }
 
     override fun onCleared() {
@@ -284,7 +284,7 @@ class PlayerViewModel @Inject constructor(
         positionJob?.cancel()
         positionJob = viewModelScope.launch {
             while (true) {
-                val p = _player.value?.exoPlayer
+                val p = _player.value?.activePlayer
                 if (p != null) {
                     _position.value = p.currentPosition
                     _bufferedPosition.value = p.bufferedPosition

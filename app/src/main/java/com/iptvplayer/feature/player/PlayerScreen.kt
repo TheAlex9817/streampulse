@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Cast
+import androidx.mediarouter.app.MediaRouteButton
+import androidx.mediarouter.media.MediaRouteSelector
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material3.CircularProgressIndicator
@@ -332,7 +334,7 @@ fun PlayerScreen(
                     }
                 },
                 update = { view ->
-                    view.player = player?.exoPlayer
+                    view.player = player?.activePlayer
                     view.resizeMode = aspectRatio.resizeMode
                     // Tell the television how many frames per second the
                     // stream really has. Media3 passes the frame rate the
@@ -531,22 +533,26 @@ private fun PlayerOverlay(
                             )
                         }
                     }
-                    // Cast button: MediaRouteButton crashes on this device's theme
-                    // (translucent background #0). Use a plain IconButton; full
-                    // CastPlayer switching still needs a Chromecast device.
-                    IconButton(
-                        onClick = { },
-                        modifier = Modifier.tvFocusable(
-                            androidx.compose.foundation.shape.CircleShape,
-                            borderColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Cast,
-                            contentDescription = stringResource(R.string.player_cast),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    // Cast: the MediaRouteButton opens the device picker and
+                    // handles the session itself. Wrapped in AndroidView because
+                    // there is no Compose equivalent.
+                    AndroidView(
+                        factory = { ctx ->
+                            MediaRouteButton(ctx).apply {
+                                routeSelector = MediaRouteSelector.Builder()
+                                    .addControlCategory(
+                                        com.google.android.gms.cast.CastMediaControlIntent.categoryForCast(
+                                            com.google.android.gms.cast.CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID,
+                                        ),
+                                    )
+                                    .build()
+                                // A solid background avoids the translucent-theme
+                                // crash the previous IconButton sidestepped.
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            }
+                        },
+                        modifier = Modifier.size(40.dp),
+                    )
                 }
 
                 episode != null -> Column {

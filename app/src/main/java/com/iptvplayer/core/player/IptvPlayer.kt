@@ -16,7 +16,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.SessionAvailabilityListener
 import androidx.media3.exoplayer.ExoPlayer
+import com.google.android.gms.cast.framework.CastContext
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
@@ -165,6 +168,40 @@ class IptvPlayer(
      * The throughput the player measured on the wire. A format does not always
      * carry a bitrate, but the loader always knows how fast the bytes arrive.
      */
+    private val castContext: CastContext? = runCatching { CastContext.getSharedInstance(context) }.getOrNull()
+    private val castPlayer: CastPlayer? = castContext?.let { CastPlayer(it) }
+
+    private val _isCasting = MutableStateFlow(false)
+    val isCasting: StateFlow<Boolean> = _isCasting.asStateFlow()
+
+    /** The player the UI and the controls talk to: the television while casting. */
+    val activePlayer: Player
+        get() = if (_isCasting.value && castPlayer != null) castPlayer else exoPlayer
+
+    init {
+        castPlayer?.setSessionAvailabilityListener(object : SessionAvailabilityListener {
+            override fun onCastSessionAvailable() {
+                val item = exoPlayer.currentMediaItem
+                if (item != null) {
+                    castPlayer.setMediaItem(item)
+                    castPlayer.seekTo(exoPlayer.currentPosition)
+                    castPlayer.playWhenReady = exoPlayer.playWhenReady
+                    castPlayer.prepare()
+                }
+                _isCasting.value = true
+                _state.update { it.copy(isCasting = true) }
+            }
+
+            override fun onCastSessionUnavailable() {
+                _isCasting.value = false
+                _state.update { it.copy(isCasting = false) }
+                exoPlayer.seekTo(castPlayer?.currentPosition ?: 0L)
+                exoPlayer.playWhenReady = castPlayer?.playWhenReady ?: false
+                exoPlayer.prepare()
+            }
+        })
+    }
+
     private val analyticsListener = object : AnalyticsListener {
         override fun onBandwidthEstimate(
             eventTime: AnalyticsListener.EventTime,
@@ -285,6 +322,7 @@ class IptvPlayer(
         exoPlayer.removeListener(playerListener)
         exoPlayer.stop()
         exoPlayer.release()
+        castPlayer?.release()
     }
 
     private fun prepare(mimeHint: String?) {

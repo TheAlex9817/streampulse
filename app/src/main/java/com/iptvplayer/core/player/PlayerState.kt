@@ -27,6 +27,7 @@ data class PlayerState(
     val videoHeight: Int = 0,
     val attempt: Int = 0,
     val error: PlaybackException? = null,
+    val isCasting: Boolean = false,
     /** What the player negotiated with the stream: resolution, codecs, bitrate. */
     val info: StreamInfo = StreamInfo(),
     /**
