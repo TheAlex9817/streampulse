@@ -552,7 +552,15 @@ private fun PlayerOverlay(
                     // there is no Compose equivalent.
                     AndroidView(
                         factory = { ctx ->
-                            MediaRouteButton(ctx).apply {
+                            // The MediaRouteButton refuses a translucent window
+                            // background ("#0"), which is exactly what the player
+                            // theme has. Wrap it in an opaque theme so it can be
+                            // constructed without crashing.
+                            val themed = android.view.ContextThemeWrapper(
+                                ctx,
+                                android.R.style.Theme_DeviceDefault,
+                            )
+                            MediaRouteButton(themed).apply {
                                 routeSelector = MediaRouteSelector.Builder()
                                     .addControlCategory(
                                         com.google.android.gms.cast.CastMediaControlIntent.categoryForCast(
@@ -560,9 +568,6 @@ private fun PlayerOverlay(
                                         ),
                                     )
                                     .build()
-                                // A solid background avoids the translucent-theme
-                                // crash the previous IconButton sidestepped.
-                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
                             }
                         },
                         modifier = Modifier.size(40.dp),
