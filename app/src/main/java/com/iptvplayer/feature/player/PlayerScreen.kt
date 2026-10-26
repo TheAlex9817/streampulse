@@ -505,19 +505,14 @@ private fun PlayerOverlay(
         runCatching { mainControlFocus.requestFocus() }
     }
 
-    // DLNA: sending the stream to any smart TV on the network.
-    var dlnaOpen by remember { mutableStateOf(false) }
-    var dlnaDiscovering by remember { mutableStateOf(false) }
+    // Send to TV: one button, one dialog, both Chromecast and DLNA.
+    var tvOpen by remember { mutableStateOf(false) }
+    var discovering by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val castRoutes = remember { mutableStateListOf<androidx.mediarouter.media.MediaRouter.RouteInfo>() }
     val dlnaDevices = remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
     var dlnaTarget by remember { mutableStateOf<DlnaDevice?>(null) }
-    val context = LocalContext.current
-    val dlnaScope = rememberCoroutineScope()
-
-    // Chromecast via MediaRouter (avoiding MediaRouteButton crash).
-    var castOpen by remember { mutableStateOf(false) }
-    var castDiscovering by remember { mutableStateOf(false) }
-    val castRoutes = remember { mutableStateListOf<androidx.mediarouter.media.MediaRouter.RouteInfo>() }
-    val castScope = rememberCoroutineScope()
 
     val scrim = Brush.verticalGradient(
         colors = listOf(
@@ -566,18 +561,16 @@ private fun PlayerOverlay(
                             )
                         }
                     }
-                    // Cast: the MediaRouteButton opens the device picker and
-                    // handles the session itself. Wrapped in AndroidView because
-                    // there is no Compose equivalent.
+                    // Send to TV: one button opens one dialog with both
+                    // Chromecast routes and DLNA devices.
                     IconButton(
                         onClick = {
-                            castOpen = true
-                            castDiscovering = true
+                            tvOpen = true
+                            discovering = true
                             castRoutes.clear()
-                            castScope.launch {
-                                // Discover Cast routes via MediaRouter instead of
-                                // MediaRouteButton, which crashes on our
-                                // translucent window background.
+                            dlnaDevices.value = emptyList()
+                            scope.launch {
+                                // Chromecast discovery
                                 val router = androidx.mediarouter.media.MediaRouter.getInstance(context)
                                 val selector = androidx.mediarouter.media.MediaRouteSelector.Builder()
                                     .addControlCategory(
@@ -588,15 +581,20 @@ private fun PlayerOverlay(
                                     .build()
                                 val cb = object : androidx.mediarouter.media.MediaRouter.Callback() {
                                     override fun onRouteAdded(router: androidx.mediarouter.media.MediaRouter, route: androidx.mediarouter.media.MediaRouter.RouteInfo) {
-                                        if (route.matchesSelector(selector) && route !== router.defaultRoute) {
+                                        if (route.matchesSelector(selector) && !route.isDefault && !route.isDefaultOrBluetooth()
+                                            && route.name != "HDMI" && !route.name.contains("Built-in", ignoreCase = true)
+                                        ) {
                                             castRoutes.add(route)
                                         }
                                     }
                                 }
                                 router.addCallback(selector, cb, androidx.mediarouter.media.MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
+                                // DLNA discovery in parallel
+                                val dlna = DlnaDiscovery().discover()
+                                dlnaDevices.value = dlna
                                 kotlinx.coroutines.delay(3000)
                                 router.removeCallback(cb)
-                                castDiscovering = false
+                                discovering = false
                             }
                         },
                         modifier = Modifier.tvFocusable(
@@ -606,30 +604,7 @@ private fun PlayerOverlay(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Cast,
-                            contentDescription = stringResource(R.string.player_cast),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-
-                    // DLNA: send the stream to any smart TV on the network.
-                    IconButton(
-                        onClick = {
-                            dlnaOpen = true
-                            dlnaDiscovering = true
-                            dlnaDevices.value = emptyList()
-                            dlnaScope.launch {
-                                dlnaDevices.value = DlnaDiscovery().discover()
-                                dlnaDiscovering = false
-                            }
-                        },
-                        modifier = Modifier.tvFocusable(
-                            androidx.compose.foundation.shape.CircleShape,
-                            borderColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Tv,
-                            contentDescription = "Enviar a TV (DLNA)",
+                            contentDescription = "Enviar a TV",
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -717,35 +692,58 @@ private fun PlayerOverlay(
         }
     }
 
-    if (castOpen) {
+    if (tvOpen) {
         AlertDialog(
-            onDismissRequest = { castOpen = false },
-            title = { Text("Enviar a Chromecast") },
+            onDismissRequest = { tvOpen = false },
+            title = { Text("Enviar a TV") },
             text = {
-                if (castDiscovering) {
-                    Text("Buscando dispositivos…")
-                } else if (castRoutes.isEmpty()) {
-                    Text("No se encontró ningún Chromecast. Comprueba que esté encendido y en la misma red.")
+                if (discovering) {
+                    Text("Buscando TVs en la red…")
+                } else if (castRoutes.isEmpty() && dlnaDevices.value.isEmpty()) {
+                    Text("No se encontró ninguna TV. Comprueba que esté encendida y en la misma red.")
                 } else {
                     Column {
-                        castRoutes.forEach { route ->
-                            TextButton(onClick = {
-                                androidx.mediarouter.media.MediaRouter.getInstance(context).selectRoute(route)
-                                castOpen = false
-                            }) {
-                                Text(route.name)
+                        if (castRoutes.isNotEmpty()) {
+                            Text("Chromecast", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f))
+                            castRoutes.forEach { route ->
+                                TextButton(onClick = {
+                                    tvOpen = false
+                                    androidx.mediarouter.media.MediaRouter.getInstance(context).selectRoute(route)
+                                }) {
+                                    Text(route.name)
+                                }
                             }
                         }
+                        if (dlnaDevices.value.isNotEmpty()) {
+                            Text("DLNA", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f))
+                            dlnaDevices.value.forEach { dev ->
+                            TextButton(onClick = {
+                                tvOpen = false
+                                val url = stream?.streamUrl
+                                if (url.isNullOrBlank()) return@TextButton
+                                val title = stream?.name ?: "IPTV"
+                                scope.launch {
+                                    val controller = DlnaController(okhttp3.OkHttpClient())
+                                    val ok = controller.setUri(dev, url, title)
+                                    if (ok) controller.play(dev)
+                                    dlnaTarget = dev
+                                }
+                            }) {
+                                Text(dev.friendlyName)
+                            }
+                            }  // close forEach
+                        }  // close if
                     }
                 }
             },
             confirmButton = {
-                if (!castDiscovering) {
+                if (!discovering) {
                     TextButton(onClick = {
-                        castOpen = false
-                        castDiscovering = true
+                        tvOpen = false
+                        discovering = true
                         castRoutes.clear()
-                        castScope.launch {
+                        dlnaDevices.value = emptyList()
+                        scope.launch {
                             val router = androidx.mediarouter.media.MediaRouter.getInstance(context)
                             val selector = androidx.mediarouter.media.MediaRouteSelector.Builder()
                                 .addControlCategory(
@@ -764,64 +762,16 @@ private fun PlayerOverlay(
                                 }
                             }
                             router.addCallback(selector, cb, androidx.mediarouter.media.MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
+                            dlnaDevices.value = DlnaDiscovery().discover()
                             kotlinx.coroutines.delay(3000)
                             router.removeCallback(cb)
-                            castDiscovering = false
+                            discovering = false
                         }
                     }) { Text("Buscar de nuevo") }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { castOpen = false }) { Text("Cerrar") }
-            },
-        )
-    }
-
-    if (dlnaOpen) {
-        AlertDialog(
-            onDismissRequest = { dlnaOpen = false },
-            title = { Text("Enviar a TV (DLNA)") },
-            text = {
-                if (dlnaDiscovering) {
-                    Text("Buscando TVs en la red…")
-                } else if (dlnaDevices.value.isEmpty()) {
-                    Text("No se encontró ninguna TV. Comprueba que esté encendida y en la misma red.")
-                } else {
-                    Column {
-                        dlnaDevices.value.forEach { dev ->
-                            TextButton(onClick = {
-                                dlnaOpen = false
-                                val url = stream?.streamUrl
-                                if (url.isNullOrBlank()) return@TextButton
-                                val title = stream?.name ?: "IPTV"
-                                dlnaScope.launch {
-                                    val controller = DlnaController(okhttp3.OkHttpClient())
-                                    val ok = controller.setUri(dev, url, title)
-                                    if (ok) controller.play(dev)
-                                    dlnaTarget = dev
-                                }
-                            }) {
-                                Text(dev.friendlyName)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                if (!dlnaDiscovering) {
-                    TextButton(onClick = {
-                        dlnaOpen = false
-                        dlnaDiscovering = true
-                        dlnaDevices.value = emptyList()
-                        dlnaScope.launch {
-                            dlnaDevices.value = DlnaDiscovery().discover()
-                            dlnaDiscovering = false
-                        }
-                    }) { Text("Buscar de nuevo") }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { dlnaOpen = false }) { Text("Cerrar") }
+                TextButton(onClick = { tvOpen = false }) { Text("Cerrar") }
             },
         )
     }
@@ -844,7 +794,7 @@ private fun PlayerOverlay(
                     Text("Enviando a ${dev.friendlyName}", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(12.dp))
                     TextButton(onClick = {
-                        dlnaScope.launch {
+                        scope.launch {
                             DlnaController(okhttp3.OkHttpClient()).stop(dev)
                             dlnaTarget = null
                         }
