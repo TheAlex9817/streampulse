@@ -145,6 +145,12 @@ fun PlayerScreen(
     DisposableEffect(Unit) {
         val activity = context as? Activity
         val previous = activity?.requestedOrientation
+        val previousBackground = activity?.window?.decorView?.background
+        // MediaRouter (Chromecast) crashes when the window background is
+        // translucent (#0), which enableEdgeToEdge() produces. Paint an
+        // opaque background while the player is on screen so its dialogs
+        // can be constructed.
+        activity?.window?.decorView?.setBackgroundColor(android.graphics.Color.parseColor("#FF0A0D12"))
         if (!isTv) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
@@ -155,6 +161,10 @@ fun PlayerScreen(
         onDispose {
             activity?.requestedOrientation = previous ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             controller?.show(WindowInsetsCompat.Type.systemBars())
+            // Restore the translucent window background for the rest of the app.
+            if (previousBackground != null) {
+                activity?.window?.decorView?.background = previousBackground
+            }
         }
     }
     val stream by viewModel.stream.collectAsStateWithLifecycle()
@@ -746,7 +756,9 @@ private fun PlayerOverlay(
                                 .build()
                             val cb = object : androidx.mediarouter.media.MediaRouter.Callback() {
                                 override fun onRouteAdded(router: androidx.mediarouter.media.MediaRouter, route: androidx.mediarouter.media.MediaRouter.RouteInfo) {
-                                    if (route.matchesSelector(selector) && route !== router.defaultRoute) {
+                                    if (route.matchesSelector(selector) && !route.isDefault && !route.isDefaultOrBluetooth()
+                                        && route.name != "HDMI" && !route.name.contains("Built-in", ignoreCase = true)
+                                    ) {
                                         castRoutes.add(route)
                                     }
                                 }
