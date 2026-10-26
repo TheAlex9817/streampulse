@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.Tv
 import androidx.mediarouter.app.MediaRouteButton
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.compose.material.icons.outlined.Info
@@ -55,10 +56,12 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -106,6 +109,9 @@ import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.cast.DlnaController
+import com.iptvplayer.core.cast.DlnaDevice
+import com.iptvplayer.core.cast.DlnaDiscovery
 import com.iptvplayer.core.player.StreamInfo
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.components.LoadingBox
@@ -114,6 +120,7 @@ import com.iptvplayer.core.ui.theme.LocalExtraColors
 import com.iptvplayer.core.ui.theme.LocalIsTv
 import com.iptvplayer.feature.live.ChannelLogo
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 
 /**
@@ -486,6 +493,13 @@ private fun PlayerOverlay(
         runCatching { mainControlFocus.requestFocus() }
     }
 
+    // DLNA: sending the stream to any smart TV on the network.
+    var dlnaOpen by remember { mutableStateOf(false) }
+    var dlnaDiscovering by remember { mutableStateOf(false) }
+    val dlnaDevices = remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
+    var dlnaTarget by remember { mutableStateOf<DlnaDevice?>(null) }
+    val dlnaScope = rememberCoroutineScope()
+
     val scrim = Brush.verticalGradient(
         colors = listOf(
             Color.Black.copy(alpha = 0.72f),
@@ -553,6 +567,29 @@ private fun PlayerOverlay(
                         },
                         modifier = Modifier.size(40.dp),
                     )
+
+                    // DLNA: send the stream to any smart TV on the network.
+                    IconButton(
+                        onClick = {
+                            dlnaOpen = true
+                            dlnaDiscovering = true
+                            dlnaDevices.value = emptyList()
+                            dlnaScope.launch {
+                                dlnaDevices.value = DlnaDiscovery().discover()
+                                dlnaDiscovering = false
+                            }
+                        },
+                        modifier = Modifier.tvFocusable(
+                            androidx.compose.foundation.shape.CircleShape,
+                            borderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tv,
+                            contentDescription = "Enviar a TV (DLNA)",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
 
                 episode != null -> Column {
@@ -634,6 +671,83 @@ private fun PlayerOverlay(
                 onInfo = onInfo,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             )
+        }
+    }
+
+    if (dlnaOpen) {
+        AlertDialog(
+            onDismissRequest = { dlnaOpen = false },
+            title = { Text("Enviar a TV (DLNA)") },
+            text = {
+                if (dlnaDiscovering) {
+                    Text("Buscando TVs en la red…")
+                } else if (dlnaDevices.value.isEmpty()) {
+                    Text("No se encontró ninguna TV. Comprueba que esté encendida y en la misma red.")
+                } else {
+                    Column {
+                        dlnaDevices.value.forEach { dev ->
+                            TextButton(onClick = {
+                                dlnaOpen = false
+                                val url = stream?.streamUrl
+                                if (url.isNullOrBlank()) return@TextButton
+                                val title = stream?.name ?: "IPTV"
+                                dlnaScope.launch {
+                                    val controller = DlnaController(okhttp3.OkHttpClient())
+                                    val ok = controller.setUri(dev, url, title)
+                                    if (ok) controller.play(dev)
+                                    dlnaTarget = dev
+                                }
+                            }) {
+                                Text(dev.friendlyName)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (!dlnaDiscovering) {
+                    TextButton(onClick = {
+                        dlnaOpen = false
+                        dlnaDiscovering = true
+                        dlnaDevices.value = emptyList()
+                        dlnaScope.launch {
+                            dlnaDevices.value = DlnaDiscovery().discover()
+                            dlnaDiscovering = false
+                        }
+                    }) { Text("Buscar de nuevo") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { dlnaOpen = false }) { Text("Cerrar") }
+            },
+        )
+    }
+
+    dlnaTarget?.let { dev ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.5f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("Enviando a ${dev.friendlyName}", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(onClick = {
+                        dlnaScope.launch {
+                            DlnaController(okhttp3.OkHttpClient()).stop(dev)
+                            dlnaTarget = null
+                        }
+                    }) { Text("Detener") }
+                }
+            }
         }
     }
 }
