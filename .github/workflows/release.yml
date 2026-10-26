@@ -29,6 +29,18 @@ jobs:
         with:
           packages: "platforms;android-35 build-tools;35.0.0 platform-tools"
 
+      # Caché de Gradle: sin esto cada ejecución descarga todo y el build
+      # de release con R8 se va a los 20 minutos.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            .gradle
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
       # Los tests unitarios no pueden pasar sin esto: son la red que atrapa las
       # regresiones.
       - name: Tests
