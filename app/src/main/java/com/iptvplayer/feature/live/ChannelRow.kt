@@ -239,11 +239,22 @@ fun ChannelLogo(
                 modifier = Modifier.size(size * 0.55f),
             )
         } else {
-            AsyncImage(
-                model = url,
-                contentDescription = contentDescription,
-                modifier = Modifier.size(size),
-            )
+            var failed by remember(url) { mutableStateOf(false) }
+            if (failed) {
+                Icon(
+                    imageVector = Icons.Outlined.LiveTv,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(size * 0.55f),
+                )
+            } else {
+                AsyncImage(
+                    model = url,
+                    contentDescription = contentDescription,
+                    onError = { _ -> failed = true },
+                    modifier = Modifier.size(size),
+                )
+            }
         }
     }
 }

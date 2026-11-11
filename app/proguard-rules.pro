@@ -3,6 +3,10 @@
     <fields>;
 }
 
+# Keep the application class (ImageLoaderFactory) so Coil keeps its configured
+# client with the app's User-Agent in release builds.
+-keep class com.iptvplayer.IptvApplication { *; }
+
 # Room and Hilt generate code; their keep rules ship inside the libraries.
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
 -keepattributes SourceFile,LineNumberTable
@@ -46,10 +50,18 @@
     @dagger.hilt.* <methods>;
 }
 
-# Coil
+# Coil: keep the loader, decoders and fetchers so release builds actually
+# download and decode images (R8 was dropping them and logos/covers vanished).
+-keep class coil.** { *; }
+-keep class coil.compose.** { *; }
+-keep class * implements coil.ImageLoaderFactory { *; }
+-keep class * implements coil.decode.Decoder { *; }
+-keep class * implements coil.fetch.Fetcher { *; }
 -dontwarn coil.**
 
-# OkHttp
+# OkHttp / Okio: keep the client used by Coil and the app.
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn org.conscrypt.**
