@@ -122,6 +122,7 @@ class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactor
         ImageLoader.Builder(this)
             .okHttpClient { httpClient }
             .crossfade(true)
+            .logger(coil.util.DebugLogger())
             .build()
 
     private var backgroundWorkStarted = false

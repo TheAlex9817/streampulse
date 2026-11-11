@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.StarBorder
@@ -242,9 +243,9 @@ fun ChannelLogo(
             var failed by remember(url) { mutableStateOf(false) }
             if (failed) {
                 Icon(
-                    imageVector = Icons.Outlined.LiveTv,
+                    imageVector = Icons.Outlined.CloudOff,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(size * 0.55f),
                 )
             } else {
