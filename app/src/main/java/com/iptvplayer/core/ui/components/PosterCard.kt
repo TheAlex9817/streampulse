@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,6 +59,7 @@ fun PosterCard(
     onFocused: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(16.dp)
+    val context = LocalContext.current
     // Advanced parallax: Apple TV style. On focus the card lifts (scale), tilts
     // (rotationX/Y) and the artwork shifts in the opposite direction (depth).
     // A soft shadow grows underneath to sell the lift.
@@ -138,7 +140,10 @@ fun PosterCard(
             )
             if (!posterUrl.isNullOrBlank() && !artFailed) {
                 AsyncImage(
-                    model = posterUrl,
+                    model = coil.request.ImageRequest.Builder(context)
+                        .data(posterUrl)
+                        .crossfade(250)
+                        .build(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     onError = { _ -> artFailed = true },

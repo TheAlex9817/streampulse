@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -59,6 +60,7 @@ fun HeroBanner(
     subtitle: String? = null,
 ) {
     val shape = RoundedCornerShape(20.dp)
+    val context = LocalContext.current
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -101,7 +103,10 @@ fun HeroBanner(
                 )
             } else {
                 AsyncImage(
-                    model = stream.logoUrl,
+                    model = coil.request.ImageRequest.Builder(context)
+                        .data(stream.logoUrl)
+                        .crossfade(250)
+                        .build(),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     onError = { _ -> artFailed = true },
