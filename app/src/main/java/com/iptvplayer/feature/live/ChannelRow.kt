@@ -40,6 +40,7 @@ import coil.compose.AsyncImage
 import com.iptvplayer.R
 import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.common.sanitizeImageUrl
+import com.iptvplayer.core.data.logo.PublicLogoIndex
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.LocalWindowWidth
@@ -236,11 +237,20 @@ fun ChannelLogo(
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        val safeUrl = remember(url) { sanitizeImageUrl(url) }
-        var failed by remember(safeUrl) { mutableStateOf(false) }
-        if (safeUrl.isNullOrBlank() || failed) {
-            // The provider's logo is missing or dead (panels publish a lot of
-            // 404s). A coloured initials tile still identifies the channel.
+        val providerUrl = remember(url) { sanitizeImageUrl(url) }
+        // Offline iptv-org index: a real logo by channel name when the panel's
+        // own URL is missing or dead.
+        val publicUrl = remember(name) { PublicLogoIndex.resolve(name) }
+        var providerFailed by remember(providerUrl) { mutableStateOf(false) }
+        var publicFailed by remember(publicUrl) { mutableStateOf(false) }
+        val shown = when {
+            !providerUrl.isNullOrBlank() && !providerFailed -> providerUrl
+            !publicUrl.isNullOrBlank() && !publicFailed -> publicUrl
+            else -> null
+        }
+        if (shown == null) {
+            // Neither the panel nor the public index has a working logo: a
+            // coloured initials tile still identifies the channel.
             GeneratedLogo(
                 name = name ?: contentDescription.orEmpty(),
                 size = size,
@@ -248,9 +258,11 @@ fun ChannelLogo(
             )
         } else {
             AsyncImage(
-                model = safeUrl,
+                model = shown,
                 contentDescription = contentDescription,
-                onError = { _ -> failed = true },
+                onError = {
+                    if (shown == providerUrl) providerFailed = true else publicFailed = true
+                },
                 modifier = Modifier.size(size),
             )
         }

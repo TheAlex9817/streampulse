@@ -76,6 +76,12 @@ class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactor
         // Reminders: the notification channel is a cheap system call, and the
         // channel has to exist before a reminder can fire.
         ReminderWorker.createChannel(this)
+
+        // Public channel logos are an offline asset: parse it off the main
+        // thread so the first screen is not delayed by it.
+        appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            com.iptvplayer.core.data.logo.PublicLogoIndex.ensureLoaded(this@IptvApplication)
+        }
     }
 
     private fun isDebuggable(): Boolean =
