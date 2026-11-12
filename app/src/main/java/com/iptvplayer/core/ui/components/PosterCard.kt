@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,10 +30,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.iptvplayer.R
 import com.iptvplayer.core.ui.modifier.tvFocusable
@@ -53,7 +52,6 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    placeholderIcon: ImageVector = Icons.Outlined.Movie,
     isFavourite: Boolean = false,
     onToggleFavourite: (() -> Unit)? = null,
     onFocused: (() -> Unit)? = null,
@@ -129,19 +127,27 @@ fun PosterCard(
                 .background(MaterialTheme.colorScheme.surfaceContainerLow),
             contentAlignment = Alignment.Center,
         ) {
-            // The icon sits under the artwork: a blank URL or a dead one keeps
-            // the placeholder legible instead of a black rectangle.
-            var artFailed by remember(posterUrl) { mutableStateOf(false) }
-            Icon(
-                imageVector = placeholderIcon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(40.dp),
-            )
-            if (!posterUrl.isNullOrBlank() && !artFailed) {
+            // A blank or dead artwork URL still gets an identifying tile: the
+            // provider's covers are often 404, and a coloured initial reads as
+            // intentional where a grey icon reads as broken.
+            val safeUrl = remember(posterUrl) { com.iptvplayer.core.common.sanitizeImageUrl(posterUrl) }
+            var artFailed by remember(safeUrl) { mutableStateOf(false) }
+            if (safeUrl.isNullOrBlank() || artFailed) {
+                GeneratedLogo(
+                    name = title,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = artShiftX
+                            translationY = artShiftY
+                        },
+                    corner = 12.dp,
+                    fontSize = 34.sp,
+                )
+            } else {
                 AsyncImage(
                     model = coil.request.ImageRequest.Builder(context)
-                        .data(posterUrl)
+                        .data(safeUrl)
                         .crossfade(250)
                         .build(),
                     contentDescription = null,

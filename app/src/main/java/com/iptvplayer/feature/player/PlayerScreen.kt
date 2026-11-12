@@ -543,7 +543,12 @@ private fun PlayerOverlay(
             Spacer(Modifier.width(8.dp))
             when {
                 stream != null -> {
-                    ChannelLogo(url = stream.logoUrl, contentDescription = null, size = 36.dp)
+                    ChannelLogo(
+                        url = stream.logoUrl,
+                        contentDescription = null,
+                        size = 36.dp,
+                        name = stream.displayName,
+                    )
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1330,7 +1335,7 @@ private fun PickerRow(
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        ChannelLogo(url = entry.logoUrl, contentDescription = null)
+        ChannelLogo(url = entry.logoUrl, contentDescription = null, name = entry.title)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(

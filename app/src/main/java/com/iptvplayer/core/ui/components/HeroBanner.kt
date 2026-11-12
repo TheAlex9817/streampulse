@@ -39,6 +39,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.iptvplayer.R
 import com.iptvplayer.core.data.model.Stream
@@ -91,20 +92,25 @@ fun HeroBanner(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            // The ghost icon stays for a blank URL and for a dead one: a
-            // failed load must not leave an empty grey box.
-            var artFailed by remember(stream.logoUrl) { mutableStateOf(false) }
-            if (stream.logoUrl.isNullOrBlank() || artFailed) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                    modifier = Modifier.size(56.dp),
+            // A blank or dead artwork keeps the banner identified instead of
+            // leaving an empty grey box.
+            val safeUrl = remember(stream.logoUrl) {
+                com.iptvplayer.core.common.sanitizeImageUrl(stream.logoUrl)
+            }
+            var artFailed by remember(safeUrl) { mutableStateOf(false) }
+            if (safeUrl.isNullOrBlank() || artFailed) {
+                GeneratedLogo(
+                    name = stream.displayName,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(vertical = 20.dp, horizontal = 24.dp),
+                    corner = 16.dp,
+                    fontSize = 52.sp,
                 )
             } else {
                 AsyncImage(
                     model = coil.request.ImageRequest.Builder(context)
-                        .data(stream.logoUrl)
+                        .data(safeUrl)
                         .crossfade(250)
                         .build(),
                     contentDescription = null,

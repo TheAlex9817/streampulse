@@ -1,0 +1,20 @@
+package com.iptvplayer.core.common
+
+/**
+ * Cleans an artwork URL that came from a provider.
+ *
+ * Panels generated from M3U sources regularly store values such as
+ * `…/logo.png tvg-country=US`: the trailing attributes make the URL invalid,
+ * and the image loader fails before the request even leaves the device. The
+ * cleanup keeps the URL and drops everything after the first whitespace.
+ */
+fun sanitizeImageUrl(raw: String?): String? {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    // Strip trailing playlist attributes accidentally stored in the field.
+    val url = trimmed.substringBefore(' ').substringBefore('\t').trim()
+    if (url.isEmpty()) return null
+    val lower = url.lowercase()
+    if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null
+    return url
+}

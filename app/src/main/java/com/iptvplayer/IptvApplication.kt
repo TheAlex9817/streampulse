@@ -78,6 +78,9 @@ class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactor
         ReminderWorker.createChannel(this)
     }
 
+    private fun isDebuggable(): Boolean =
+        applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+
     /**
      * The work that needs WorkManager starts once the app is on screen.
      *
@@ -122,7 +125,11 @@ class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactor
         ImageLoader.Builder(this)
             .okHttpClient { httpClient }
             .crossfade(true)
-            .logger(coil.util.DebugLogger())
+            .apply {
+                // Image failures are silent by design; the debug logger is the
+                // only way to see the status code behind a missing logo.
+                if (isDebuggable()) logger(coil.util.DebugLogger())
+            }
             .build()
 
     private var backgroundWorkStarted = false

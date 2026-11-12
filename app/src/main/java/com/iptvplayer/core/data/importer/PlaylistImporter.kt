@@ -1,6 +1,7 @@
 package com.iptvplayer.core.data.importer
 
 import androidx.room.withTransaction
+import com.iptvplayer.core.common.sanitizeImageUrl
 import com.iptvplayer.core.data.local.AppDatabase
 import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.Playlist
@@ -223,7 +224,7 @@ class PlaylistImporter @Inject constructor(
                 remoteId = null,
                 name = entry.name,
                 url = entry.url,
-                logoUrl = entry.logoUrl,
+                logoUrl = sanitizeImageUrl(entry.logoUrl),
                 epgKey = entry.tvgId?.takeIf { it.isNotBlank() },
                 tvgName = entry.tvgName,
                 channelNumber = entry.channelNumber,
@@ -327,7 +328,7 @@ class PlaylistImporter @Inject constructor(
         remoteId = id,
         name = name,
         url = XtreamUrls.liveStreamUrl(endpoint, id, extension),
-        logoUrl = iconUrl,
+        logoUrl = sanitizeImageUrl(iconUrl),
         // Panels that do not declare epg_channel_id use the stream id as the
         // XMLTV channel id, so this fallback is what makes the guide match.
         epgKey = epgChannelId?.takeIf { it.isNotBlank() } ?: id,
@@ -343,7 +344,7 @@ class PlaylistImporter @Inject constructor(
         remoteId = id,
         name = name,
         url = XtreamUrls.movieStreamUrl(endpoint, id, containerExtension ?: "mp4"),
-        logoUrl = iconUrl,
+        logoUrl = sanitizeImageUrl(iconUrl),
         epgKey = null,
         tvgName = null,
         channelNumber = null,
@@ -361,7 +362,7 @@ class PlaylistImporter @Inject constructor(
         remoteId = id,
         name = name,
         url = "",
-        logoUrl = iconUrl,
+        logoUrl = sanitizeImageUrl(iconUrl),
         epgKey = null,
         tvgName = null,
         channelNumber = null,

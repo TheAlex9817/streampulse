@@ -270,7 +270,12 @@ private fun GuideChannelRow(
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ChannelLogo(url = row.stream.logoUrl, contentDescription = null, size = 34.dp)
+            ChannelLogo(
+                url = row.stream.logoUrl,
+                contentDescription = null,
+                size = 34.dp,
+                name = row.stream.displayName,
+            )
             Spacer(Modifier.width(8.dp))
             Column {
                 Text(

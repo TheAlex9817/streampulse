@@ -39,9 +39,11 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.iptvplayer.R
 import com.iptvplayer.core.common.TimeFormat
+import com.iptvplayer.core.common.sanitizeImageUrl
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.LocalWindowWidth
+import com.iptvplayer.core.ui.components.GeneratedLogo
 import com.iptvplayer.core.ui.components.MarqueeText
 import com.iptvplayer.core.ui.modifier.tvFocusable
 
@@ -150,6 +152,7 @@ fun ChannelRow(
                 ChannelLogo(
                     url = logoUrl,
                     contentDescription = name,
+                    name = name,
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -223,6 +226,7 @@ fun ChannelLogo(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     size: androidx.compose.ui.unit.Dp = 44.dp,
+    name: String? = null,
 ) {
     val shape = RoundedCornerShape(8.dp)
     Box(
@@ -232,30 +236,23 @@ fun ChannelLogo(
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        if (url.isNullOrBlank()) {
-            Icon(
-                imageVector = Icons.Outlined.LiveTv,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(size * 0.55f),
+        val safeUrl = remember(url) { sanitizeImageUrl(url) }
+        var failed by remember(safeUrl) { mutableStateOf(false) }
+        if (safeUrl.isNullOrBlank() || failed) {
+            // The provider's logo is missing or dead (panels publish a lot of
+            // 404s). A coloured initials tile still identifies the channel.
+            GeneratedLogo(
+                name = name ?: contentDescription.orEmpty(),
+                size = size,
+                corner = 8.dp,
             )
         } else {
-            var failed by remember(url) { mutableStateOf(false) }
-            if (failed) {
-                Icon(
-                    imageVector = Icons.Outlined.CloudOff,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(size * 0.55f),
-                )
-            } else {
-                AsyncImage(
-                    model = url,
-                    contentDescription = contentDescription,
-                    onError = { _ -> failed = true },
-                    modifier = Modifier.size(size),
-                )
-            }
+            AsyncImage(
+                model = safeUrl,
+                contentDescription = contentDescription,
+                onError = { _ -> failed = true },
+                modifier = Modifier.size(size),
+            )
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.iptvplayer.core.data.remote
 
+import com.iptvplayer.core.common.sanitizeImageUrl
 import com.iptvplayer.core.data.model.StreamKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -110,7 +111,7 @@ class XtreamClient @Inject constructor(
                 name = name,
                 kind = kind,
                 categoryId = obj.string("category_id"),
-                iconUrl = obj.string("stream_icon") ?: obj.string("cover"),
+                iconUrl = sanitizeImageUrl(obj.string("stream_icon") ?: obj.string("cover")),
                 epgChannelId = obj.string("epg_channel_id"),
                 channelNumber = obj.int("num"),
                 containerExtension = obj.string("container_extension"),
@@ -213,7 +214,7 @@ class XtreamClient @Inject constructor(
             containerExtension = string("container_extension") ?: DEFAULT_CONTAINER_EXTENSION,
             durationSeconds = parseDurationSeconds(info?.string("duration")),
             plot = info?.string("plot")?.let { decodeMaybeBase64(it) },
-            iconUrl = info?.string("movie_image"),
+            iconUrl = sanitizeImageUrl(info?.string("movie_image")),
         )
     }
 
