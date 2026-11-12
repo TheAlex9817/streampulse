@@ -108,13 +108,10 @@ object PublicLogoIndex {
         s = s.replace("+", " plus ")
         s = standaloneM.replace(s, " movistar ")
         s = nonAlnum.replace(s, " ")
-        val tokens = s.split(' ')
-            .filter { it.isNotBlank() && it !in quality && it !in stop }
-            .toMutableList()
         val edge = setOf("tv", "channel", "canal")
-        while (tokens.isNotEmpty() && tokens.last() in edge) tokens.removeAt(tokens.lastIndex)
-        while (tokens.isNotEmpty() && tokens.first() in edge) tokens.removeAt(0)
-        return tokens.joinToString(" ")
+        return s.split(' ')
+            .filter { it.isNotBlank() && it !in quality && it !in stop && it !in edge }
+            .joinToString(" ")
     }
 
     internal fun variants(name: String): List<String> {

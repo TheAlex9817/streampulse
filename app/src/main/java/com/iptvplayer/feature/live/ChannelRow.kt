@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -154,6 +155,7 @@ fun ChannelRow(
                     url = logoUrl,
                     contentDescription = name,
                     name = name,
+                    width = 60.dp,
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -227,12 +229,13 @@ fun ChannelLogo(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     size: androidx.compose.ui.unit.Dp = 44.dp,
+    width: androidx.compose.ui.unit.Dp = size,
     name: String? = null,
 ) {
     val shape = RoundedCornerShape(8.dp)
     Box(
         modifier = modifier
-            .size(size)
+            .size(width = width, height = size)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
@@ -253,6 +256,7 @@ fun ChannelLogo(
             // coloured initials tile still identifies the channel.
             GeneratedLogo(
                 name = name ?: contentDescription.orEmpty(),
+                modifier = Modifier.fillMaxSize(),
                 size = size,
                 corner = 8.dp,
             )
@@ -260,10 +264,13 @@ fun ChannelLogo(
             AsyncImage(
                 model = shown,
                 contentDescription = contentDescription,
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                 onError = {
                     if (shown == providerUrl) providerFailed = true else publicFailed = true
                 },
-                modifier = Modifier.size(size),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp),
             )
         }
     }

@@ -55,10 +55,10 @@ class PublicLogoIndexTest {
             global.putIfAbsent(key, url)
         }
         val url = PublicLogoIndex.resolveIn(
-            "|ES| Gol Play FHD",
+            "|ES| M+ LALIGA TV FHD (HEVC)",
             byCountry,
             global,
         )
-        assertNotNull("expected a logo for Gol Play", url)
+        assertNotNull("expected a logo for M+ LaLiga", url)
     }
 }

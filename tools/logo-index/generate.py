@@ -41,12 +41,11 @@ def normalize(name: str) -> str:
     s = s.replace("+", " plus ")
     s = re.sub(r"\bm\b", " movistar ", s)
     s = re.sub(r"[^a-z0-9]+", " ", s)
-    tokens = [t for t in s.split() if t and t not in QUALITY and t not in STOP]
     edge = {"tv", "channel", "canal"}
-    while tokens and tokens[-1] in edge:
-        tokens.pop()
-    while tokens and tokens[0] in edge:
-        tokens.pop(0)
+    tokens = [
+        t for t in s.split()
+        if t and t not in QUALITY and t not in STOP and t not in edge
+    ]
     return " ".join(tokens)
 
 
@@ -104,6 +103,31 @@ def main() -> None:
                 for key in variants(name):
                     if len(key) >= 3:
                         rows[(key, country)] = url
+
+    # iptv-org has no artwork for the main Movistar LaLiga multiplexes, only
+    # for LaLiga 1/8/9/10. These curated rows fill the gap with the official
+    # Wikimedia logo so "M+ LaLiga", "M+ LaLiga 2"... are not left blank.
+    laliga = "https://upload.wikimedia.org/wikipedia/commons/thumb/6/66/LaLiga_TV_Por_M%2B_Logo.png/960px-LaLiga_TV_Por_M%2B_Logo.png"
+    curated = {
+        "movistar laliga": laliga,
+        "movistar laliga 2": laliga,
+        "movistar laliga 3": laliga,
+        "movistar laliga 4": laliga,
+        "movistar laliga 5": laliga,
+        "movistar laliga 6": laliga,
+        "movistar laliga 7": laliga,
+        "movistar laliga uhd": laliga,
+        "movistar liga de campeones": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/ec/Movistar_Liga_de_Campeones.svg/960px-Movistar_Liga_de_Campeones.svg.png",
+        "movistar deportes": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/Movistar_Deportes.svg/960px-Movistar_Deportes.svg.png",
+        "movistar futbol": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f1/Movistar_F%C3%BAtbol.svg/960px-Movistar_F%C3%BAtbol.svg.png",
+        "movistar formula 1": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/bf/Movistar_Formula_1.svg/960px-Movistar_Formula_1.svg.png",
+        "movistar golf": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/02/Movistar_Golf.svg/960px-Movistar_Golf.svg.png",
+        "movistar moto gp": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e5/Movistar_Moto_GP.svg/960px-Movistar_Moto_GP.svg.png",
+        "movistar motogp": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e5/Movistar_Moto_GP.svg/960px-Movistar_Moto_GP.svg.png",
+        "movistar partidazo": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/dc/Movistar_Partidazo.svg/960px-Movistar_Partidazo.svg.png",
+    }
+    for key, url in curated.items():
+        rows.setdefault((key, "es"), url)
 
     out = os.path.abspath(args.out)
     os.makedirs(os.path.dirname(out), exist_ok=True)
