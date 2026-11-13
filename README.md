@@ -53,7 +53,7 @@ XMLTV address field.
 | Incremental import | A refresh updates channels in place by `uid` and deletes only the ones that disappeared, so 20k-channel panels do not rewrite the whole table (and cached episodes survive). Manual EPG mappings are stored outside the stream row and re-applied after a refresh. |
 | Resume | Movies and episodes save their position every 10 s and resume where the viewer left them; a finished item drops out of the history. |
 | Picture-in-Picture | Phone playback enters PiP with the correct aspect ratio and a smooth source-rect transition; the chrome and controls hide and playback continues. Android 12+ uses auto-enter. |
-| Multiview | 2–4 live channels in a 2×2 mosaic, each with its own player. Tap a tile to carry the audio, then swap, expand or remove it. In PiP only the focused tile is shown, because Android provides one PiP window per app. |
+| Multiview | A user-chosen mosaic — 1, 1×2, 2×1, 1+2, 1+3, 2×2, 3×2, 2×3 or 3×3 — with any channel in any tile, remembered across restarts. Each tile has its own player; tap one to carry the audio, then swap, replace, expand or remove it. In PiP only the focused tile is shown, because Android provides one PiP window per app. |
 | Settings | Theme (dark/light/system), hardware decoding, buffer size, audio language, User-Agent, Xtream output format (TS/HLS), refresh interval, EPG days, Wi-Fi-only sync. |
 | Android TV | Leanback launcher entry plus banner, focus-driven D-pad navigation, navigation rail instead of a bottom bar. |
 

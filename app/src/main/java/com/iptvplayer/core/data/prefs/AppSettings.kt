@@ -45,4 +45,8 @@ data class AppSettings(
     val activeProfileId: Long? = null,
     /** Four-digit parental PIN, or null when unset. */
     val parentalPin: String? = null,
+    /** Last multiview layout id (see MultiviewLayout). */
+    val multiviewLayout: String = "2x2",
+    /** Comma-separated stream ids of the last multiview, in tile order. */
+    val multiviewChannels: String = "",
 )

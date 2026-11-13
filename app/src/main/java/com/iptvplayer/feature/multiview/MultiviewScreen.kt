@@ -1,35 +1,42 @@
 package com.iptvplayer.feature.multiview
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,11 +64,11 @@ import com.iptvplayer.core.pip.LocalIsInPip
 import com.iptvplayer.feature.live.ChannelLogo
 
 /**
- * A 2x2 mosaic of live channels.
+ * A mosaic of live channels with a user-chosen layout and channel per tile.
  *
- * Android PiP is a single window per app, so the "watch several channels at
- * once" feature lives here: four independent players, audio from the focused
- * tile, and only that tile in PiP.
+ * Audio follows the focused tile; the others decode muted. Android PiP is a
+ * single window per app, so PiP narrows the mosaic to the focused tile and
+ * pauses the rest.
  */
 @Composable
 fun MultiviewScreen(
@@ -70,18 +77,16 @@ fun MultiviewScreen(
     modifier: Modifier = Modifier,
     viewModel: MultiviewViewModel = hiltViewModel(),
 ) {
+    val layout by viewModel.layout.collectAsStateWithLifecycle()
     val slots by viewModel.slots.collectAsStateWithLifecycle()
     val active by viewModel.active.collectAsStateWithLifecycle()
     val inPip = LocalIsInPip.current
 
     var pickerOpen by remember { mutableStateOf(false) }
     var pickerTarget by remember { mutableStateOf<Int?>(null) }
+    var swapSource by remember { mutableStateOf<Int?>(null) }
 
-    // Only the active tile is visible in PiP: pause the rest so the box does
-    // not decode four videos for a 192 dp window.
     LaunchedEffect(inPip) { viewModel.setPipMode(inPip) }
-    // Opening one tile full-screen disposes this screen while it stays on the
-    // back stack: stop every decoder and resume them when the viewer returns.
     LaunchedEffect(Unit) { viewModel.resumeAll() }
     DisposableEffect(Unit) {
         onDispose { viewModel.pauseAll() }
@@ -94,7 +99,9 @@ fun MultiviewScreen(
                     slot = slot,
                     isActive = true,
                     inPip = true,
+                    isSwapSource = false,
                     onActivate = {},
+                    onSwap = {},
                     onRemove = {},
                     onReplace = {},
                     onFullscreen = {},
@@ -103,7 +110,7 @@ fun MultiviewScreen(
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onBack) {
@@ -112,62 +119,72 @@ fun MultiviewScreen(
                             contentDescription = stringResource(R.string.action_back),
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = stringResource(R.string.multiview_title),
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White,
                     )
                     Spacer(Modifier.weight(1f))
-                    if (slots.size < MAX_TILES) {
-                        IconButton(
-                            onClick = {
-                                pickerTarget = null
-                                pickerOpen = true
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = stringResource(R.string.multiview_add),
-                                tint = Color.White,
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MultiviewLayout.entries.forEach { option ->
+                            FilterChip(
+                                selected = option == layout,
+                                onClick = {
+                                    swapSource = null
+                                    viewModel.setLayout(option)
+                                },
+                                label = { Text(option.label) },
                             )
                         }
                     }
                 }
-                Column(modifier = Modifier.weight(1f).padding(4.dp)) {
-                    repeat(2) { row ->
-                        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            repeat(2) { column ->
-                                val index = row * 2 + column
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .padding(4.dp),
-                                ) {
-                                    val slot = slots.getOrNull(index)
-                                    if (slot != null) {
-                                        PlayerTile(
-                                            slot = slot,
-                                            isActive = index == active,
-                                            inPip = false,
-                                            onActivate = { viewModel.setActive(index) },
-                                            onRemove = { viewModel.remove(index) },
-                                            onReplace = {
-                                                pickerTarget = index
-                                                pickerOpen = true
-                                            },
-                                            onFullscreen = { onFullscreen(slot.stream) },
-                                        )
-                                    } else {
-                                        AddTile(
-                                            modifier = Modifier.fillMaxSize(),
-                                            onClick = {
-                                                pickerTarget = null
-                                                pickerOpen = true
-                                            },
-                                        )
-                                    }
+                if (swapSource != null) {
+                    SwapBanner(onCancel = { swapSource = null })
+                }
+                BoxWithConstraints(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(4.dp),
+                ) {
+                    val fullWidth = maxWidth
+                    val fullHeight = maxHeight
+                    layout.cells.forEachIndexed { index, cell ->
+                        Box(
+                            modifier = Modifier
+                                .offset(x = fullWidth * cell.x, y = fullHeight * cell.y)
+                                .size(width = fullWidth * cell.width, height = fullHeight * cell.height)
+                                .padding(3.dp),
+                        ) {
+                            val slot = slots.getOrNull(index)
+                            if (slot != null) {
+                                PlayerTile(
+                                    slot = slot,
+                                    isActive = index == active,
+                                    inPip = false,
+                                    isSwapSource = swapSource == index,
+                                    onActivate = {
+                                        if (swapSource != null && swapSource != index) {
+                                            viewModel.swap(swapSource!!, index)
+                                            swapSource = null
+                                        } else if (swapSource == index) {
+                                            swapSource = null
+                                        } else {
+                                            viewModel.setActive(index)
+                                        }
+                                    },
+                                    onSwap = { swapSource = index },
+                                    onRemove = { viewModel.remove(index) },
+                                    onReplace = {
+                                        pickerTarget = index
+                                        pickerOpen = true
+                                    },
+                                    onFullscreen = { onFullscreen(slot.stream) },
+                                )
+                            } else {
+                                AddTile {
+                                    pickerTarget = index
+                                    pickerOpen = true
                                 }
                             }
                         }
@@ -181,11 +198,37 @@ fun MultiviewScreen(
                 viewModel = viewModel,
                 onDismiss = { pickerOpen = false },
                 onPick = { stream ->
-                    val target = pickerTarget
-                    if (target != null) viewModel.replace(target, stream) else viewModel.add(stream)
+                    viewModel.put(stream, pickerTarget)
                     pickerOpen = false
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun SwapBanner(onCancel: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.multiview_swap_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onCancel) {
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+            }
         }
     }
 }
@@ -195,7 +238,9 @@ private fun PlayerTile(
     slot: MultiviewSlot,
     isActive: Boolean,
     inPip: Boolean,
+    isSwapSource: Boolean,
     onActivate: () -> Unit,
+    onSwap: () -> Unit,
     onRemove: () -> Unit,
     onReplace: () -> Unit,
     onFullscreen: () -> Unit,
@@ -205,6 +250,13 @@ private fun PlayerTile(
             .fillMaxSize()
             .clip(RoundedCornerShape(8.dp))
             .background(Color.Black)
+            .then(
+                if (isActive) {
+                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                } else {
+                    Modifier
+                },
+            )
             .clickable(onClick = onActivate),
     ) {
         AndroidView(
@@ -224,7 +276,6 @@ private fun PlayerTile(
             onRelease = { view -> view.player = null },
             modifier = Modifier.fillMaxSize(),
         )
-        // Name and audio state over a soft scrim, readable on any frame.
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -266,10 +317,18 @@ private fun PlayerTile(
                 modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                TileAction(Icons.Outlined.SwapHoriz, stringResource(R.string.multiview_replace), onReplace)
+                TileAction(Icons.Outlined.SwapHoriz, stringResource(R.string.multiview_swap), onSwap)
+                TileAction(Icons.Outlined.Edit, stringResource(R.string.multiview_replace), onReplace)
                 TileAction(Icons.Outlined.Fullscreen, stringResource(R.string.multiview_fullscreen), onFullscreen)
                 TileAction(Icons.Outlined.Close, stringResource(R.string.multiview_remove), onRemove)
             }
+        }
+        if (isSwapSource) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)),
+            )
         }
     }
 }
@@ -291,9 +350,10 @@ private fun TileAction(
 }
 
 @Composable
-private fun AddTile(modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun AddTile(onClick: () -> Unit) {
     Box(
-        modifier = modifier
+        modifier = Modifier
+            .fillMaxSize()
             .clip(RoundedCornerShape(8.dp))
             .background(Color.White.copy(alpha = 0.06f))
             .clickable(onClick = onClick),
@@ -371,5 +431,3 @@ private fun ChannelPickerDialog(
         }
     }
 }
-
-private const val MAX_TILES = 4

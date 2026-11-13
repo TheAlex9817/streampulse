@@ -37,6 +37,8 @@ class SettingsRepository @Inject constructor(
             lastPlaylistId = prefs[KEY_LAST_PLAYLIST]?.takeIf { it > 0 },
             activeProfileId = prefs[KEY_ACTIVE_PROFILE]?.takeIf { it > 0 },
             parentalPin = prefs[KEY_PARENTAL_PIN]?.takeIf { it.isNotBlank() },
+            multiviewLayout = prefs[KEY_MULTIVIEW_LAYOUT] ?: "2x2",
+            multiviewChannels = prefs[KEY_MULTIVIEW_CHANNELS].orEmpty(),
         )
     }
 
@@ -76,6 +78,10 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setParentalPin(pin: String?) = put(KEY_PARENTAL_PIN, pin.orEmpty())
 
+    suspend fun setMultiviewLayout(id: String) = put(KEY_MULTIVIEW_LAYOUT, id)
+
+    suspend fun setMultiviewChannels(ids: String) = put(KEY_MULTIVIEW_CHANNELS, ids)
+
     private suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         dataStore.edit { it[key] = value }
     }
@@ -107,5 +113,7 @@ class SettingsRepository @Inject constructor(
         private val KEY_LAST_PLAYLIST = longPreferencesKey("last_playlist_id")
         private val KEY_ACTIVE_PROFILE = longPreferencesKey("active_profile_id")
         private val KEY_PARENTAL_PIN = stringPreferencesKey("parental_pin")
+        private val KEY_MULTIVIEW_LAYOUT = stringPreferencesKey("multiview_layout")
+        private val KEY_MULTIVIEW_CHANNELS = stringPreferencesKey("multiview_channels")
     }
 }
