@@ -5,6 +5,7 @@ import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.parser.XmltvParser
 import com.iptvplayer.core.data.prefs.SettingsRepository
+import com.iptvplayer.core.data.remote.DownloadOutcome
 import com.iptvplayer.core.data.remote.HttpDownloads
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -17,6 +18,7 @@ data class EpgSyncResult(
     val programmes: Int,
     val channels: Int,
     val skipped: Int,
+    val notModified: Boolean = false,
 )
 
 /**
@@ -66,7 +68,11 @@ class EpgImporter @Inject constructor(
             }
         }
 
-        val stats = downloads.open(url) { input ->
+        val outcome = downloads.open(
+            url = url,
+            etag = playlist.epgEtag,
+            lastModified = playlist.epgLastModified,
+        ) { input ->
             parser.parse(input, windowStart, windowEnd) { programme ->
                 buffer += EpgProgram(
                     playlistId = playlist.id,
@@ -85,16 +91,33 @@ class EpgImporter @Inject constructor(
                 if (buffer.size >= BATCH_SIZE) flush(buffer)
             }
         }
+
+        if (outcome is DownloadOutcome.NotModified) {
+            // The guide has not changed: keep the stored rows and validators.
+            return EpgSyncResult(
+                programmes = 0,
+                channels = db.epgDao().epgChannelCount(playlist.id, now),
+                skipped = 0,
+                notModified = true,
+            )
+        }
         flush(buffer)
+
+        val loaded = outcome as DownloadOutcome.Loaded
+        db.playlistDao().updateEpgValidators(
+            playlist.id,
+            loaded.meta.etag,
+            loaded.meta.lastModified,
+        )
 
         db.epgDao().pruneBefore(windowStart)
         val stored = db.epgDao().programCount(playlist.id)
         db.playlistDao().updateEpgCount(playlist.id, stored)
 
         return EpgSyncResult(
-            programmes = stats.programmes,
+            programmes = loaded.value.programmes,
             channels = db.epgDao().epgChannelCount(playlist.id, now),
-            skipped = stats.skipped,
+            skipped = loaded.value.skipped,
         )
     }
 

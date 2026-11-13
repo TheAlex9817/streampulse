@@ -31,9 +31,16 @@ class SyncScheduler @Inject constructor(
 
     private val workManager: WorkManager get() = WorkManager.getInstance(context)
 
-    fun applySchedule(refreshIntervalHours: Int, epgSyncEnabled: Boolean) {
+    fun applySchedule(
+        refreshIntervalHours: Int,
+        epgSyncEnabled: Boolean,
+        syncOnWifiOnly: Boolean,
+    ) {
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(
+                if (syncOnWifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED,
+            )
+            .setRequiresBatteryNotLow(true)
             .build()
 
         workManager.enqueueUniquePeriodicWork(

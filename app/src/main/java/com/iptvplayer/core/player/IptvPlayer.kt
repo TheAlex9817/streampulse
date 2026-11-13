@@ -272,6 +272,8 @@ class IptvPlayer(
     private var current: Playable? = null
     private var attempts: List<String?> = emptyList()
     private var attemptIndex = 0
+    /** Resume point for the next [prepare]; consumed once. */
+    private var startPositionMs = 0L
 
     // Populated during construction and made true by release(): afterwards every
     // public call is a no-op, so a queued switchTo coroutine cannot touch the
@@ -279,18 +281,24 @@ class IptvPlayer(
     @Volatile
     private var released = false
 
-    fun play(stream: Stream, mimeHint: String? = null) =
-        play(stream.streamUrl, stream.kind, mimeHint)
+    fun play(stream: Stream, mimeHint: String? = null, startPositionMs: Long = 0L) =
+        play(stream.streamUrl, stream.kind, mimeHint, startPositionMs)
 
     /**
      * Same as [play] for callers that only hold the pieces: a series episode is
      * not a stream, it is its own row in the database.
      */
-    fun play(url: String, kind: StreamKind, mimeHint: String? = null) {
+    fun play(
+        url: String,
+        kind: StreamKind,
+        mimeHint: String? = null,
+        startPositionMs: Long = 0L,
+    ) {
         if (released) return
         current = Playable(url, kind)
         attempts = mimeHint?.let { listOf(it) } ?: attemptsFor(url, kind)
         attemptIndex = 0
+        this.startPositionMs = startPositionMs.coerceAtLeast(0L)
         prepare(attempts.first())
     }
 
@@ -346,7 +354,10 @@ class IptvPlayer(
             .setUri(source.url)
             .apply { if (mimeHint != null) setMimeType(mimeHint) }
             .build()
-        exoPlayer.setMediaItem(item)
+        // A retry of a failed source starts from the beginning; only the first
+        // prepare of a newly selected movie/episode consumes the resume point.
+        exoPlayer.setMediaItem(item, startPositionMs)
+        startPositionMs = 0L
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
     }

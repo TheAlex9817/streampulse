@@ -7,11 +7,14 @@ import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.data.model.WatchHistory
 import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.data.repo.EpgRepository
 import com.iptvplayer.core.data.repo.SeriesRepository
+import com.iptvplayer.core.data.repo.WatchHistoryRepository
 import com.iptvplayer.core.player.AspectRatioMode
 import com.iptvplayer.core.player.IptvPlayer
+import com.iptvplayer.core.pip.PipController
 import com.iptvplayer.core.player.IptvPlayerFactory
 import com.iptvplayer.core.player.PlaybackStatus
 import com.iptvplayer.core.player.PlayerState
@@ -45,6 +48,8 @@ class PlayerViewModel @Inject constructor(
     private val series: SeriesRepository,
     private val recording: RecordingManager,
     private val playerFactory: IptvPlayerFactory,
+    private val pipController: PipController,
+    private val history: WatchHistoryRepository,
 ) : ViewModel() {
 
     private val streamRoute: PlayerRoute? = runCatching { savedStateHandle.toRoute<PlayerRoute>() }
@@ -118,8 +123,66 @@ class PlayerViewModel @Inject constructor(
     private var epgJob: Job? = null
     private var channelListJob: Job? = null
     private var resumeWhenVisible = false
+    /** Resume key of the movie/episode on screen; null for live channels. */
+    private var watchKey: String? = null
+
+    private suspend fun persistProgress() {
+        val key = watchKey ?: return
+        val player = _player.value?.activePlayer ?: return
+        val position = player.currentPosition
+        val duration = player.duration
+        if (duration <= 0 || position <= 0) return
+        val episode = _episode.value
+        val stream = _stream.value
+        if (episode != null) {
+            history.save(
+                WatchHistory(
+                    key = key,
+                    playlistId = episode.playlistId,
+                    streamId = episode.streamId,
+                    episodeId = episode.id,
+                    kind = StreamKind.SERIES,
+                    title = episode.title,
+                    subtitle = _seriesTitle.value,
+                    artworkUrl = episode.logoUrl,
+                    positionMs = position,
+                    durationMs = duration,
+                ),
+            )
+        } else if (stream != null && stream.kind != StreamKind.LIVE) {
+            history.save(
+                WatchHistory(
+                    key = key,
+                    playlistId = stream.playlistId,
+                    streamId = stream.id,
+                    kind = stream.kind,
+                    title = stream.displayName,
+                    artworkUrl = stream.logoUrl,
+                    positionMs = position,
+                    durationMs = duration,
+                ),
+            )
+        }
+    }
+
+    /** Playback state consumed by the activity to build PiP params. */
+    val pipState = pipController.state
 
     init {
+        // Keep the PiP params in sync with the video, not with the route: a
+        // channel can change while the activity is already in PiP.
+        viewModelScope.launch {
+            _playback.collect { state ->
+                pipController.updatePlayback(
+                    isPlaying = state.isPlaying,
+                    videoWidth = state.videoWidth,
+                    videoHeight = state.videoHeight,
+                )
+                if (state.status == PlaybackStatus.Ended) {
+                    watchKey?.let { history.clear(it) }
+                }
+            }
+        }
         viewModelScope.launch {
             val episodeId = episodeRoute?.episodeId
             if (episodeId != null) {
@@ -180,6 +243,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun onBackground() {
+        viewModelScope.launch { persistProgress() }
         val player = _player.value ?: return
         resumeWhenVisible = player.activePlayer.isPlaying
         player.activePlayer.pause()
@@ -192,6 +256,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        pipController.clearPlayback()
         playbackJob?.cancel()
         positionJob?.cancel()
         epgJob?.cancel()
@@ -226,10 +291,17 @@ class PlayerViewModel @Inject constructor(
     }
 
     private suspend fun switchTo(target: Stream) = switchLock.withLock {
+        // Save the previous movie/episode before the key changes.
+        persistProgress()
         // A recording is tied to one channel: zapping stops it instead of
         // leaving a parallel download of the old stream running.
         recording.stop()
         _stream.value = target
+        watchKey = if (target.kind != StreamKind.LIVE) {
+            WatchHistory.streamKey(target.id)
+        } else {
+            null
+        }
         _now.value = null
         _next.value = null
 
@@ -256,12 +328,19 @@ class PlayerViewModel @Inject constructor(
             }
         }
 
-        player().play(target)
+        val resume = if (target.kind != StreamKind.LIVE) {
+            history.position(WatchHistory.streamKey(target.id))
+        } else {
+            0L
+        }
+        player().play(target, startPositionMs = resume)
     }
 
     private suspend fun switchToEpisode(target: Episode) = switchLock.withLock {
+        persistProgress()
         recording.stop()
         _episode.value = target
+        watchKey = WatchHistory.episodeKey(target.id)
         _now.value = null
         _next.value = null
 
@@ -270,7 +349,8 @@ class PlayerViewModel @Inject constructor(
             _episodeList.value = series.episodes(target.streamId).first()
         }
 
-        player().play(target.streamUrl, StreamKind.SERIES)
+        val resume = history.position(WatchHistory.episodeKey(target.id))
+        player().play(target.streamUrl, StreamKind.SERIES, startPositionMs = resume)
     }
 
     private suspend fun player(): IptvPlayer = playerLock.withLock {
@@ -283,12 +363,17 @@ class PlayerViewModel @Inject constructor(
         }
         positionJob?.cancel()
         positionJob = viewModelScope.launch {
+            var ticks = 0
             while (true) {
                 val p = _player.value?.activePlayer
                 if (p != null) {
                     _position.value = p.currentPosition
                     _bufferedPosition.value = p.bufferedPosition
                 }
+                // Persist every 10 s: often enough to survive a process death,
+                // rare enough to stay off the write path during playback.
+                ticks++
+                if (ticks % 20 == 0) persistProgress()
                 kotlinx.coroutines.delay(500)
             }
         }

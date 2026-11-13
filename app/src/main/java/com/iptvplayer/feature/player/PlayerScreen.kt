@@ -46,6 +46,7 @@ import androidx.mediarouter.app.MediaRouteButton
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.PictureInPicture
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -114,6 +115,7 @@ import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.cast.DlnaController
 import com.iptvplayer.core.cast.DlnaDevice
 import com.iptvplayer.core.cast.DlnaDiscovery
+import com.iptvplayer.core.pip.LocalIsInPip
 import com.iptvplayer.core.player.StreamInfo
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.components.LoadingBox
@@ -140,6 +142,7 @@ fun PlayerScreen(
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
     val isTv = LocalIsTv.current
+    val inPip = LocalIsInPip.current
     // Force landscape on phones; TVs are already landscape.
     val context = LocalContext.current
     DisposableEffect(Unit) {
@@ -389,12 +392,12 @@ fun PlayerScreen(
             LoadingBox()
         }
 
-        if (playback.isBusy && !failed) {
+        if (playback.isBusy && !failed && !inPip) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         }
 
         AnimatedVisibility(
-            visible = !failed && (controlsVisible || !playing),
+            visible = !inPip && !failed && (controlsVisible || !playing),
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
@@ -427,10 +430,13 @@ fun PlayerScreen(
                     keepAlive()
                     infoOpen = true
                 },
+                onEnterPip = {
+                    (context as? com.iptvplayer.MainActivity)?.enterPip()
+                },
             )
         }
 
-        if (failed) {
+        if (failed && !inPip) {
             PlayerErrorOverlay(
                 message = playback.status.let { status ->
                     (status as? com.iptvplayer.core.player.PlaybackStatus.Failed)?.message.orEmpty()
@@ -441,7 +447,7 @@ fun PlayerScreen(
             )
         }
 
-        if (infoOpen) {
+        if (infoOpen && !inPip) {
             InfoPanel(
                 info = playback.info,
                 isLive = playback.isLive,
@@ -449,7 +455,7 @@ fun PlayerScreen(
             )
         }
 
-        if (channelListOpen) {
+        if (channelListOpen && !inPip) {
             ChannelOverlay(
                 entries = pickerEntries,
                 currentId = episode?.id ?: stream?.id,
@@ -495,6 +501,7 @@ private fun PlayerOverlay(
     onChannels: () -> Unit,
     onAspectRatio: () -> Unit,
     onInfo: () -> Unit,
+    onEnterPip: () -> Unit,
 ) {
     // The overlay asks for focus itself: a request from the parent can land
     // before the button is attached, and it would be dropped silently.
@@ -631,6 +638,21 @@ private fun PlayerOverlay(
                         color = Color.White.copy(alpha = 0.7f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (!LocalIsTv.current) {
+                IconButton(
+                    onClick = onEnterPip,
+                    modifier = Modifier.tvFocusable(
+                        CircleShape,
+                        borderColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PictureInPicture,
+                        contentDescription = stringResource(R.string.player_pip),
+                        tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }

@@ -14,6 +14,7 @@ import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.iptvplayer.core.data.remote.CertificatePolicy
+import com.iptvplayer.core.data.remote.DownloadOutcome
 import com.iptvplayer.core.data.remote.HttpDownloads
 import com.iptvplayer.core.data.remote.refusedHandshake
 import com.iptvplayer.core.data.remote.sslFailureMessage
@@ -34,6 +35,7 @@ data class ImportResult(
     val movies: Int,
     val series: Int,
     val epgUrl: String?,
+    val notModified: Boolean = false,
 ) {
     val total: Int get() = live + movies + series
 }
@@ -152,8 +154,34 @@ class PlaylistImporter @Inject constructor(
                 m3uParser.parse(input) { entries += it }
             } ?: throw IOException("Could not open the selected file")
         } else {
-            downloads.open(playlist.url, referrer = null) { input ->
-                m3uParser.parse(input) { entries += it }
+            when (
+                val outcome = downloads.open(
+                    url = playlist.url,
+                    etag = playlist.etag,
+                    lastModified = playlist.lastModified,
+                ) { input ->
+                    m3uParser.parse(input) { entries += it }
+                }
+            ) {
+                is DownloadOutcome.NotModified -> {
+                    // Same playlist file as the last sync: don't touch the DB.
+                    return ImportResult(
+                        live = playlist.liveCount,
+                        movies = playlist.movieCount,
+                        series = playlist.seriesCount,
+                        epgUrl = playlist.epgUrl,
+                        notModified = true,
+                    )
+                }
+
+                is DownloadOutcome.Loaded -> {
+                    db.playlistDao().updateValidators(
+                        playlist.id,
+                        outcome.meta.etag,
+                        outcome.meta.lastModified,
+                    )
+                    outcome.value
+                }
             }
         }
         val byKind = entries.groupBy { it.kind }
@@ -246,7 +274,10 @@ class PlaylistImporter @Inject constructor(
         if (drafts.isEmpty()) throw IOException("The provider returned no channels")
         return db.withTransaction {
             val catalog = db.catalogDao()
-            catalog.deleteStreamsOfKind(playlistId, kind)
+            // Incremental refresh: update rows in place (keeping their ids and
+            // cached episodes) and only delete the channels that disappeared.
+            val existingByUid = catalog.streamsOfPlaylist(playlistId, kind).associateBy { it.uid }
+            val overrides = db.epgOverrideDao().byPlaylist(playlistId).associateBy { it.uid }
 
             val idByRemoteCategory = HashMap<String, Long>()
             val idByName = HashMap<String, Long>()
@@ -268,7 +299,11 @@ class PlaylistImporter @Inject constructor(
                 idByName[category.name] = id
             }
 
-            val streams = drafts.mapIndexed { index, draft ->
+            val toUpdate = ArrayList<Stream>(drafts.size)
+            val toInsert = ArrayList<Stream>()
+            val seen = HashSet<String>(drafts.size)
+            drafts.forEachIndexed { index, draft ->
+                seen += draft.uid
                 val categoryId = when {
                     draft.categoryRemoteId != null -> idByRemoteCategory[draft.categoryRemoteId]
                     draft.categoryName != null -> idByName[draft.categoryName] ?: run {
@@ -288,7 +323,9 @@ class PlaylistImporter @Inject constructor(
 
                     else -> null
                 }
-                Stream(
+                val existing = existingByUid[draft.uid]
+                val stream = Stream(
+                    id = existing?.id ?: 0,
                     playlistId = playlistId,
                     categoryId = categoryId,
                     kind = kind,
@@ -297,16 +334,24 @@ class PlaylistImporter @Inject constructor(
                     name = draft.name,
                     streamUrl = draft.url,
                     logoUrl = draft.logoUrl,
-                    epgKey = draft.epgKey,
+                    // A manual mapping wins over the one the provider ships.
+                    epgKey = overrides[draft.uid]?.epgKey ?: draft.epgKey,
                     tvgName = draft.tvgName,
                     channelNumber = draft.channelNumber,
                     sortIndex = index,
                 )
+                if (existing != null) toUpdate += stream else toInsert += stream
             }
-            streams.chunked(INSERT_CHUNK).forEach { catalog.insertStreams(it) }
+
+            val missing = existingByUid.keys - seen
+            if (missing.isNotEmpty()) {
+                catalog.deleteStreamsByUid(playlistId, kind, missing.toList())
+            }
+            toUpdate.chunked(INSERT_CHUNK).forEach { catalog.updateStreams(it) }
+            toInsert.chunked(INSERT_CHUNK).forEach { catalog.insertStreams(it) }
             // Categories that vanished from the provider and have no channels left.
             catalog.deleteEmptyCategories(playlistId)
-            streams.size
+            drafts.size
         }
     }
 

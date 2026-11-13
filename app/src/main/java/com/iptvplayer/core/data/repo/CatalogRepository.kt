@@ -5,6 +5,7 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import com.iptvplayer.core.data.local.AppDatabase
 import com.iptvplayer.core.data.model.Category
+import com.iptvplayer.core.data.model.EpgOverride
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import kotlinx.coroutines.flow.Flow
@@ -69,7 +70,29 @@ class CatalogRepository @Inject constructor(
     }
 
     suspend fun channel(id: Long): Stream? = db.catalogDao().streamById(id)
-    suspend fun setEpgKey(streamId: Long, epgKey: String?) = db.catalogDao().setEpgKey(streamId, epgKey)
+
+    /**
+     * Binds a channel to an XMLTV id, or clears the binding.
+     *
+     * The binding is stored both on the row (so the list updates immediately)
+     * and in `epg_overrides` (so a playlist refresh, which rewrites the row,
+     * does not silently drop the viewer's manual mapping).
+     */
+    suspend fun setEpgKey(streamId: Long, epgKey: String?) {
+        val stream = db.catalogDao().streamById(streamId) ?: return
+        db.catalogDao().setEpgKey(streamId, epgKey)
+        if (epgKey.isNullOrBlank()) {
+            db.epgOverrideDao().delete(stream.playlistId, stream.uid)
+        } else {
+            db.epgOverrideDao().upsert(
+                EpgOverride(
+                    playlistId = stream.playlistId,
+                    uid = stream.uid,
+                    epgKey = epgKey,
+                ),
+            )
+        }
+    }
 
     suspend fun channelsOf(playlistId: Long, kind: StreamKind = StreamKind.LIVE): List<Stream> =
         db.catalogDao().streamsOfPlaylist(playlistId, kind)

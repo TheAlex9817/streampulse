@@ -222,6 +222,12 @@ fun SettingsScreen(
                 checked = settings.autoRefreshEnabled,
                 onCheckedChange = viewModel::setAutoRefresh,
             )
+            SwitchRow(
+                title = stringResource(R.string.settings_sync_wifi_only),
+                summary = stringResource(R.string.settings_sync_wifi_only_summary),
+                checked = settings.syncOnWifiOnly,
+                onCheckedChange = viewModel::setSyncOnWifiOnly,
+            )
             OptionRow(
                 title = stringResource(R.string.settings_refresh_interval),
                 options = listOf(2, 4, 6, 12, 24).map {

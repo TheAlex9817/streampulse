@@ -49,8 +49,11 @@ XMLTV address field.
 | Stalker portals | Stalker / Ministra / MAG portals supported (MAC-based auth, live channels imported). |
 | Backup & restore | Export playlists, profiles and settings to a JSON file (Storage Access Framework); import restores them. |
 | Local files | M3U files can be picked from storage via the add-playlist screen. |
-| Background sync | WorkManager: periodic playlist refresh, periodic EPG sync, one-off refresh from the UI, and a stale-data refresh when the app starts. |
-| Settings | Theme (dark/light/system), hardware decoding, buffer size, audio language, User-Agent, Xtream output format (TS/HLS), refresh interval, EPG days. |
+| Background sync | WorkManager: periodic playlist refresh, periodic EPG sync, one-off refresh from the UI, and a stale-data refresh when the app starts. Conditional GET (`ETag`/`Last-Modified`) skips unchanged playlist files and guides, and automatic syncs can be restricted to Wi-Fi. |
+| Incremental import | A refresh updates channels in place by `uid` and deletes only the ones that disappeared, so 20k-channel panels do not rewrite the whole table (and cached episodes survive). Manual EPG mappings are stored outside the stream row and re-applied after a refresh. |
+| Resume | Movies and episodes save their position every 10 s and resume where the viewer left them; a finished item drops out of the history. |
+| Picture-in-Picture | Phone playback enters PiP with the correct aspect ratio and a smooth source-rect transition; the chrome and controls hide and playback continues. Android 12+ uses auto-enter. |
+| Settings | Theme (dark/light/system), hardware decoding, buffer size, audio language, User-Agent, Xtream output format (TS/HLS), refresh interval, EPG days, Wi-Fi-only sync. |
 | Android TV | Leanback launcher entry plus banner, focus-driven D-pad navigation, navigation rail instead of a bottom bar. |
 
 ## Not in this slice

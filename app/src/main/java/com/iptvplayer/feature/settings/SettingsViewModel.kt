@@ -79,6 +79,8 @@ class SettingsViewModel @Inject constructor(
 
     fun setAutoRefresh(value: Boolean) = update { settingsRepository.setAutoRefresh(value) }
 
+    fun setSyncOnWifiOnly(value: Boolean) = update { settingsRepository.setSyncOnWifiOnly(value) }
+
     fun setRefreshIntervalHours(value: Int) =
         update { settingsRepository.setRefreshIntervalHours(value) }
 

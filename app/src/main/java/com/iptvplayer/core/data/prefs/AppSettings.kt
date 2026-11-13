@@ -30,6 +30,8 @@ data class AppSettings(
     val userAgent: String = "",
     val outputFormat: OutputFormat = OutputFormat.TS,
     val autoRefreshEnabled: Boolean = true,
+    /** Run playlist/EPG syncs only on unmetered networks (Wi-Fi). */
+    val syncOnWifiOnly: Boolean = false,
     val refreshIntervalHours: Int = 6,
     val epgSyncEnabled: Boolean = true,
     /** How many days of guide to keep from each sync. */

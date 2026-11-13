@@ -28,6 +28,7 @@ class SettingsRepository @Inject constructor(
             userAgent = prefs[KEY_USER_AGENT].orEmpty(),
             outputFormat = prefs[KEY_OUTPUT_FORMAT].toOutputFormat(),
             autoRefreshEnabled = prefs[KEY_AUTO_REFRESH] ?: true,
+            syncOnWifiOnly = prefs[KEY_SYNC_WIFI_ONLY] ?: false,
             refreshIntervalHours = (prefs[KEY_REFRESH_HOURS] ?: 6).coerceIn(1, 168),
             epgSyncEnabled = prefs[KEY_EPG_SYNC] ?: true,
             epgDaysToKeep = (prefs[KEY_EPG_DAYS] ?: 3).coerceIn(1, 14),
@@ -56,6 +57,8 @@ class SettingsRepository @Inject constructor(
     suspend fun setOutputFormat(value: OutputFormat) = put(KEY_OUTPUT_FORMAT, value.name)
 
     suspend fun setAutoRefresh(value: Boolean) = put(KEY_AUTO_REFRESH, value)
+
+    suspend fun setSyncOnWifiOnly(value: Boolean) = put(KEY_SYNC_WIFI_ONLY, value)
 
     suspend fun setRefreshIntervalHours(value: Int) = put(KEY_REFRESH_HOURS, value.coerceIn(1, 168))
 
@@ -95,6 +98,7 @@ class SettingsRepository @Inject constructor(
         private val KEY_USER_AGENT = stringPreferencesKey("user_agent")
         private val KEY_OUTPUT_FORMAT = stringPreferencesKey("output_format")
         private val KEY_AUTO_REFRESH = booleanPreferencesKey("auto_refresh")
+        private val KEY_SYNC_WIFI_ONLY = booleanPreferencesKey("sync_wifi_only")
         private val KEY_REFRESH_HOURS = intPreferencesKey("refresh_interval_hours")
         private val KEY_EPG_SYNC = booleanPreferencesKey("epg_sync")
         private val KEY_EPG_DAYS = intPreferencesKey("epg_days_to_keep")

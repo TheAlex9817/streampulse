@@ -102,12 +102,13 @@ class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactor
         // Background refreshes follow the settings, wherever they are changed.
         appScope.launch {
             settings.settings
-                .map { Triple(it.autoRefreshEnabled, it.refreshIntervalHours, it.epgSyncEnabled) }
+                .map { it }
                 .distinctUntilChanged()
-                .collectLatest { (autoRefresh, hours, epgSync) ->
+                .collectLatest { snapshot ->
                     syncScheduler.applySchedule(
-                        refreshIntervalHours = hours,
-                        epgSyncEnabled = autoRefresh && epgSync,
+                        refreshIntervalHours = snapshot.refreshIntervalHours,
+                        epgSyncEnabled = snapshot.autoRefreshEnabled && snapshot.epgSyncEnabled,
+                        syncOnWifiOnly = snapshot.syncOnWifiOnly,
                     )
                 }
         }

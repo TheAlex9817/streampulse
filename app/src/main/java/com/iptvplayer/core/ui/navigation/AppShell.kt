@@ -32,6 +32,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.iptvplayer.R
+import com.iptvplayer.core.pip.LocalIsInPip
 import com.iptvplayer.core.ui.theme.LocalIsTv
 
 /** Above this width the navigation bar becomes a side rail. */
@@ -54,7 +55,9 @@ fun AppShell(modifier: Modifier = Modifier) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val useRail = LocalIsTv.current || LocalConfiguration.current.screenWidthDp >= RAIL_MIN_WIDTH_DP
-    val inPlayer = currentDestination.isPlayer()
+    // In PiP the only thing that should be visible is the video: the rail and
+    // the system bars would eat the tiny window.
+    val inPlayer = currentDestination.isPlayer() || LocalIsInPip.current
 
     val onSelect: (TopLevelDestination) -> Unit = { destination ->
         navController.navigateTopLevel(destination)

@@ -10,11 +10,25 @@ import java.io.InputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** Validators returned by a server, to send back on the next request. */
+data class DownloadMeta(val etag: String?, val lastModified: String?)
+
+/** Result of a conditional download. */
+sealed interface DownloadOutcome<out T> {
+    data class Loaded<T>(val value: T, val meta: DownloadMeta) : DownloadOutcome<T>
+
+    /** The server confirmed the cached copy is still valid (HTTP 304). */
+    data object NotModified : DownloadOutcome<Nothing>
+}
+
 /**
  * Opens remote files (playlists and guides) as streams.
  *
  * Playlists can be tens of megabytes, so they are never buffered: the parser
- * consumes the response body as it arrives.
+ * consumes the response body as it arrives. When the caller has a previous
+ * `ETag`/`Last-Modified`, the request is conditional and a 304 short-circuits
+ * the download, which is what keeps a 15k-channel install from re-downloading
+ * the full catalogue and guide every few hours.
  */
 @Singleton
 class HttpDownloads @Inject constructor(
@@ -24,10 +38,14 @@ class HttpDownloads @Inject constructor(
     suspend fun <T> open(
         url: String,
         referrer: String? = null,
+        etag: String? = null,
+        lastModified: String? = null,
         block: (InputStream) -> T,
-    ): T = withContext(Dispatchers.IO) {
+    ): DownloadOutcome<T> = withContext(Dispatchers.IO) {
         val builder = Request.Builder().url(url).get()
         if (!referrer.isNullOrBlank()) builder.header("Referer", referrer)
+        if (!etag.isNullOrBlank()) builder.header("If-None-Match", etag)
+        if (!lastModified.isNullOrBlank()) builder.header("If-Modified-Since", lastModified)
         val request = try {
             builder.build()
         } catch (e: IllegalArgumentException) {
@@ -35,11 +53,17 @@ class HttpDownloads @Inject constructor(
         }
         try {
             client.newCall(request).execute().use { response ->
+                if (response.code == 304) return@withContext DownloadOutcome.NotModified
                 if (!response.isSuccessful) {
                     throw IOException("The server answered HTTP ${response.code} for $url")
                 }
                 val body = response.body ?: throw IOException("The server returned an empty response")
-                body.byteStream().use { stream -> block(stream) }
+                val meta = DownloadMeta(
+                    etag = response.header("ETag"),
+                    lastModified = response.header("Last-Modified"),
+                )
+                val value = body.byteStream().use { stream -> block(stream) }
+                DownloadOutcome.Loaded(value, meta)
             }
         } catch (e: IOException) {
             throw e

@@ -39,6 +39,12 @@ data class Playlist(
     val createdAt: Long = System.currentTimeMillis(),
     val lastRefreshedAt: Long? = null,
     val lastError: String? = null,
+    /** HTTP validators for the playlist file (M3U), used for conditional GET. */
+    val etag: String? = null,
+    val lastModified: String? = null,
+    /** HTTP validators for the XMLTV guide, used for conditional GET. */
+    val epgEtag: String? = null,
+    val epgLastModified: String? = null,
     /** Cached row counts, refreshed after every import. */
     val liveCount: Int = 0,
     val movieCount: Int = 0,

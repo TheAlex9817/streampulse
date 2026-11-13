@@ -5,10 +5,12 @@ import androidx.room.Room
 import com.iptvplayer.core.data.local.AppDatabase
 import com.iptvplayer.core.data.local.dao.CatalogDao
 import com.iptvplayer.core.data.local.dao.EpgDao
+import com.iptvplayer.core.data.local.dao.EpgOverrideDao
 import com.iptvplayer.core.data.local.dao.FavouriteDao
 import com.iptvplayer.core.data.local.dao.PlaylistDao
 import com.iptvplayer.core.data.local.dao.ProfileDao
 import com.iptvplayer.core.data.local.dao.ReminderDao
+import com.iptvplayer.core.data.local.dao.WatchHistoryDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -24,9 +26,9 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): AppDatabase =
         Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.NAME)
-            // Schema v1: no released version to migrate from yet. Proper
-            // migrations start with the first public release.
-            .fallbackToDestructiveMigration()
+            // A real migration, not a wipe: the user already has a large
+            // catalogue and guide in this database.
+            .addMigrations(AppDatabase.MIGRATION_5_6)
             .build()
 
     @Provides
@@ -46,4 +48,10 @@ object DatabaseModule {
 
     @Provides
     fun provideProfileDao(db: AppDatabase): ProfileDao = db.profileDao()
+
+    @Provides
+    fun provideEpgOverrideDao(db: AppDatabase): EpgOverrideDao = db.epgOverrideDao()
+
+    @Provides
+    fun provideWatchHistoryDao(db: AppDatabase): WatchHistoryDao = db.watchHistoryDao()
 }

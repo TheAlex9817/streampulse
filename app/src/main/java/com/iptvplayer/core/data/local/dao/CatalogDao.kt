@@ -5,6 +5,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.Stream
@@ -190,6 +191,17 @@ interface CatalogDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertStreams(streams: List<Stream>)
+
+    /**
+     * Updates rows in place, keeping their ids and the episodes that hang off
+     * them. A full delete-and-insert on every refresh would cascade-delete the
+     * cached episode lists.
+     */
+    @Update
+    suspend fun updateStreams(streams: List<Stream>)
+
+    @Query("DELETE FROM streams WHERE playlistId = :playlistId AND kind = :kind AND uid IN (:uids)")
+    suspend fun deleteStreamsByUid(playlistId: Long, kind: StreamKind, uids: List<String>)
 
     @Query("DELETE FROM streams WHERE playlistId = :playlistId AND kind = :kind")
     suspend fun deleteStreamsOfKind(playlistId: Long, kind: StreamKind)

@@ -68,4 +68,10 @@ interface PlaylistDao {
 
     @Query("UPDATE playlists SET epgProgramCount = :count WHERE id = :id")
     suspend fun updateEpgCount(id: Long, count: Int)
+
+    @Query("UPDATE playlists SET etag = :etag, lastModified = :lastModified WHERE id = :id")
+    suspend fun updateValidators(id: Long, etag: String?, lastModified: String?)
+
+    @Query("UPDATE playlists SET epgEtag = :etag, epgLastModified = :lastModified WHERE id = :id")
+    suspend fun updateEpgValidators(id: Long, etag: String?, lastModified: String?)
 }

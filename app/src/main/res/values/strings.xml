@@ -96,6 +96,7 @@
     <string name="player_previous_channel">Previous channel</string>
     <string name="player_next_channel">Next channel</string>
     <string name="player_channel_list">Channels</string>
+    <string name="player_pip">Picture in picture</string>
     <string name="player_episode_list">Episodes</string>
     <string name="player_cast">Cast</string>
     <string name="player_aspect_ratio">Aspect ratio: %1$s</string>
@@ -244,6 +245,8 @@
     <string name="settings_output_summary">Applied the next time the playlists are refreshed.</string>
     <string name="settings_sync">Playlists and guide</string>
     <string name="settings_auto_refresh">Refresh playlists automatically</string>
+    <string name="settings_sync_wifi_only">Sync only on Wi-Fi</string>
+    <string name="settings_sync_wifi_only_summary">Automatic playlist and guide syncs wait for an unmetered network</string>
     <string name="settings_refresh_interval">Refresh every</string>
     <string name="settings_interval_hours">%1$d hours</string>
     <string name="settings_epg_sync">Sync the guide automatically</string>
