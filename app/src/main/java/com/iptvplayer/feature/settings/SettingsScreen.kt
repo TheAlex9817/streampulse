@@ -172,6 +172,12 @@ fun SettingsScreen(
                 onCheckedChange = viewModel::setLowLatencyMode,
             )
             SwitchRow(
+                title = stringResource(R.string.settings_floating_sd),
+                summary = stringResource(R.string.settings_floating_sd_summary),
+                checked = settings.floatingSdCap,
+                onCheckedChange = viewModel::setFloatingSdCap,
+            )
+            SwitchRow(
                 title = stringResource(R.string.settings_match_frame_rate),
                 summary = stringResource(R.string.settings_match_frame_rate_summary),
                 checked = settings.matchDisplayFrameRate,

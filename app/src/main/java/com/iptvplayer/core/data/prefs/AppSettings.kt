@@ -49,4 +49,9 @@ data class AppSettings(
     val multiviewLayout: String = "2x2",
     /** Comma-separated stream ids of the last multiview, in tile order. */
     val multiviewChannels: String = "",
+    /**
+     * Cap floating windows to 480p. Off by default: a Shield decodes several
+     * HD windows fine; a weak box can turn it on to save decoders and data.
+     */
+    val floatingSdCap: Boolean = false,
 )

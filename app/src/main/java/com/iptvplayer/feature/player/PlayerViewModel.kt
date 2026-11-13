@@ -9,6 +9,7 @@ import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.model.WatchHistory
 import com.iptvplayer.core.data.prefs.FloatingPrefs
+import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.data.repo.EpgRepository
 import com.iptvplayer.core.data.repo.SeriesRepository
@@ -64,6 +65,7 @@ class PlayerViewModel @Inject constructor(
     private val pipController: PipController,
     private val history: WatchHistoryRepository,
     private val floatingPrefs: FloatingPrefs,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
 
     private val streamRoute: PlayerRoute? = runCatching { savedStateHandle.toRoute<PlayerRoute>() }
@@ -276,8 +278,11 @@ class PlayerViewModel @Inject constructor(
         if (_floating.value.any { it.stream.id == stream.id }) return
         if (_floating.value.size >= MAX_FLOATING) return
         viewModelScope.launch {
+            // Full quality by default: a Shield decodes several HD windows.
+            // The SD cap is opt-in for weak boxes.
+            val sdCap = settings.settings.first().floatingSdCap
             val player = playerFactory.create(enableCast = false)
-            player.setMaxVideoSize(854, 480)
+            if (sdCap) player.setMaxVideoSize(854, 480)
             player.play(stream)
             player.setVolume(0f)
             val slot = FloatingSlot(

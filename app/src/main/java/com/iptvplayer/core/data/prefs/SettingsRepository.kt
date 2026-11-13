@@ -39,6 +39,7 @@ class SettingsRepository @Inject constructor(
             parentalPin = prefs[KEY_PARENTAL_PIN]?.takeIf { it.isNotBlank() },
             multiviewLayout = prefs[KEY_MULTIVIEW_LAYOUT] ?: "2x2",
             multiviewChannels = prefs[KEY_MULTIVIEW_CHANNELS].orEmpty(),
+            floatingSdCap = prefs[KEY_FLOATING_SD_CAP] ?: false,
         )
     }
 
@@ -82,6 +83,8 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setMultiviewChannels(ids: String) = put(KEY_MULTIVIEW_CHANNELS, ids)
 
+    suspend fun setFloatingSdCap(value: Boolean) = put(KEY_FLOATING_SD_CAP, value)
+
     private suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         dataStore.edit { it[key] = value }
     }
@@ -115,5 +118,6 @@ class SettingsRepository @Inject constructor(
         private val KEY_PARENTAL_PIN = stringPreferencesKey("parental_pin")
         private val KEY_MULTIVIEW_LAYOUT = stringPreferencesKey("multiview_layout")
         private val KEY_MULTIVIEW_CHANNELS = stringPreferencesKey("multiview_channels")
+        private val KEY_FLOATING_SD_CAP = booleanPreferencesKey("floating_sd_cap")
     }
 }

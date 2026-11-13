@@ -81,6 +81,8 @@ class SettingsViewModel @Inject constructor(
 
     fun setSyncOnWifiOnly(value: Boolean) = update { settingsRepository.setSyncOnWifiOnly(value) }
 
+    fun setFloatingSdCap(value: Boolean) = update { settingsRepository.setFloatingSdCap(value) }
+
     fun setRefreshIntervalHours(value: Int) =
         update { settingsRepository.setRefreshIntervalHours(value) }
 
