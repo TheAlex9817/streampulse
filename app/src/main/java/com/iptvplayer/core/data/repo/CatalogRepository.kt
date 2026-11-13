@@ -71,6 +71,16 @@ class CatalogRepository @Inject constructor(
 
     suspend fun channel(id: Long): Stream? = db.catalogDao().streamById(id)
 
+    suspend fun search(kind: StreamKind, query: String, limit: Int = 40): List<Stream> =
+        db.catalogDao().searchStreams(kind, query.trim(), limit)
+
+    suspend fun firstStreams(
+        playlistId: Long,
+        kind: StreamKind,
+        categoryId: Long?,
+        limit: Int,
+    ): List<Stream> = db.catalogDao().firstStreams(playlistId, kind, categoryId, limit)
+
     /**
      * Binds a channel to an XMLTV id, or clears the binding.
      *

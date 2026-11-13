@@ -62,6 +62,8 @@ class IptvPlayer(
     private val userAgent: String,
     private val settings: AppSettings,
     private val trustsUnknownCertificates: Boolean = false,
+    /** Multiview does not cast, and four CastPlayers would register four listeners. */
+    private val enableCast: Boolean = true,
 ) {
     private val _state = MutableStateFlow(
         PlayerState(matchDisplayFrameRate = settings.matchDisplayFrameRate),
@@ -168,7 +170,11 @@ class IptvPlayer(
      * The throughput the player measured on the wire. A format does not always
      * carry a bitrate, but the loader always knows how fast the bytes arrive.
      */
-    private val castContext: CastContext? = runCatching { CastContext.getSharedInstance(context) }.getOrNull()
+    private val castContext: CastContext? = if (enableCast) {
+        runCatching { CastContext.getSharedInstance(context) }.getOrNull()
+    } else {
+        null
+    }
     private val castPlayer: CastPlayer? = castContext?.let { CastPlayer(it) }
 
     private val _isCasting = MutableStateFlow(false)
@@ -305,6 +311,12 @@ class IptvPlayer(
     fun togglePlayPause() {
         if (released) return
         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+    }
+
+    /** Multiview uses 0 for the tiles that are not carrying the audio. */
+    fun setVolume(volume: Float) {
+        if (released) return
+        exoPlayer.volume = volume.coerceIn(0f, 1f)
     }
 
     /** Manual retry from the error overlay: replay the source that just failed. */

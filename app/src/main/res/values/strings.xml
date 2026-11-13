@@ -97,6 +97,15 @@
     <string name="player_next_channel">Next channel</string>
     <string name="player_channel_list">Channels</string>
     <string name="player_pip">Picture in picture</string>
+    <string name="multiview_open">Multiview</string>
+    <string name="multiview_title">Multiview</string>
+    <string name="multiview_add">Add channel</string>
+    <string name="multiview_pick">Pick a channel</string>
+    <string name="multiview_search">Search channels…</string>
+    <string name="multiview_audio">Audio</string>
+    <string name="multiview_replace">Change channel</string>
+    <string name="multiview_fullscreen">Full screen</string>
+    <string name="multiview_remove">Remove</string>
     <string name="player_episode_list">Episodes</string>
     <string name="player_cast">Cast</string>
     <string name="player_aspect_ratio">Aspect ratio: %1$s</string>

@@ -56,6 +56,16 @@ data object AddPlaylistRoute
  * zapping stays inside the list they were looking at (`null` means "all channels
  * of the playlist").
  */
+/**
+ * Two to four live channels playing at once. [categoryId] seeds the grid with
+ * the category the viewer was browsing; all of them can be swapped.
+ */
+@Serializable
+data class MultiviewRoute(
+    val playlistId: Long? = null,
+    val categoryId: Long? = null,
+)
+
 @Serializable
 data class PlayerRoute(
     val streamId: Long,

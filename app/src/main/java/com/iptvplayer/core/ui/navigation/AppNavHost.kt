@@ -3,6 +3,7 @@ package com.iptvplayer.core.ui.navigation
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
+import androidx.navigation.toRoute
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -12,6 +13,7 @@ import androidx.navigation.compose.composable
 import com.iptvplayer.feature.guide.GuideScreen
 import com.iptvplayer.feature.live.LiveTvScreen
 import com.iptvplayer.feature.movies.MoviesScreen
+import com.iptvplayer.feature.multiview.MultiviewScreen
 import com.iptvplayer.feature.player.PlayerScreen
 import com.iptvplayer.feature.playlists.AddPlaylistScreen
 import com.iptvplayer.feature.playlists.PlaylistsScreen
@@ -40,7 +42,20 @@ fun AppNavHost(
                 onOpenStream = { stream, categoryId ->
                     navController.navigate(PlayerRoute(stream.id, categoryId))
                 },
+                onOpenMultiview = { playlistId, categoryId ->
+                    navController.navigate(MultiviewRoute(playlistId, categoryId))
+                },
                 onAddPlaylist = { navController.navigate(AddPlaylistRoute) },
+            )
+        }
+
+        composable<MultiviewRoute> { entry ->
+            val route = entry.toRoute<MultiviewRoute>()
+            MultiviewScreen(
+                onFullscreen = { stream ->
+                    navController.navigate(PlayerRoute(stream.id, route.categoryId))
+                },
+                onBack = { navController.popBackStack() },
             )
         }
 

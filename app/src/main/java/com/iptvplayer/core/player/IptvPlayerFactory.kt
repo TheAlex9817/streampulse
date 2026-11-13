@@ -25,7 +25,7 @@ class IptvPlayerFactory @Inject constructor(
     private val certificatePolicy: CertificatePolicy,
 ) {
 
-    suspend fun create(): IptvPlayer {
+    suspend fun create(enableCast: Boolean = true): IptvPlayer {
         val settings = settingsRepository.settings.first()
         return IptvPlayer(
             context = context,
@@ -33,6 +33,7 @@ class IptvPlayerFactory @Inject constructor(
             userAgent = userAgentHolder.effective(),
             settings = settings,
             trustsUnknownCertificates = certificatePolicy.trustsEverything(),
+            enableCast = enableCast,
         )
     }
 }

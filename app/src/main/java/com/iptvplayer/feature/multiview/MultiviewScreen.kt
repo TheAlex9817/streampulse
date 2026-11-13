@@ -1,0 +1,375 @@
+package com.iptvplayer.feature.multiview
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.iptvplayer.R
+import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.pip.LocalIsInPip
+import com.iptvplayer.feature.live.ChannelLogo
+
+/**
+ * A 2x2 mosaic of live channels.
+ *
+ * Android PiP is a single window per app, so the "watch several channels at
+ * once" feature lives here: four independent players, audio from the focused
+ * tile, and only that tile in PiP.
+ */
+@Composable
+fun MultiviewScreen(
+    onFullscreen: (Stream) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: MultiviewViewModel = hiltViewModel(),
+) {
+    val slots by viewModel.slots.collectAsStateWithLifecycle()
+    val active by viewModel.active.collectAsStateWithLifecycle()
+    val inPip = LocalIsInPip.current
+
+    var pickerOpen by remember { mutableStateOf(false) }
+    var pickerTarget by remember { mutableStateOf<Int?>(null) }
+
+    // Only the active tile is visible in PiP: pause the rest so the box does
+    // not decode four videos for a 192 dp window.
+    LaunchedEffect(inPip) { viewModel.setPipMode(inPip) }
+    // Opening one tile full-screen disposes this screen while it stays on the
+    // back stack: stop every decoder and resume them when the viewer returns.
+    LaunchedEffect(Unit) { viewModel.resumeAll() }
+    DisposableEffect(Unit) {
+        onDispose { viewModel.pauseAll() }
+    }
+
+    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+        if (inPip) {
+            slots.getOrNull(active)?.let { slot ->
+                PlayerTile(
+                    slot = slot,
+                    isActive = true,
+                    inPip = true,
+                    onActivate = {},
+                    onRemove = {},
+                    onReplace = {},
+                    onFullscreen = {},
+                )
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.multiview_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (slots.size < MAX_TILES) {
+                        IconButton(
+                            onClick = {
+                                pickerTarget = null
+                                pickerOpen = true
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = stringResource(R.string.multiview_add),
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                }
+                Column(modifier = Modifier.weight(1f).padding(4.dp)) {
+                    repeat(2) { row ->
+                        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            repeat(2) { column ->
+                                val index = row * 2 + column
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .padding(4.dp),
+                                ) {
+                                    val slot = slots.getOrNull(index)
+                                    if (slot != null) {
+                                        PlayerTile(
+                                            slot = slot,
+                                            isActive = index == active,
+                                            inPip = false,
+                                            onActivate = { viewModel.setActive(index) },
+                                            onRemove = { viewModel.remove(index) },
+                                            onReplace = {
+                                                pickerTarget = index
+                                                pickerOpen = true
+                                            },
+                                            onFullscreen = { onFullscreen(slot.stream) },
+                                        )
+                                    } else {
+                                        AddTile(
+                                            modifier = Modifier.fillMaxSize(),
+                                            onClick = {
+                                                pickerTarget = null
+                                                pickerOpen = true
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (pickerOpen) {
+            ChannelPickerDialog(
+                viewModel = viewModel,
+                onDismiss = { pickerOpen = false },
+                onPick = { stream ->
+                    val target = pickerTarget
+                    if (target != null) viewModel.replace(target, stream) else viewModel.add(stream)
+                    pickerOpen = false
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerTile(
+    slot: MultiviewSlot,
+    isActive: Boolean,
+    inPip: Boolean,
+    onActivate: () -> Unit,
+    onRemove: () -> Unit,
+    onReplace: () -> Unit,
+    onFullscreen: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.Black)
+            .clickable(onClick = onActivate),
+    ) {
+        AndroidView(
+            factory = { context ->
+                PlayerView(context).apply {
+                    useController = false
+                    keepScreenOn = true
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                }
+            },
+            update = { view ->
+                view.player = slot.player.activePlayer
+                view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            },
+            onRelease = { view -> view.player = null },
+            modifier = Modifier.fillMaxSize(),
+        )
+        // Name and audio state over a soft scrim, readable on any frame.
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f)),
+                    ),
+                )
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ChannelLogo(
+                url = slot.stream.logoUrl,
+                contentDescription = null,
+                size = 26.dp,
+                name = slot.stream.displayName,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = slot.stream.displayName,
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (isActive) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = stringResource(R.string.multiview_audio),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        if (!inPip) {
+            Row(
+                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                TileAction(Icons.Outlined.SwapHoriz, stringResource(R.string.multiview_replace), onReplace)
+                TileAction(Icons.Outlined.Fullscreen, stringResource(R.string.multiview_fullscreen), onFullscreen)
+                TileAction(Icons.Outlined.Close, stringResource(R.string.multiview_remove), onRemove)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TileAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+private fun AddTile(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Outlined.Add,
+                contentDescription = stringResource(R.string.multiview_add),
+                tint = Color.White.copy(alpha = 0.7f),
+                modifier = Modifier.size(32.dp),
+            )
+            Text(
+                text = stringResource(R.string.multiview_add),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.7f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChannelPickerDialog(
+    viewModel: MultiviewViewModel,
+    onDismiss: () -> Unit,
+    onPick: (Stream) -> Unit,
+) {
+    val query by viewModel.query.collectAsStateWithLifecycle()
+    val results by viewModel.results.collectAsStateWithLifecycle()
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Column(modifier = Modifier.padding(16.dp).fillMaxWidth().heightIn(max = 560.dp)) {
+                Text(
+                    text = stringResource(R.string.multiview_pick),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = viewModel::setQuery,
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.multiview_search)) },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                )
+                LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
+                    items(results, key = { it.id }) { stream ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(stream) }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ChannelLogo(
+                                url = stream.logoUrl,
+                                contentDescription = null,
+                                size = 34.dp,
+                                name = stream.displayName,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = stream.displayName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private const val MAX_TILES = 4

@@ -137,6 +137,18 @@ interface CatalogDao {
     @Query("SELECT * FROM streams WHERE id = :id")
     suspend fun streamById(id: Long): Stream?
 
+    /** One-shot search used by the multiview channel picker. */
+    @Query(
+        """
+        SELECT * FROM streams
+        WHERE kind = :kind
+          AND (:query = '' OR name LIKE '%' || :query || '%')
+        ORDER BY sortIndex ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun searchStreams(kind: StreamKind, query: String, limit: Int): List<Stream>
+
     @Query("UPDATE streams SET epgKey = :epgKey WHERE id = :streamId")
     suspend fun setEpgKey(streamId: Long, epgKey: String?)
 
@@ -148,6 +160,23 @@ interface CatalogDao {
 
     @Query("SELECT * FROM streams WHERE kind = :kind AND playlistId = :playlistId ORDER BY sortIndex ASC")
     suspend fun streamsOfPlaylist(playlistId: Long, kind: StreamKind): List<Stream>
+
+    /** The first rows of a list, used to seed the multiview without loading 20k. */
+    @Query(
+        """
+        SELECT * FROM streams
+        WHERE playlistId = :playlistId AND kind = :kind
+          AND (:categoryId IS NULL OR categoryId = :categoryId)
+        ORDER BY sortIndex ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun firstStreams(
+        playlistId: Long,
+        kind: StreamKind,
+        categoryId: Long?,
+        limit: Int,
+    ): List<Stream>
 
     /**
      * Channel zapping follows the same order the user sees in the list, so

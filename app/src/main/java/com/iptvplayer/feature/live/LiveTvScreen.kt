@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,6 +48,7 @@ import com.iptvplayer.core.ui.theme.LocalIsTv
 @Composable
 fun LiveTvScreen(
     onOpenStream: (Stream, Long?) -> Unit,
+    onOpenMultiview: (Long?, Long?) -> Unit,
     onAddPlaylist: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: LiveTvViewModel = hiltViewModel(),
@@ -115,11 +119,20 @@ fun LiveTvScreen(
             )
             VerticalDivider(modifier = Modifier.fillMaxHeight())
             Column(modifier = Modifier.weight(1f)) {
-                FavouritesFilterChip(
-                    selected = filters.favouritesOnly,
-                    onToggle = viewModel::toggleFavouritesOnly,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    FavouritesFilterChip(
+                        selected = filters.favouritesOnly,
+                        onToggle = viewModel::toggleFavouritesOnly,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    MultiviewButton {
+                        onOpenMultiview(filters.playlistId, filters.categoryId)
+                    }
+                }
                 if (playlists.size > 1) {
                     PlaylistChips(
                         playlists = playlists,
@@ -141,11 +154,20 @@ fun LiveTvScreen(
         }
 
         else -> Column(modifier = modifier.fillMaxSize()) {
-            FavouritesFilterChip(
-                selected = filters.favouritesOnly,
-                onToggle = viewModel::toggleFavouritesOnly,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                FavouritesFilterChip(
+                    selected = filters.favouritesOnly,
+                    onToggle = viewModel::toggleFavouritesOnly,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+                Spacer(Modifier.weight(1f))
+                MultiviewButton {
+                    onOpenMultiview(filters.playlistId, filters.categoryId)
+                }
+            }
             if (playlists.size > 1) {
                 PlaylistChips(
                     playlists = playlists,
@@ -220,3 +242,13 @@ private fun ChannelList(
     }
 }
 
+
+@Composable
+private fun MultiviewButton(onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(
+            imageVector = Icons.Outlined.GridView,
+            contentDescription = stringResource(R.string.multiview_open),
+        )
+    }
+}
