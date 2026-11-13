@@ -2,6 +2,7 @@ package com.iptvplayer.core.ui.navigation
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,9 +56,9 @@ fun AppShell(modifier: Modifier = Modifier) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val useRail = LocalIsTv.current || LocalConfiguration.current.screenWidthDp >= RAIL_MIN_WIDTH_DP
-    // In PiP the only thing that should be visible is the video: the rail and
-    // the system bars would eat the tiny window.
-    val inPlayer = currentDestination.isPlayer() || LocalIsInPip.current
+    // Playback and the multiview own the whole screen; in PiP the rail and the
+    // system bars would eat the tiny window.
+    val chromeHidden = currentDestination.isFullScreen() || LocalIsInPip.current
 
     val onSelect: (TopLevelDestination) -> Unit = { destination ->
         navController.navigateTopLevel(destination)
@@ -66,9 +67,9 @@ fun AppShell(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .fillMaxSize()
-            .then(if (inPlayer) Modifier else Modifier.safeDrawingPadding()),
+            .then(if (chromeHidden) Modifier else Modifier.safeDrawingPadding()),
     ) {
-        if (useRail && !inPlayer) {
+        if (useRail && !chromeHidden) {
             AppNavigationRail(
                 destinations = TopLevelDestination.entries,
                 currentDestination = currentDestination,
@@ -76,7 +77,7 @@ fun AppShell(modifier: Modifier = Modifier) {
             )
         }
         Column(modifier = Modifier.weight(1f)) {
-            if (!useRail && !inPlayer) {
+            if (!useRail && !chromeHidden) {
                 AppTopBar(
                     currentDestination = currentDestination,
                     onSelect = onSelect,
@@ -86,7 +87,7 @@ fun AppShell(modifier: Modifier = Modifier) {
                 navController = navController,
                 modifier = Modifier.weight(1f),
             )
-            if (!useRail && !inPlayer) {
+            if (!useRail && !chromeHidden) {
                 AppNavigationBar(
                     destinations = TopLevelDestination.entries.filter { it.primary },
                     currentDestination = currentDestination,
@@ -144,6 +145,9 @@ private fun AppNavigationRail(
     NavigationRail(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
     ) {
+        // The destinations sit in the middle of the rail: the same breathing
+        // space above and below, instead of a column glued to the top edge.
+        Spacer(Modifier.weight(1f))
         destinations.forEach { destination ->
             val selected = currentDestination.isOn(destination)
             NavigationRailItem(
@@ -171,6 +175,7 @@ private fun AppNavigationRail(
                 ),
             )
         }
+        Spacer(Modifier.weight(1f))
     }
 }
 
@@ -213,3 +218,7 @@ private fun NavDestination?.isOn(destination: TopLevelDestination): Boolean =
 /** Both playback routes take over the screen: live channels and series episodes. */
 private fun NavDestination?.isPlayer(): Boolean =
     this?.hasRoute(PlayerRoute::class) == true || this?.hasRoute(PlayerEpisodeRoute::class) == true
+
+/** The player and the multiview use every pixel; the navigation chrome hides. */
+private fun NavDestination?.isFullScreen(): Boolean =
+    isPlayer() || this?.hasRoute(MultiviewRoute::class) == true

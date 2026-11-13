@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -61,6 +62,7 @@ import androidx.media3.ui.PlayerView
 import com.iptvplayer.R
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.pip.LocalIsInPip
+import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.feature.live.ChannelLogo
 
 /**
@@ -113,7 +115,13 @@ fun MultiviewScreen(
                     modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.tvFocusable(
+                            CircleShape,
+                            borderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.action_back),
@@ -137,6 +145,11 @@ fun MultiviewScreen(
                                     viewModel.setLayout(option)
                                 },
                                 label = { Text(option.label) },
+                                modifier = Modifier.tvFocusable(
+                                    RoundedCornerShape(8.dp),
+                                    scale = 1f,
+                                    borderColor = MaterialTheme.colorScheme.primary,
+                                ),
                             )
                         }
                     }
@@ -250,6 +263,11 @@ private fun PlayerTile(
             .fillMaxSize()
             .clip(RoundedCornerShape(8.dp))
             .background(Color.Black)
+            .tvFocusable(
+                RoundedCornerShape(8.dp),
+                scale = 1f,
+                borderColor = MaterialTheme.colorScheme.primary,
+            )
             .then(
                 if (isActive) {
                     Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
@@ -339,7 +357,13 @@ private fun TileAction(
     description: String,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.tvFocusable(
+            CircleShape,
+            borderColor = MaterialTheme.colorScheme.primary,
+        ),
+    ) {
         Icon(
             imageVector = icon,
             contentDescription = description,
@@ -356,6 +380,11 @@ private fun AddTile(onClick: () -> Unit) {
             .fillMaxSize()
             .clip(RoundedCornerShape(8.dp))
             .background(Color.White.copy(alpha = 0.06f))
+            .tvFocusable(
+                RoundedCornerShape(8.dp),
+                scale = 1f,
+                borderColor = MaterialTheme.colorScheme.primary,
+            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
