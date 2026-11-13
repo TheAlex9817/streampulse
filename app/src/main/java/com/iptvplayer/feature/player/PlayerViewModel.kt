@@ -8,6 +8,7 @@ import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.model.WatchHistory
+import com.iptvplayer.core.data.prefs.FloatingPrefs
 import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.data.repo.EpgRepository
 import com.iptvplayer.core.data.repo.SeriesRepository
@@ -22,10 +23,13 @@ import com.iptvplayer.core.ui.navigation.PlayerEpisodeRoute
 import com.iptvplayer.core.ui.navigation.PlayerRoute
 import com.iptvplayer.core.work.RecordingManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -40,6 +44,15 @@ import javax.inject.Inject
  * feel instant and must not push a new entry on the back stack. The same applies
  * to series: the queue becomes the episode list of the series being watched.
  */
+/** A small player floating over the main one. */
+data class FloatingSlot(
+    val stream: Stream,
+    val player: IptvPlayer,
+    val corner: Int,
+    val widthFraction: Float,
+)
+
+@OptIn(FlowPreview::class)
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
@@ -50,6 +63,7 @@ class PlayerViewModel @Inject constructor(
     private val playerFactory: IptvPlayerFactory,
     private val pipController: PipController,
     private val history: WatchHistoryRepository,
+    private val floatingPrefs: FloatingPrefs,
 ) : ViewModel() {
 
     private val streamRoute: PlayerRoute? = runCatching { savedStateHandle.toRoute<PlayerRoute>() }
@@ -168,7 +182,26 @@ class PlayerViewModel @Inject constructor(
     /** Playback state consumed by the activity to build PiP params. */
     val pipState = pipController.state
 
+    private val _floating = MutableStateFlow<List<FloatingSlot>>(emptyList())
+    val floating: StateFlow<List<FloatingSlot>> = _floating.asStateFlow()
+
+    private val _pickerQuery = MutableStateFlow("")
+    val pickerQuery: StateFlow<String> = _pickerQuery.asStateFlow()
+
+    private val _pickerResults = MutableStateFlow<List<Stream>>(emptyList())
+    val pickerResults: StateFlow<List<Stream>> = _pickerResults.asStateFlow()
+
+    private var pickerJob: Job? = null
+
     init {
+        pickerJob = viewModelScope.launch {
+            _pickerQuery
+                .debounce(250)
+                .distinctUntilChanged()
+                .collect { text ->
+                    _pickerResults.value = catalog.search(StreamKind.LIVE, text, PICKER_LIMIT)
+                }
+        }
         // Keep the PiP params in sync with the video, not with the route: a
         // channel can change while the activity is already in PiP.
         viewModelScope.launch {
@@ -230,6 +263,79 @@ class PlayerViewModel @Inject constructor(
         _player.value?.activePlayer?.pause()
     }
 
+    fun setPickerQuery(value: String) {
+        _pickerQuery.value = value
+    }
+
+    /**
+     * Adds a floating window over the full-screen player. The floating player
+     * is capped at 480p and muted: the main channel keeps the audio.
+     */
+    fun addFloating(stream: Stream) {
+        if (_stream.value?.id == stream.id) return
+        if (_floating.value.any { it.stream.id == stream.id }) return
+        if (_floating.value.size >= MAX_FLOATING) return
+        viewModelScope.launch {
+            val player = playerFactory.create(enableCast = false)
+            player.setMaxVideoSize(854, 480)
+            player.play(stream)
+            player.setVolume(0f)
+            val slot = FloatingSlot(
+                stream = stream,
+                player = player,
+                corner = floatingPrefs.corner(stream.uid),
+                widthFraction = floatingPrefs.widthFraction(stream.uid),
+            )
+            _floating.value = _floating.value + slot
+        }
+    }
+
+    fun removeFloating(index: Int) {
+        val current = _floating.value.toMutableList()
+        if (index !in current.indices) return
+        current.removeAt(index).player.release()
+        _floating.value = current
+    }
+
+    /** The floating channel becomes the main one; the old main drops to a window. */
+    fun promoteFloating(index: Int) {
+        val slot = _floating.value.getOrNull(index) ?: return
+        val oldMain = _stream.value
+        val current = _floating.value.toMutableList()
+        current.removeAt(index).player.release()
+        _floating.value = current
+        viewModelScope.launch { switchTo(slot.stream) }
+        if (oldMain != null && oldMain.id != slot.stream.id) addFloating(oldMain)
+    }
+
+    fun setFloatingCorner(index: Int, corner: Int) {
+        updateFloating(index) { it.copy(corner = corner.coerceIn(0, 3)) }
+        _floating.value.getOrNull(index)?.let {
+            floatingPrefs.setCorner(it.stream.uid, it.corner)
+        }
+    }
+
+    fun setFloatingSize(index: Int, fraction: Float) {
+        val clamped = fraction.coerceIn(FloatingPrefs.MIN_FRACTION, FloatingPrefs.MAX_FRACTION)
+        updateFloating(index) { it.copy(widthFraction = clamped) }
+        _floating.value.getOrNull(index)?.let {
+            floatingPrefs.setWidthFraction(it.stream.uid, it.widthFraction)
+        }
+    }
+
+    fun setFloatingPaused(paused: Boolean) {
+        _floating.value.forEach { slot ->
+            if (paused) slot.player.activePlayer.pause() else slot.player.activePlayer.play()
+        }
+    }
+
+    private fun updateFloating(index: Int, transform: (FloatingSlot) -> FloatingSlot) {
+        val current = _floating.value.toMutableList()
+        if (index !in current.indices) return
+        current[index] = transform(current[index])
+        _floating.value = current
+    }
+
     fun retry() {
         _player.value?.retry()
     }
@@ -257,6 +363,8 @@ class PlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         pipController.clearPlayback()
+        _floating.value.forEach { it.player.release() }
+        _floating.value = emptyList()
         playbackJob?.cancel()
         positionJob?.cancel()
         epgJob?.cancel()
@@ -378,5 +486,11 @@ class PlayerViewModel @Inject constructor(
             }
         }
         created
+    }
+
+    private companion object {
+        /** Main + three floating windows is the practical decoder budget. */
+        const val MAX_FLOATING = 3
+        const val PICKER_LIMIT = 40
     }
 }

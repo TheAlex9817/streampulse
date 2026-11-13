@@ -108,6 +108,15 @@
     <string name="multiview_remove">Remove</string>
     <string name="multiview_swap">Swap with another tile</string>
     <string name="multiview_swap_hint">Select another tile to swap it with this one</string>
+    <string name="multiview_options">Window options</string>
+    <string name="multiview_make_main">Make main</string>
+    <string name="multiview_size">Size</string>
+    <string name="multiview_corner">Corner</string>
+    <string name="multiview_corner_tl">Top left</string>
+    <string name="multiview_corner_tr">Top right</string>
+    <string name="multiview_corner_bl">Bottom left</string>
+    <string name="multiview_corner_br">Bottom right</string>
+    <string name="player_floating">Floating window</string>
     <string name="player_episode_list">Episodes</string>
     <string name="player_cast">Cast</string>
     <string name="player_aspect_ratio">Aspect ratio: %1$s</string>

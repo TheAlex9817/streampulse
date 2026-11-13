@@ -319,6 +319,18 @@ class IptvPlayer(
         exoPlayer.volume = volume.coerceIn(0f, 1f)
     }
 
+    /**
+     * Caps the video track used by a floating window. Four 1080p decoders do
+     * not fit in most boxes; the small windows only need 480p.
+     */
+    fun setMaxVideoSize(width: Int, height: Int) {
+        if (released) return
+        val parameters = trackSelector.parameters.buildUpon()
+            .setMaxVideoSize(width, height)
+            .build()
+        trackSelector.parameters = parameters
+    }
+
     /** Manual retry from the error overlay: replay the source that just failed. */
     fun retry() {
         if (released || current == null) return

@@ -47,6 +47,7 @@ import androidx.mediarouter.media.MediaRouteSelector
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.PictureInPicture
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -183,7 +184,13 @@ fun PlayerScreen(
     val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
     val position by viewModel.position.collectAsStateWithLifecycle()
     val bufferedPosition by viewModel.bufferedPosition.collectAsStateWithLifecycle()
+    val floating by viewModel.floating.collectAsStateWithLifecycle()
+    val pickerQuery by viewModel.pickerQuery.collectAsStateWithLifecycle()
+    val pickerResults by viewModel.pickerResults.collectAsStateWithLifecycle()
 
+    LaunchedEffect(inPip) { viewModel.setFloatingPaused(inPip) }
+
+    var floatingPickerOpen by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var channelListOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
@@ -396,6 +403,18 @@ fun PlayerScreen(
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         }
 
+        // Floating channels over the main video. Hidden in PiP, where only the
+        // main player is visible.
+        if (!inPip && floating.isNotEmpty()) {
+            FloatingWindowLayer(
+                slots = floating,
+                onPromote = viewModel::promoteFloating,
+                onClose = viewModel::removeFloating,
+                onSize = viewModel::setFloatingSize,
+                onCorner = viewModel::setFloatingCorner,
+            )
+        }
+
         AnimatedVisibility(
             visible = !inPip && !failed && (controlsVisible || !playing),
             enter = fadeIn(),
@@ -433,6 +452,7 @@ fun PlayerScreen(
                 onEnterPip = {
                     (context as? com.iptvplayer.MainActivity)?.enterPip()
                 },
+                onAddFloating = { floatingPickerOpen = true },
             )
         }
 
@@ -474,6 +494,19 @@ fun PlayerScreen(
                 onDismiss = { channelListOpen = false },
             )
         }
+
+        if (floatingPickerOpen) {
+            FloatingPickerDialog(
+                query = pickerQuery,
+                results = pickerResults,
+                onQueryChange = viewModel::setPickerQuery,
+                onPick = { picked ->
+                    viewModel.addFloating(picked)
+                    floatingPickerOpen = false
+                },
+                onDismiss = { floatingPickerOpen = false },
+            )
+        }
     }
 }
 
@@ -502,6 +535,7 @@ private fun PlayerOverlay(
     onAspectRatio: () -> Unit,
     onInfo: () -> Unit,
     onEnterPip: () -> Unit,
+    onAddFloating: () -> Unit,
 ) {
     // The overlay asks for focus itself: a request from the parent can land
     // before the button is attached, and it would be dropped silently.
@@ -617,6 +651,19 @@ private fun PlayerOverlay(
                         Icon(
                             imageVector = Icons.Outlined.Cast,
                             contentDescription = "Enviar a TV",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    IconButton(
+                        onClick = onAddFloating,
+                        modifier = Modifier.tvFocusable(
+                            androidx.compose.foundation.shape.CircleShape,
+                            borderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PictureInPictureAlt,
+                            contentDescription = stringResource(R.string.player_floating),
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
