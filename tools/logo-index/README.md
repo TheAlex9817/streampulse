@@ -28,3 +28,10 @@ The iptv-org dataset has no artwork for the main Movistar LaLiga multiplexes
 Wikimedia logo for `M+ LaLiga`, `M+ LaLiga 2..7` and the main Movistar sports
 channels. Those rows are the `curated` dict in `generate.py`; remove them only if
 the upstream dataset starts publishing the same logos.
+
+Real lists mix several shapes: `|ES| M+ LaLiga`, `CINE HD | SHOWTIME`,
+`URUGUAY HD | VTV` and `TIGO SPORTS | BOLIVIA`. The lookup tries the full name,
+the first segment and the last segment, reads the country from either edge, and
+drops a trailing country word (`FOX SPORTS 2 ARGENTINA` → `fox sports 2`).
+Known dead Imgur URLs (they answer 200 with `removed.png`, so Coil cannot detect
+them) are filtered out at build time.

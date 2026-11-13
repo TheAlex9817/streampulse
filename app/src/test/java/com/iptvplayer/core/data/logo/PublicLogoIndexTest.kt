@@ -39,6 +39,17 @@ class PublicLogoIndexTest {
     }
 
     @Test
+    fun `reads the country from a prefix segment`() {
+        assertEquals("uy", PublicLogoIndex.countryOf("URUGUAY HD | VTV"))
+        assertEquals("bo", PublicLogoIndex.countryOf("TIGO SPORTS | BOLIVIA"))
+    }
+
+    @Test
+    fun `adds the channel segment as a variant`() {
+        assertTrue("showtime" in PublicLogoIndex.variants("CINE HD | SHOWTIME"))
+    }
+
+    @Test
     fun `resolves a Spanish channel from the shipped asset`() {
         val file = listOf(
             File("src/main/assets/public_channel_logos.tsv"),

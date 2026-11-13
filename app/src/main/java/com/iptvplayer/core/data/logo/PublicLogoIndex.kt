@@ -81,7 +81,9 @@ object PublicLogoIndex {
             }
         }
         for (v in variants) {
-            if (v.replace(" ", "").length >= 5 && v.split(' ').size >= 2) {
+            val specific = (v.split(' ').size >= 2 && v.replace(" ", "").length >= 5) ||
+                (v.split(' ').size == 1 && v.length >= 6)
+            if (specific) {
                 global[v]?.let { return it }
             }
         }
@@ -99,6 +101,24 @@ object PublicLogoIndex {
     private val brackets = Regex("""\([^)]*\)|\[[^\]]*]""")
     private val standaloneM = Regex("""\bm\b""")
     private val nonAlnum = Regex("""[^a-z0-9]+""")
+    private val prefixQuality = Regex("""\b(hd|fhd|uhd|sd|local)\b""")
+
+    /** Country words the provider puts before a `|` (same list as the generator). */
+    private val countryNames = mapOf(
+        "uruguay" to "uy", "chile" to "cl", "argentina" to "ar", "mexico" to "mx",
+        "colombia" to "co", "peru" to "pe", "bolivia" to "bo", "ecuador" to "ec",
+        "venezuela" to "ve", "paraguay" to "py", "panama" to "pa", "costa rica" to "cr",
+        "guatemala" to "gt", "honduras" to "hn", "el salvador" to "sv", "nicaragua" to "ni",
+        "cuba" to "cu", "puerto rico" to "pr", "republica dominicana" to "do",
+        "republica domin" to "do", "espana" to "es", "brasil" to "br", "usa" to "us",
+        "us" to "us", "canada" to "ca", "uk" to "uk", "france" to "fr", "italia" to "it",
+        "germany" to "de", "portugal" to "pt", "netherlands" to "nl", "belgium" to "be",
+        "australia" to "au", "au" to "au", "japan" to "jp", "china" to "cn", "india" to "in",
+        "saudi arabia" to "sa", "sa" to "sa", "egypt" to "eg", "eg" to "eg", "iraq" to "iq",
+        "iq" to "iq", "iran" to "ir", "israel" to "il", "lebanon" to "lb", "lb" to "lb",
+        "algeria" to "dz", "dz" to "dz", "syria" to "sy", "sy" to "sy", "yemen" to "ye",
+        "ye" to "ye", "morocco" to "ma", "tunisia" to "tn", "zimbabwe" to "zw",
+    )
 
     internal fun normalize(name: String): String {
         var s = stripAccents(name).lowercase()
@@ -115,14 +135,46 @@ object PublicLogoIndex {
     }
 
     internal fun variants(name: String): List<String> {
-        val base = normalize(name)
-        if (base.isBlank()) return emptyList()
-        val compact = base.replace(" ", "")
-        return if (compact == base) listOf(base) else listOf(base, compact)
+        val keys = linkedSetOf(normalize(name))
+        val parts = name.split('|').map { it.trim() }.filter { it.isNotBlank() }
+        if (parts.isNotEmpty()) {
+            keys.add(normalize(parts.first()))
+            keys.add(normalize(parts.last()))
+        }
+        for (key in keys.toList()) {
+            dropTrailingCountry(key)?.let { keys.add(it) }
+        }
+        val out = LinkedHashSet<String>()
+        for (key in keys) {
+            if (key.isBlank()) continue
+            out.add(key)
+            out.add(key.replace(" ", ""))
+        }
+        return out.toList()
     }
 
-    internal fun countryOf(name: String): String? =
-        countryPrefix.find(name)?.groupValues?.getOrNull(1)?.lowercase()
+    private fun dropTrailingCountry(key: String): String? {
+        val tokens = key.split(' ')
+        val last = tokens.lastOrNull()
+        if (tokens.size > 1 && last != null && last.length > 2 && last in countryNames) {
+            return tokens.dropLast(1).joinToString(" ")
+        }
+        return null
+    }
+
+    internal fun countryOf(name: String): String? {
+        countryPrefix.find(name)?.groupValues?.getOrNull(1)?.let { return it.lowercase() }
+        val parts = name.split('|').map { it.trim() }.filter { it.isNotBlank() }
+        val candidates = listOfNotNull(parts.firstOrNull(), parts.lastOrNull())
+        for (part in candidates) {
+            val cleaned = stripAccents(part).lowercase()
+                .let { prefixQuality.replace(it, " ") }
+                .trim()
+                .replace(Regex("""\s+"""), " ")
+            countryNames[cleaned]?.let { return it }
+        }
+        return null
+    }
 
     private fun stripAccents(value: String): String =
         Normalizer.normalize(value, Normalizer.Form.NFD).replace(Regex("""\p{Mn}+"""), "")
