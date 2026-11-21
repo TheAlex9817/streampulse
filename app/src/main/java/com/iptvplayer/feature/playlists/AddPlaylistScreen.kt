@@ -33,8 +33,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.Alignment
@@ -66,6 +69,15 @@ fun AddPlaylistScreen(
     viewModel: AddPlaylistViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val focusManager = LocalFocusManager.current
+    var fieldFocused by remember { mutableStateOf(false) }
+
+    // With a field focused (and the IME already dismissed), Back must clear the
+    // focus instead of popping the screen and losing the form.
+    BackHandler(enabled = fieldFocused) {
+        focusManager.clearFocus()
+        fieldFocused = false
+    }
 
     val summary = state.imported
     if (summary != null) {
@@ -112,6 +124,7 @@ fun AddPlaylistScreen(
             supportingText = state.detected?.let { type ->
                 { Text(stringResource(type.detectedLabelRes())) }
             },
+            onFocusChanged = { fieldFocused = it },
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -128,6 +141,7 @@ fun AddPlaylistScreen(
             value = state.name,
             onValueChange = viewModel::onNameChange,
             label = stringResource(R.string.add_playlist_name),
+            onFocusChanged = { fieldFocused = it },
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -139,6 +153,7 @@ fun AddPlaylistScreen(
                     if (state.detected == PlaylistType.STALKER) R.string.add_playlist_mac
                     else R.string.add_playlist_username,
                 ),
+                onFocusChanged = { fieldFocused = it },
                 modifier = Modifier.weight(1f),
             )
             if (state.detected != PlaylistType.STALKER) {
@@ -148,6 +163,7 @@ fun AddPlaylistScreen(
                     label = stringResource(R.string.add_playlist_password),
                     keyboardType = KeyboardType.Password,
                     visualTransformation = PasswordVisualTransformation(),
+                    onFocusChanged = { fieldFocused = it },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -158,6 +174,7 @@ fun AddPlaylistScreen(
             onValueChange = viewModel::onEpgUrlChange,
             label = stringResource(R.string.add_playlist_epg_url),
             keyboardType = KeyboardType.Uri,
+            onFocusChanged = { fieldFocused = it },
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -166,6 +183,7 @@ fun AddPlaylistScreen(
             onValueChange = viewModel::onUserAgentChange,
             label = stringResource(R.string.add_playlist_user_agent),
             imeAction = ImeAction.Done,
+            onFocusChanged = { fieldFocused = it },
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -232,6 +250,7 @@ private fun PlaylistField(
     imeAction: ImeAction = ImeAction.Next,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     supportingText: (@Composable () -> Unit)? = null,
+    onFocusChanged: (Boolean) -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     OutlinedTextField(
@@ -246,7 +265,7 @@ private fun PlaylistField(
             onDone = { focusManager.clearFocus() },
         ),
         visualTransformation = visualTransformation,
-        modifier = modifier.bringIntoViewOnFocus(),
+        modifier = modifier.bringIntoViewOnFocus(onFocusChanged),
     )
 }
 
@@ -256,12 +275,13 @@ private fun PlaylistField(
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Modifier.bringIntoViewOnFocus(): Modifier {
+private fun Modifier.bringIntoViewOnFocus(onFocusChanged: (Boolean) -> Unit = {}): Modifier {
     val requester = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
     return this
         .bringIntoViewRequester(requester)
         .onFocusChanged { focusState ->
+            onFocusChanged(focusState.isFocused)
             if (focusState.isFocused) {
                 scope.launch { requester.bringIntoView() }
             }

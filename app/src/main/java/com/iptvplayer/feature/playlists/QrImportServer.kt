@@ -158,7 +158,7 @@ class QrImportServer @Inject constructor() {
                     "OK",
                     "<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>" +
                         "<body style='font-family:system-ui;background:#0b0d12;color:#fff;padding:32px'>" +
-                        "<h1>Received</h1><p>The TV has the playlist. You can close this page.</p></body>",
+                        "<h1>Received</h1><p>The TV is adding the playlist now. You can close this page.</p></body>",
                 )
             }
             else -> respond(socket, 405, "Method not allowed", "<h1>Method not allowed</h1>")

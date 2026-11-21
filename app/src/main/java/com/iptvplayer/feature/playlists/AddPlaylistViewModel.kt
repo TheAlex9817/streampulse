@@ -71,20 +71,7 @@ class AddPlaylistViewModel @Inject constructor(
      * provider URL with a TV remote is the real problem this solves.
      */
     fun startQrImport() {
-        val session = qrServer.start { remote ->
-            update {
-                it.copy(
-                    url = remote.url,
-                    name = remote.name.ifBlank { it.name },
-                    username = remote.username.ifBlank { it.username },
-                    password = remote.password.ifBlank { it.password },
-                    epgUrl = remote.epgUrl.ifBlank { it.epgUrl },
-                    userAgent = remote.userAgent.ifBlank { it.userAgent },
-                    qrUrl = null,
-                    qrError = null,
-                )
-            }
-        }
+        val session = qrServer.start { remote -> saveReceived(remote) }
         if (session == null) {
             _state.update {
                 it.copy(
@@ -110,22 +97,61 @@ class AddPlaylistViewModel @Inject constructor(
     fun save() {
         val current = _state.value
         if (current.importing || current.url.isBlank()) return
+        import(
+            PlaylistDraft(
+                name = current.name,
+                type = current.detected ?: PlaylistType.M3U,
+                url = current.url,
+                username = current.username.takeIf { it.isNotBlank() },
+                password = current.password.takeIf { it.isNotBlank() },
+                epgUrl = current.epgUrl.takeIf { it.isNotBlank() },
+                userAgent = current.userAgent.takeIf { it.isNotBlank() },
+                autoRefresh = current.autoRefresh,
+            ),
+        )
+    }
+
+    /**
+     * The phone already sent the configuration: add it right away instead of
+     * parking the values in the form for the viewer to confirm on the TV.
+     */
+    private fun saveReceived(remote: RemotePlaylist) {
+        val url = remote.url.trim()
+        if (url.isEmpty()) return
+        val username = remote.username.trim().takeIf { it.isNotBlank() }
+        val password = remote.password.takeIf { it.isNotBlank() }
+        val detected = playlists.detect(url, username, password)?.type
+        update {
+            it.copy(
+                url = url,
+                name = remote.name.ifBlank { it.name },
+                username = remote.username.ifBlank { it.username },
+                password = remote.password.ifBlank { it.password },
+                epgUrl = remote.epgUrl.ifBlank { it.epgUrl },
+                userAgent = remote.userAgent.ifBlank { it.userAgent },
+                qrUrl = null,
+                qrError = null,
+            )
+        }
+        import(
+            PlaylistDraft(
+                name = remote.name,
+                type = detected ?: PlaylistType.M3U,
+                url = url,
+                username = username,
+                password = password,
+                epgUrl = remote.epgUrl.takeIf { it.isNotBlank() },
+                userAgent = remote.userAgent.takeIf { it.isNotBlank() },
+                autoRefresh = true,
+            ),
+        )
+    }
+
+    private fun import(draft: PlaylistDraft) {
+        if (_state.value.importing) return
         viewModelScope.launch {
             _state.update { it.copy(importing = true, error = null) }
-            runCatching {
-                playlists.addAndImport(
-                    PlaylistDraft(
-                        name = current.name,
-                        type = current.detected ?: PlaylistType.M3U,
-                        url = current.url,
-                        username = current.username.takeIf { it.isNotBlank() },
-                        password = current.password.takeIf { it.isNotBlank() },
-                        epgUrl = current.epgUrl.takeIf { it.isNotBlank() },
-                        userAgent = current.userAgent.takeIf { it.isNotBlank() },
-                        autoRefresh = current.autoRefresh,
-                    ),
-                )
-            }
+            runCatching { playlists.addAndImport(draft) }
                 .onSuccess { id ->
                     val playlist = playlists.playlist(id)
                     settings.setLastPlaylist(id)

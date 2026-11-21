@@ -30,7 +30,7 @@ XMLTV address field.
 | Area | Behaviour |
 |------|-----------|
 | Playlists | M3U link and Xtream Codes, auto-detected from the URL. Enable/disable, refresh, delete, per-playlist EPG URL and User-Agent. A failed import no longer leaves an empty playlist behind. |
-| Add playlist from phone | On TV, “Send from phone (QR)” starts a one-shot LAN server and shows a QR. The phone opens a small form, submits the URL/credentials and the TV fills the fields. The server stops after one POST or five minutes and only answers its random path token. |
+| Add playlist from phone | On TV, “Send from phone (QR)” starts a one-shot LAN server and shows a QR. The phone opens a small form, submits the URL/credentials and the TV adds and imports the playlist automatically. The server stops after one POST or five minutes and only answers its random path token. |
 | Live TV | Paged channel list (phone: filter chips, TV: category rail), per-playlist filter, now/next programme on every row, empty states that tell "still loading" from "nothing imported". |
 | Movies | Poster grid with category and playlist filters, same browsing behaviour as the channel list. Plays in the player with prev/next across the movie list. |
 | Series | Poster grid, then a detail screen with seasons and episodes. Episodes are fetched lazily from the provider the first time a series is opened and cached, so importing a 5k-series playlist does not mean thousands of requests. Flat M3U series (a single stream) degrade to a play action instead of pretending to have episodes. |

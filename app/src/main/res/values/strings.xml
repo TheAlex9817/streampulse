@@ -221,10 +221,10 @@
         <item quantity="one">%1$d series</item>
         <item quantity="other">%1$d series</item>
     </plurals>
-    <string name="add_playlist_hint">Paste the link your provider gave you: an M3U file or a portal address with your username and password.</string>
+    <string name="add_playlist_hint">Paste the link your provider gave you: an M3U file or a portal address with your username and password. On a TV, “Send from phone” is faster.</string>
     <string name="add_playlist_qr">Send from phone (QR)</string>
-    <string name="add_playlist_qr_title">Scan to send from your phone</string>
-    <string name="add_playlist_qr_hint">Open the camera on your phone and scan this code. The TV and the phone must be on the same Wi-Fi or Ethernet. Use it only on your home network.</string>
+    <string name="add_playlist_qr_title">Scan to add the playlist from your phone</string>
+    <string name="add_playlist_qr_hint">Scan and send: the TV adds the playlist automatically, no typing on the remote. The TV and the phone must be on the same Wi-Fi or Ethernet. Use it only on your home network.</string>
     <string name="add_playlist_pick_file">Or pick an M3U file from storage</string>
 
     <!-- Settings -->
