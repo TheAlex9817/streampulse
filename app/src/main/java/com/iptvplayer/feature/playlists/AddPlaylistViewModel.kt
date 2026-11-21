@@ -29,6 +29,9 @@ data class AddPlaylistUiState(
     /** Set once the import succeeded; the screen switches to its confirmation view. */
     val imported: ImportSummary? = null,
     val error: String? = null,
+    /** LAN URL to encode in the QR while the phone handoff is listening. */
+    val qrUrl: String? = null,
+    val qrError: String? = null,
 )
 
 /** What one import brought in, shown on the confirmation panel. */
@@ -43,6 +46,7 @@ class AddPlaylistViewModel @Inject constructor(
     private val playlists: PlaylistRepository,
     private val settings: SettingsRepository,
     private val syncScheduler: SyncScheduler,
+    private val qrServer: QrImportServer,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(AddPlaylistUiState())
@@ -61,6 +65,47 @@ class AddPlaylistViewModel @Inject constructor(
     fun onUserAgentChange(value: String) = update { it.copy(userAgent = value) }
 
     fun onAutoRefreshChange(value: Boolean) = update { it.copy(autoRefresh = value) }
+
+    /**
+     * Opens a one-shot LAN server and shows its URL as a QR. Typing a long
+     * provider URL with a TV remote is the real problem this solves.
+     */
+    fun startQrImport() {
+        val session = qrServer.start { remote ->
+            update {
+                it.copy(
+                    url = remote.url,
+                    name = remote.name.ifBlank { it.name },
+                    username = remote.username.ifBlank { it.username },
+                    password = remote.password.ifBlank { it.password },
+                    epgUrl = remote.epgUrl.ifBlank { it.epgUrl },
+                    userAgent = remote.userAgent.ifBlank { it.userAgent },
+                    qrUrl = null,
+                    qrError = null,
+                )
+            }
+        }
+        if (session == null) {
+            _state.update {
+                it.copy(
+                    qrUrl = null,
+                    qrError = "Could not find the TV on the local network. Use the same Wi-Fi or Ethernet.",
+                )
+            }
+        } else {
+            _state.update { it.copy(qrUrl = session.url, qrError = null) }
+        }
+    }
+
+    fun stopQrImport() {
+        qrServer.stop()
+        _state.update { it.copy(qrUrl = null, qrError = null) }
+    }
+
+    override fun onCleared() {
+        qrServer.stop()
+        super.onCleared()
+    }
 
     fun save() {
         val current = _state.value

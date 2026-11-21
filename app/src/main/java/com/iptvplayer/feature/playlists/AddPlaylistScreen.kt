@@ -1,5 +1,8 @@
 package com.iptvplayer.feature.playlists
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,27 +12,48 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.launch
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iptvplayer.R
@@ -71,15 +95,23 @@ fun AddPlaylistScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        OutlinedTextField(
+        OutlinedButton(
+            onClick = viewModel::startQrImport,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(imageVector = Icons.Outlined.QrCode2, contentDescription = null)
+            Spacer(Modifier.size(8.dp))
+            Text(stringResource(R.string.add_playlist_qr))
+        }
+
+        PlaylistField(
             value = state.url,
             onValueChange = viewModel::onUrlChange,
-            singleLine = true,
-            label = { Text(stringResource(R.string.add_playlist_url)) },
+            label = stringResource(R.string.add_playlist_url),
+            keyboardType = KeyboardType.Uri,
             supportingText = state.detected?.let { type ->
                 { Text(stringResource(type.detectedLabelRes())) }
             },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -92,56 +124,48 @@ fun AddPlaylistScreen(
             Text(stringResource(R.string.add_playlist_pick_file))
         }
 
-        OutlinedTextField(
+        PlaylistField(
             value = state.name,
             onValueChange = viewModel::onNameChange,
-            singleLine = true,
-            label = { Text(stringResource(R.string.add_playlist_name)) },
+            label = stringResource(R.string.add_playlist_name),
             modifier = Modifier.fillMaxWidth(),
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(
+            PlaylistField(
                 value = state.username,
                 onValueChange = viewModel::onUsernameChange,
-                singleLine = true,
-                label = {
-                    Text(
-                        stringResource(
-                            if (state.detected == PlaylistType.STALKER) R.string.add_playlist_mac
-                            else R.string.add_playlist_username
-                        ),
-                    )
-                },
+                label = stringResource(
+                    if (state.detected == PlaylistType.STALKER) R.string.add_playlist_mac
+                    else R.string.add_playlist_username,
+                ),
                 modifier = Modifier.weight(1f),
             )
             if (state.detected != PlaylistType.STALKER) {
-                OutlinedTextField(
+                PlaylistField(
                     value = state.password,
                     onValueChange = viewModel::onPasswordChange,
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.add_playlist_password)) },
+                    label = stringResource(R.string.add_playlist_password),
+                    keyboardType = KeyboardType.Password,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.weight(1f),
                 )
             }
         }
 
-        OutlinedTextField(
+        PlaylistField(
             value = state.epgUrl,
             onValueChange = viewModel::onEpgUrlChange,
-            singleLine = true,
-            label = { Text(stringResource(R.string.add_playlist_epg_url)) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            label = stringResource(R.string.add_playlist_epg_url),
+            keyboardType = KeyboardType.Uri,
             modifier = Modifier.fillMaxWidth(),
         )
 
-        OutlinedTextField(
+        PlaylistField(
             value = state.userAgent,
             onValueChange = viewModel::onUserAgentChange,
-            singleLine = true,
-            label = { Text(stringResource(R.string.add_playlist_user_agent)) },
+            label = stringResource(R.string.add_playlist_user_agent),
+            imeAction = ImeAction.Done,
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -189,6 +213,141 @@ fun AddPlaylistScreen(
 
         Spacer(Modifier.height(24.dp))
     }
+
+    state.qrUrl?.let { url ->
+        QrImportDialog(url = url, onDismiss = viewModel::stopQrImport)
+    }
+    state.qrError?.let { message ->
+        QrErrorDialog(message = message, onDismiss = viewModel::stopQrImport)
+    }
+}
+
+@Composable
+private fun PlaylistField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    supportingText: (@Composable () -> Unit)? = null,
+) {
+    val focusManager = LocalFocusManager.current
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        label = { Text(label) },
+        supportingText = supportingText,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+        keyboardActions = KeyboardActions(
+            onNext = { focusManager.moveFocus(FocusDirection.Down) },
+            onDone = { focusManager.clearFocus() },
+        ),
+        visualTransformation = visualTransformation,
+        modifier = modifier.bringIntoViewOnFocus(),
+    )
+}
+
+/**
+ * Keeps the focused field visible in a scrolling form. Without this, a remote
+ * can move focus to a field below the fold and leave it off screen.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.bringIntoViewOnFocus(): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    return this
+        .bringIntoViewRequester(requester)
+        .onFocusChanged { focusState ->
+            if (focusState.isFocused) {
+                scope.launch { requester.bringIntoView() }
+            }
+        }
+}
+
+@Composable
+private fun QrImportDialog(url: String, onDismiss: () -> Unit) {
+    val bitmap = remember(url) { qrBitmap(url) }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = stringResource(R.string.add_playlist_qr_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.add_playlist_qr_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = stringResource(R.string.add_playlist_qr_title),
+                    modifier = Modifier
+                        .padding(top = 16.dp)
+                        .size(280.dp)
+                        .background(androidx.compose.ui.graphics.Color.White)
+                        .padding(10.dp),
+                )
+                Text(
+                    text = url,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+                TextButton(onClick = onDismiss, modifier = Modifier.padding(top = 8.dp)) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QrErrorDialog(message: String, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                TextButton(onClick = onDismiss, modifier = Modifier.padding(top = 12.dp)) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        }
+    }
+}
+
+private fun qrBitmap(text: String, size: Int = 640): android.graphics.Bitmap {
+    val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size)
+    val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+    for (x in 0 until size) {
+        for (y in 0 until size) {
+            bitmap.setPixel(
+                x,
+                y,
+                if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE,
+            )
+        }
+    }
+    return bitmap
 }
 
 @Composable

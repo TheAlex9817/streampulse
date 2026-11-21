@@ -17,8 +17,8 @@ android {
         applicationId = "com.iptvplayer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.4.2"
+        versionCode = 16
+        versionName = "0.4.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -135,6 +135,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.coil.compose)
+    // QR generation for the phone-to-TV playlist handoff.
+    implementation(libs.zxing.core)
     // The logging interceptor is only used by the debug builds, but the module
     // that references it has to compile in every variant.
     implementation(libs.okhttp.logging)
