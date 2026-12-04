@@ -15,7 +15,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.iptvplayer.MainActivity
-import com.iptvplayer.R
+import com.iptvplayer.core.R
 import com.iptvplayer.core.data.repo.ReminderRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject

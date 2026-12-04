@@ -5,7 +5,7 @@ import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.iptvplayer.R
+import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.catalog.CatalogGridScreen
 

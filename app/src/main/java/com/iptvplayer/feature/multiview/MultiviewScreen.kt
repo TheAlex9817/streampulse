@@ -59,7 +59,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.iptvplayer.R
+import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.pip.LocalIsInPip
 import com.iptvplayer.core.ui.modifier.tvFocusable

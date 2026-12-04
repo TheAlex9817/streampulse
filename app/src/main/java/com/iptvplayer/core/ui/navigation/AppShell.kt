@@ -32,7 +32,7 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.iptvplayer.R
+import com.iptvplayer.core.R
 import com.iptvplayer.core.pip.LocalIsInPip
 import com.iptvplayer.core.ui.theme.LocalIsTv
 

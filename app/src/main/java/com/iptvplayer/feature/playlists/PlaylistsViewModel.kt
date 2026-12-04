@@ -7,7 +7,7 @@ import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.repo.EpgRepository
 import com.iptvplayer.core.data.repo.PlaylistRepository
 import com.iptvplayer.core.work.SyncScheduler
-import com.iptvplayer.R
+import com.iptvplayer.core.R
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted

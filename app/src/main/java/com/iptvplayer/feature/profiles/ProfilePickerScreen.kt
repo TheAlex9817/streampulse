@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.width
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.iptvplayer.R
+import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Profile
 
 @Composable

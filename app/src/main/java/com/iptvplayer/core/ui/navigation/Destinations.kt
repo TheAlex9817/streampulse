@@ -17,7 +17,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.iptvplayer.R
+import com.iptvplayer.core.R
 import kotlinx.serialization.Serializable
 
 // --------------------------------------------------------------- top level
