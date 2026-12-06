@@ -73,7 +73,9 @@ data class Category(
         Index("playlistId"),
         Index("categoryId"),
         Index("kind"),
-        Index(value = ["playlistId", "uid"], unique = true),
+        // The same provider id can appear as a live channel and as a movie;
+        // the kind is part of the identity so one never REPLACEs the other.
+        Index(value = ["playlistId", "uid", "kind"], unique = true),
         Index(value = ["playlistId", "kind", "sortIndex"]),
     ],
 )

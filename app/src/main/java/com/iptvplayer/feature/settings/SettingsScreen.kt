@@ -57,7 +57,6 @@ import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.ThemeMode
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.WindowWidth
-import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.components.appChipColors
 import com.iptvplayer.core.ui.modifier.readableWidth
 

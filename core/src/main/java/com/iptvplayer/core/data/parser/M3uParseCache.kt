@@ -35,7 +35,14 @@ class M3uParseCache(private val directory: File) {
     fun write(key: String, entries: List<M3uEntry>) {
         val file = fileFor(key)
         runCatching {
-            file.writeText(json.encodeToString(CachedPlaylist(entries)))
+            // Write to a sibling and rename: a concurrent read never sees a
+            // half-written cache file (POSIX rename is atomic).
+            val temp = File(file.parentFile, "${file.name}.tmp")
+            temp.writeText(json.encodeToString(CachedPlaylist(entries)))
+            if (!temp.renameTo(file)) {
+                file.writeText(temp.readText())
+                temp.delete()
+            }
         }
     }
 

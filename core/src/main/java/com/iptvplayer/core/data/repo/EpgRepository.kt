@@ -77,15 +77,29 @@ class EpgRepository @Inject constructor(
     suspend fun currentProgram(playlistId: Long, xmltvChannelId: String): EpgProgram? =
         db.epgDao().currentProgram(playlistId, xmltvChannelId, System.currentTimeMillis())
 
+    /**
+     * Emits whenever "now playing" can change.
+     *
+     * Instead of a fixed clock it sleeps until the next programme boundary
+     * (the earliest `endUtc` still ahead), so an idle guide costs one cheap
+     * indexed query per boundary instead of a full re-query every 30 s. Room
+     * invalidations already cover data changes (imports, edits); this ticker
+     * only covers time passing.
+     */
     private val ticker: Flow<Unit> = flow {
         while (true) {
             emit(Unit)
-            delay(TICK_MS)
+            val now = System.currentTimeMillis()
+            val nextBoundary = runCatching { db.epgDao().nextBoundary(now) }.getOrNull()
+            val wait = ((nextBoundary ?: (now + MAX_SLEEP_MS)) - now).coerceIn(MIN_SLEEP_MS, MAX_SLEEP_MS)
+            delay(wait)
         }
     }
 
     private companion object {
-        /** Programme boundaries only need second-level accuracy; 30s is plenty. */
-        const val TICK_MS = 30_000L
+        /** Never spin: a boundary already in the past waits at least a second. */
+        const val MIN_SLEEP_MS = 1_000L
+        /** Re-check at least this often, so a stale boundary cannot stall the label. */
+        const val MAX_SLEEP_MS = 30_000L
     }
 }

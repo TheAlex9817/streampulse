@@ -24,35 +24,38 @@ class DlnaDiscovery {
     suspend fun discover(timeoutMs: Int = 4000): List<DlnaDevice> = withContext(Dispatchers.IO) {
         found.clear()
         val socket = DatagramSocket()
-        socket.soTimeout = 200
-        val multicast = InetAddress.getByName("239.255.255.250")
-        val search = ("M-SEARCH * HTTP/1.1\r\n" +
-            "HOST: 239.255.255.250:1900\r\n" +
-            "MAN: \"ssdp:discover\"\r\n" +
-            "MX: 2\r\n" +
-            "ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n" +
-            "\r\n").toByteArray()
+        try {
+            socket.soTimeout = 200
+            val multicast = InetAddress.getByName("239.255.255.250")
+            val search = ("M-SEARCH * HTTP/1.1\r\n" +
+                "HOST: 239.255.255.250:1900\r\n" +
+                "MAN: \"ssdp:discover\"\r\n" +
+                "MX: 2\r\n" +
+                "ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n" +
+                "\r\n").toByteArray()
 
-        val deadline = System.currentTimeMillis() + timeoutMs
-        val packet = DatagramPacket(search, search.size, multicast, 1900)
-        socket.send(packet)
+            val deadline = System.currentTimeMillis() + timeoutMs
+            val packet = DatagramPacket(search, search.size, multicast, 1900)
+            socket.send(packet)
 
-        val buf = ByteArray(4096)
-        while (System.currentTimeMillis() < deadline) {
-            try {
-                val resp = DatagramPacket(buf, buf.size)
-                socket.receive(resp)
-                val text = String(resp.data, 0, resp.length, Charsets.UTF_8)
-                parseLocation(text)?.let { loc ->
-                    if (!found.containsKey(loc)) {
-                        parseDevice(loc)?.let { dev -> found[loc] = dev }
+            val buf = ByteArray(4096)
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    val resp = DatagramPacket(buf, buf.size)
+                    socket.receive(resp)
+                    val text = String(resp.data, 0, resp.length, Charsets.UTF_8)
+                    parseLocation(text)?.let { loc ->
+                        if (!found.containsKey(loc)) {
+                            parseDevice(loc)?.let { dev -> found[loc] = dev }
+                        }
                     }
+                } catch (_: Exception) {
+                    // timeout on receive, keep going until deadline
                 }
-            } catch (_: Exception) {
-                // timeout on receive, keep going until deadline
             }
+        } finally {
+            socket.close()
         }
-        socket.close()
         found.values.toList()
     }
 

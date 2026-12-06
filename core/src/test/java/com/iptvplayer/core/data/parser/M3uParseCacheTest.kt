@@ -36,6 +36,14 @@ class M3uParseCacheTest {
     }
 
     @Test
+    fun `a write leaves no temporary file behind`() {
+        val dir = createTempDirectory().toFile()
+        val cache = M3uParseCache(dir)
+        cache.write("k", listOf(M3uEntry(name = "a", url = "u")))
+        assertEquals(emptyList<String>(), dir.listFiles()!!.map { it.name }.filter { it.endsWith(".tmp") })
+    }
+
+    @Test
     fun `different keys use different files`() {
         val dir = createTempDirectory().toFile()
         val cache = M3uParseCache(dir)

@@ -31,6 +31,9 @@ class FavouriteRepository @Inject constructor(
     suspend fun isFavourite(playlistId: Long, uid: String): Boolean =
         dao.isFavourite(playlistId, uid)
 
+    /** Every favourite row, for the backup export. */
+    suspend fun all(): List<Favourite> = dao.all()
+
     suspend fun toggle(stream: Stream) {
         if (dao.isFavourite(stream.playlistId, stream.uid)) {
             dao.delete(stream.playlistId, stream.uid)

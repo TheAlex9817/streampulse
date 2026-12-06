@@ -86,7 +86,7 @@ interface CatalogDao {
           AND (:query = '' OR s.name LIKE '%' || :query || '%')
           AND EXISTS (
                 SELECT 1 FROM favourites f
-                WHERE f.playlistId = s.playlistId AND f.uid = s.uid
+                WHERE f.playlistId = s.playlistId AND f.uid = s.uid AND f.kind = s.kind
           )
         ORDER BY s.sortIndex ASC
         """,
@@ -123,7 +123,7 @@ interface CatalogDao {
           AND (:query = '' OR s.name LIKE '%' || :query || '%')
           AND EXISTS (
                 SELECT 1 FROM favourites f
-                WHERE f.playlistId = s.playlistId AND f.uid = s.uid
+                WHERE f.playlistId = s.playlistId AND f.uid = s.uid AND f.kind = s.kind
           )
         """,
     )

@@ -30,6 +30,10 @@ interface FavouriteDao {
     @Query("SELECT COUNT(*) FROM favourites WHERE playlistId = :playlistId AND uid = :uid")
     suspend fun isFavourite(playlistId: Long, uid: String): Boolean
 
+    /** Every favourite row, for the backup export (one query instead of one per playlist and kind). */
+    @Query("SELECT * FROM favourites")
+    suspend fun all(): List<Favourite>
+
     @Query("DELETE FROM favourites WHERE playlistId = :playlistId")
     suspend fun deleteForPlaylist(playlistId: Long)
 }

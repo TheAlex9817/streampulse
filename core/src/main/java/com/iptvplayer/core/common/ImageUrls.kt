@@ -14,8 +14,13 @@ fun sanitizeImageUrl(raw: String?): String? {
     // Strip trailing playlist attributes accidentally stored in the field.
     // Whitespace (space, tab, newline, ...) all delimit the URL from them.
     val url = trimmed.takeWhile { !it.isWhitespace() }
+        // A quote left over from a broken attribute is not part of the URL.
+        .trimEnd('"', '\'')
     if (url.isEmpty()) return null
     val lower = url.lowercase()
     if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null
+    // A scheme with no host can never load; reject it here instead of at the
+    // image loader.
+    if (url.substringAfter("://").substringBefore('/').isEmpty()) return null
     return url
 }

@@ -1,5 +1,7 @@
 package com.iptvplayer.core.data.backup
 
+import androidx.room.withTransaction
+import com.iptvplayer.core.common.enumOrDefault
 import com.iptvplayer.core.data.local.AppDatabase
 import com.iptvplayer.core.data.model.Favourite
 import com.iptvplayer.core.data.model.Playlist
@@ -95,14 +97,11 @@ data class Backup(
 
 /** These remapping helpers are top-level and `internal` so they stay
  * unit-testable without a device. */
-internal fun backupThemeMode(value: String?): ThemeMode =
-    ThemeMode.entries.firstOrNull { it.name == value } ?: ThemeMode.Dark
+internal fun backupThemeMode(value: String?): ThemeMode = enumOrDefault(value, ThemeMode.Dark)
 
-internal fun backupOutputFormat(value: String?): OutputFormat =
-    OutputFormat.entries.firstOrNull { it.name == value } ?: OutputFormat.TS
+internal fun backupOutputFormat(value: String?): OutputFormat = enumOrDefault(value, OutputFormat.TS)
 
-internal fun backupPlaylistType(value: String?): PlaylistType =
-    PlaylistType.entries.firstOrNull { it.name == value } ?: PlaylistType.M3U
+internal fun backupPlaylistType(value: String?): PlaylistType = enumOrDefault(value, PlaylistType.M3U)
 
 /**
  * A Stalker portal stores the MAC in the username column (see
@@ -119,6 +118,9 @@ internal fun backupPlaylistToDraft(bp: BackupPlaylist): PlaylistDraft = Playlist
     userAgent = bp.userAgent,
     autoRefresh = bp.autoRefresh,
 )
+
+/** Backup file format this build writes and understands. */
+private const val CURRENT_VERSION = 1
 
 @Singleton
 class BackupManager @Inject constructor(
@@ -155,17 +157,11 @@ class BackupManager @Inject constructor(
         // Favourites and reminders are keyed by (playlistId, uid); the backup
         // carries the playlist index instead of the row id so the restore can
         // remap them onto the freshly inserted playlists.
-        val backupFavourites = ArrayList<BackupFavourite>()
-        for (kind in StreamKind.entries) {
-            playlistRows.forEach { p ->
-                favourites.observeUids(p.id, kind).first().forEach { uid ->
-                    backupFavourites += BackupFavourite(
-                        playlistIndex = indexByPlaylistId.getValue(p.id),
-                        uid = uid,
-                        kind = kind.name,
-                    )
-                }
-            }
+        // One query for every favourite row, instead of one per playlist and
+        // kind (3 x N round trips through the flow API).
+        val backupFavourites = favourites.all().mapNotNull { f ->
+            val index = indexByPlaylistId[f.playlistId] ?: return@mapNotNull null
+            BackupFavourite(playlistIndex = index, uid = f.uid, kind = f.kind.name)
         }
         val backupReminders = reminders.observeAll().first().mapNotNull { r ->
             val index = indexByPlaylistId[r.playlistId] ?: return@mapNotNull null
@@ -215,6 +211,13 @@ class BackupManager @Inject constructor(
 
     suspend fun import(raw: String) {
         val backup = json.decodeFromString<Backup>(raw)
+        // A file written by a newer build may carry fields this build cannot
+        // honour; restoring it half-way is worse than failing up front.
+        if (backup.version > CURRENT_VERSION) {
+            throw IOException(
+                "This backup was written by a newer version of the app (format ${backup.version}).",
+            )
+        }
 
         // Nothing is deleted until the new data is proven good: a restore that
         // wipes the library before the imports succeed destroys it halfway.
@@ -269,23 +272,29 @@ class BackupManager @Inject constructor(
             }
         }
 
-        for (f in backup.favourites) {
-            val kind = StreamKind.entries.firstOrNull { it.name == f.kind } ?: continue
-            val playlistId = idByIndex[f.playlistIndex] ?: continue
-            db.favouriteDao().insert(Favourite(playlistId = playlistId, uid = f.uid, kind = kind))
-        }
-        for (r in backup.reminders) {
-            val playlistId = idByIndex[r.playlistIndex] ?: continue
-            db.reminderDao().insert(
-                Reminder(
-                    playlistId = playlistId,
-                    uid = r.uid,
-                    xmltvChannelId = r.xmltvChannelId,
-                    title = r.title,
-                    startUtc = r.startUtc,
-                    fireAt = r.fireAt,
-                ),
-            )
+        // The tail writes are atomic: a crash halfway through would otherwise
+        // leave the restored library with a random half of its favourites and
+        // reminders. The playlist imports above stay outside on purpose: they
+        // download over the network and must not hold the write lock.
+        db.withTransaction {
+            for (f in backup.favourites) {
+                val kind = StreamKind.entries.firstOrNull { it.name == f.kind } ?: continue
+                val playlistId = idByIndex[f.playlistIndex] ?: continue
+                db.favouriteDao().insert(Favourite(playlistId = playlistId, uid = f.uid, kind = kind))
+            }
+            for (r in backup.reminders) {
+                val playlistId = idByIndex[r.playlistIndex] ?: continue
+                db.reminderDao().insert(
+                    Reminder(
+                        playlistId = playlistId,
+                        uid = r.uid,
+                        xmltvChannelId = r.xmltvChannelId,
+                        title = r.title,
+                        startUtc = r.startUtc,
+                        fireAt = r.fireAt,
+                    ),
+                )
+            }
         }
 
         // Apply settings last: an unreadable value is safely defaulted, so an

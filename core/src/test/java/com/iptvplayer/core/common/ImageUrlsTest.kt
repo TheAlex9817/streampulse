@@ -35,6 +35,18 @@ class ImageUrlsTest {
     }
 
     @Test
+    fun `rejects a scheme without a host`() {
+        assertNull(sanitizeImageUrl("http://"))
+        assertNull(sanitizeImageUrl("https:///logo.png"))
+    }
+
+    @Test
+    fun `drops a leftover quote from a broken attribute`() {
+        assertEquals("https://x/y.png", sanitizeImageUrl("https://x/y.png\""))
+        assertEquals("https://x/y.png", sanitizeImageUrl("https://x/y.png'"))
+    }
+
+    @Test
     fun `drops attributes separated by a tab or newline`() {
         assertEquals(
             "https://upload.wikimedia.org/x.svg",

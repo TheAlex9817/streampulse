@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.iptvplayer.core.common.enumOrDefault
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -89,11 +90,9 @@ class SettingsRepository @Inject constructor(
         dataStore.edit { it[key] = value }
     }
 
-    private fun String?.toThemeMode(): ThemeMode =
-        ThemeMode.entries.firstOrNull { it.name == this } ?: ThemeMode.Dark
+    private fun String?.toThemeMode(): ThemeMode = enumOrDefault(this, ThemeMode.Dark)
 
-    private fun String?.toOutputFormat(): OutputFormat =
-        OutputFormat.entries.firstOrNull { it.name == this } ?: OutputFormat.TS
+    private fun String?.toOutputFormat(): OutputFormat = enumOrDefault(this, OutputFormat.TS)
 
     companion object {
         const val DEFAULT_BUFFER_MS = 1500

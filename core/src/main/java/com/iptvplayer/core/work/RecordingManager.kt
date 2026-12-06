@@ -5,6 +5,7 @@ import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.di.PlaybackClient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -62,7 +63,10 @@ class RecordingManager @Inject constructor(
         // broken file.
         val temp = File(dir, "${file.name}.part")
         _isRecording.value = true
-        job = scope.launch {
+        // LAZY: the job is stored in `job` before the body can run, so the
+        // finally block below always sees `job === self` and cannot leave
+        // isRecording stuck on a recording that already finished.
+        val started = scope.launch(start = CoroutineStart.LAZY) {
             val self = coroutineContext[Job]
             var copied = false
             try {
@@ -109,6 +113,8 @@ class RecordingManager @Inject constructor(
                 }
             }
         }
+        job = started
+        started.start()
         return file
     }
 

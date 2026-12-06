@@ -25,6 +25,10 @@ interface EpgDao {
     )
     fun observeNowPlaying(now: Long): Flow<List<EpgProgram>>
 
+    /** The next instant "now playing" can change: the earliest end still ahead. */
+    @Query("SELECT MIN(endUtc) FROM epg_programs WHERE endUtc > :now")
+    suspend fun nextBoundary(now: Long): Long?
+
     @Query(
         """
         SELECT * FROM epg_programs

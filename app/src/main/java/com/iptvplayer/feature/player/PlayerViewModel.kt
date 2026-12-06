@@ -313,12 +313,16 @@ class PlayerViewModel @Inject constructor(
         val oldMain = _stream.value
         val oldPlayer = _player.value
         if (oldPlayer == null) {
-            // No main player yet: fall back to the reloading path.
+            // No main player yet: fall back to the reloading path. The old main
+            // is promoted to a floating window only after the switch, or the
+            // add is dropped by the in-flight state change.
             val current = _floating.value.toMutableList()
             current.removeAt(index).player.release()
             _floating.value = current
-            viewModelScope.launch { switchTo(slot.stream) }
-            if (oldMain != null && oldMain.id != slot.stream.id) addFloating(oldMain)
+            viewModelScope.launch {
+                switchTo(slot.stream)
+                if (oldMain != null && oldMain.id != slot.stream.id) addFloating(oldMain)
+            }
             return
         }
         val current = _floating.value.toMutableList()

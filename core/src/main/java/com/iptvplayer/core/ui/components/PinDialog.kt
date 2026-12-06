@@ -40,7 +40,13 @@ fun PinDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(pin.takeIf { it.length == 4 }) }) {
+            // An empty field means "no PIN" (an explicit clear); a partial one
+            // must never be saved, because null would silently wipe the stored
+            // PIN.
+            TextButton(
+                enabled = pin.isEmpty() || pin.length == 4,
+                onClick = { onConfirm(pin.takeIf { it.length == 4 }) },
+            ) {
                 Text(stringResource(R.string.action_save))
             }
         },

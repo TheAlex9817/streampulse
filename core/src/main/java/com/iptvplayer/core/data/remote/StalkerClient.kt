@@ -8,7 +8,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,7 +35,7 @@ class StalkerClient @Inject constructor(
     /** Authenticates and returns the session token. */
     suspend fun handshake(portalUrl: String, mac: String): String {
         val url = portalUrl(portalUrl) + "/portal.php?action=handshake&mac=${mac.trim()}"
-        val body = fetch { url(url) }
+        val body = fetch(url)
         val js = parseJs(body)
         // A wrong or unknown MAC answers HTTP 200 with no token in `js`.
         return js.string("token") ?: throw XtreamException("The portal rejected this MAC address")
@@ -60,9 +59,8 @@ class StalkerClient @Inject constructor(
             // Single page until the portal says otherwise.
             var maxPage = 1
             while (page <= maxPage && page <= MAX_PAGES) {
-                val url = "$base/portal.php?action=get_ordered_list&type=itv&genre=*&p=$page"
-                val body = fetch {
-                    url(url)
+                val pageUrl = "$base/portal.php?action=get_ordered_list&type=itv&genre=*&p=$page"
+                val body = fetch(pageUrl) {
                     token?.let { header("Authorization", "Bearer $it") }
                     header("Cookie", "mac=$mac; stb_lang=en; timezone=Europe/Madrid")
                     header("X-User-Agent", "Model: MAG250; Link: Ethernet")
@@ -98,24 +96,15 @@ class StalkerClient @Inject constructor(
      * Mirrors [XtreamClient]'s error handling so both providers fail the same
      * way, including readable messages for transport and address problems.
      */
-    private suspend fun fetch(configure: Request.Builder.() -> Unit): String =
-        withContext(Dispatchers.IO) {
-            try {
-                val request = Request.Builder().apply(configure).get().build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw XtreamException("The server answered HTTP ${response.code}")
-                    }
-                    response.body?.string().orEmpty()
-                }
-            } catch (e: XtreamException) {
-                throw e
-            } catch (e: IOException) {
-                throw XtreamException("Could not reach the portal: ${e.message ?: "connection failed"}", e)
-            } catch (e: IllegalArgumentException) {
-                throw XtreamException("The portal address is not valid", e)
-            }
-        }
+    private suspend fun fetch(
+        url: String,
+        configure: Request.Builder.() -> Unit = {},
+    ): String = client.getBody(
+        url = url,
+        unreachable = "Could not reach the portal",
+        invalidAddress = "The portal address is not valid",
+        configure = configure,
+    )
 
     private fun parseJs(body: String): JsonObject {
         if (body.isBlank()) throw XtreamException("The portal returned an empty response")

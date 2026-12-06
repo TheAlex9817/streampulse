@@ -40,7 +40,7 @@ import com.iptvplayer.core.data.model.WatchHistory
     // v6 adds HTTP validators, manual EPG overrides and watch history. The
     // migration below is the only path: the app now ships to users, so a
     // destructive fallback would wipe their 20k-channel catalogue.
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -64,6 +64,21 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "iptv.db"
+
+        /**
+         * v7 makes the stream identity kind-aware: the unique index includes
+         * `kind`, so the same provider id can be a live channel and a movie.
+         * Only the index changes, so the table is not recreated (no FK risk).
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP INDEX IF EXISTS index_streams_playlistId_uid")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_streams_playlistId_uid_kind " +
+                        "ON streams(playlistId, uid, kind)",
+                )
+            }
+        }
 
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {

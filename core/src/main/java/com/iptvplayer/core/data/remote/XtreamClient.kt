@@ -2,16 +2,12 @@ package com.iptvplayer.core.data.remote
 
 import com.iptvplayer.core.common.sanitizeImageUrl
 import com.iptvplayer.core.data.model.StreamKind
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.io.IOException
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.Base64
@@ -240,26 +236,11 @@ class XtreamClient @Inject constructor(
         extra: Map<String, String> = emptyMap(),
     ): JsonElement {
         val url = XtreamUrls.apiUrl(endpoint, action, extra)
-        val body = withContext(Dispatchers.IO) {
-            val request = Request.Builder().url(url).get().build()
-            try {
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw XtreamException("The server answered HTTP ${response.code}")
-                    }
-                    response.body?.string().orEmpty()
-                }
-            } catch (e: XtreamException) {
-                throw e
-            } catch (e: IOException) {
-                throw XtreamException(
-                    "Could not reach ${endpoint.baseUrl}: ${e.message ?: "connection failed"}",
-                    e,
-                )
-            } catch (e: IllegalArgumentException) {
-                throw XtreamException("The server address is not valid: ${endpoint.baseUrl}", e)
-            }
-        }
+        val body = client.getBody(
+            url = url,
+            unreachable = "Could not reach ${endpoint.baseUrl}",
+            invalidAddress = "The server address is not valid: ${endpoint.baseUrl}",
+        )
         if (body.isBlank()) throw XtreamException("The server returned an empty response")
         return try {
             json.parseToJsonElement(body)

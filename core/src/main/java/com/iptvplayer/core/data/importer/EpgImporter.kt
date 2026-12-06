@@ -68,12 +68,13 @@ class EpgImporter @Inject constructor(
             }
         }
 
-        val outcome = downloads.open(
-            url = url,
-            etag = playlist.epgEtag,
-            lastModified = playlist.epgLastModified,
-        ) { input ->
-            parser.parse(input, windowStart, windowEnd) { programme ->
+        val outcome = try {
+            downloads.open(
+                url = url,
+                etag = playlist.epgEtag,
+                lastModified = playlist.epgLastModified,
+            ) { input ->
+                parser.parse(input, windowStart, windowEnd) { programme ->
                 buffer += EpgProgram(
                     playlistId = playlist.id,
                     xmltvChannelId = programme.channelId,
@@ -89,7 +90,18 @@ class EpgImporter @Inject constructor(
                     isNew = programme.isNew,
                 )
                 if (buffer.size >= BATCH_SIZE) flush(buffer)
+                }
             }
+        } catch (e: Exception) {
+            // A download that dies midway leaves a half-written guide: the
+            // window was already cleared before the first batch. Remove what
+            // this sync wrote so the viewer sees no guide instead of half of
+            // one, and the next sync repopulates it.
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (windowCleared) {
+                runBlocking { db.epgDao().deleteWindowForPlaylist(playlist.id, windowStart, windowEnd) }
+            }
+            throw e
         }
 
         if (outcome is DownloadOutcome.NotModified) {
