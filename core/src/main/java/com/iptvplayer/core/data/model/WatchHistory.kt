@@ -36,7 +36,8 @@ data class WatchHistory(
         get() = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
     val isFinished: Boolean
-        get() = durationMs > 0 && positionMs >= durationMs - FINISH_MARGIN_MS
+        get() = durationMs > 0 &&
+            positionMs >= durationMs - FINISH_MARGIN_MS.coerceAtMost(durationMs / 2)
 
     companion object {
         private const val FINISH_MARGIN_MS = 30_000L

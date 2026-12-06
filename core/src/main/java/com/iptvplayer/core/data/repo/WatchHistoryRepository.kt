@@ -21,10 +21,10 @@ class WatchHistoryRepository @Inject constructor(
     fun observeRecent(limit: Int = 20): Flow<List<WatchHistory>> = dao.observeRecent(limit)
 
     suspend fun position(key: String): Long =
-        dao.byKey(key)?.positionMs?.takeIf { it > MIN_RESUME_MS } ?: 0L
+        dao.byKey(key)?.positionMs?.takeIf { it >= MIN_RESUME_MS } ?: 0L
 
     suspend fun save(entry: WatchHistory) {
-        if (entry.durationMs > 0 && entry.positionMs >= entry.durationMs - FINISHED_MARGIN_MS) {
+        if (entry.isFinished) {
             dao.delete(entry.key)
             return
         }
@@ -39,6 +39,5 @@ class WatchHistoryRepository @Inject constructor(
 
     private companion object {
         const val MIN_RESUME_MS = 5_000L
-        const val FINISHED_MARGIN_MS = 30_000L
     }
 }

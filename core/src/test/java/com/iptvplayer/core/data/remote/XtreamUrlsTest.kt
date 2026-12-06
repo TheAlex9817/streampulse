@@ -47,4 +47,13 @@ class XtreamUrlsTest {
     fun `normalise missing host returns null`() {
         assertNull(XtreamUrls.normalise("not a url", null, null))
     }
+
+    @Test
+    fun `normalise accepts an uppercase scheme`() {
+        val e = XtreamUrls.normalise("HTTPS://example.com:8443/player_api.php?username=a&password=b", null, null)
+
+        assertEquals("https://example.com:8443", e?.baseUrl)
+        assertEquals("a", e?.username)
+        assertEquals("b", e?.password)
+    }
 }

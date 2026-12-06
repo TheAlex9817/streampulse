@@ -228,4 +228,46 @@ class M3uParserTest {
         assertTrue(header.epgUrls.isEmpty())
         assertNull(header.userAgent)
     }
+
+    @Test
+    fun `keeps the name when an attribute value contains an apostrophe`() {
+        val entries = parse(
+            """
+            #EXTM3U
+            #EXTINF:-1 group-title="Kids' TV" tvg-name="Rock 'n' Roll",Cartoons
+            http://host/kids.ts
+            """.trimIndent(),
+        )
+
+        assertEquals(1, entries.size)
+        assertEquals("Cartoons", entries[0].name)
+        assertEquals("Kids' TV", entries[0].group)
+    }
+
+    @Test
+    fun `detects the charset from a stream that returns a few bytes per read`() {
+        val content = buildString {
+            append("#EXTM3U\n")
+            append("#EXTINF:-1,Televisión Española\n")
+            append("http://host/tdp.ts\n")
+        }
+        val bytes = content.toByteArray(charset("windows-1252"))
+
+        assertEquals("Televisión Española", parse(TrickleStream(bytes, cap = 1))[0].name)
+    }
+
+    /** A stream that returns at most [cap] bytes per read, like a slow socket. */
+    private class TrickleStream(private val data: ByteArray, private val cap: Int) : InputStream() {
+        private var position = 0
+
+        override fun read(): Int = if (position < data.size) data[position++].toInt() and 0xFF else -1
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (position >= data.size) return -1
+            val count = minOf(len, cap, data.size - position)
+            data.copyInto(b, off, position, position + count)
+            position += count
+            return count
+        }
+    }
 }

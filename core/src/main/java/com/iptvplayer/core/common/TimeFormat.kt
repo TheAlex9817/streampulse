@@ -77,23 +77,22 @@ object TimeFormat {
     }
 
     /** "14:05" style countdown for the next programme. */
-    fun minutesUntil(epochMillis: Long, now: Long = System.currentTimeMillis()): String {
-        val minutes = ((epochMillis - now).coerceAtLeast(0) / 60_000L)
-        return when {
-            minutes < 1 -> "now"
-            minutes < 60 -> "${minutes}m"
-            else -> "${minutes / 60}h ${minutes % 60}m"
-        }
-    }
+    fun minutesUntil(epochMillis: Long, now: Long = System.currentTimeMillis()): String =
+        countdownLabel(minutesUntilMinutes(epochMillis, now), "now")
 
     /** Same countdown with a localised "now". */
-    fun minutesUntil(epochMillis: Long, resources: Resources, now: Long = System.currentTimeMillis()): String {
-        val minutes = ((epochMillis - now).coerceAtLeast(0) / 60_000L)
-        return when {
-            minutes < 1 -> resources.getString(R.string.time_now)
-            minutes < 60 -> "${minutes}m"
-            else -> "${minutes / 60}h ${minutes % 60}m"
-        }
+    fun minutesUntil(epochMillis: Long, resources: Resources, now: Long = System.currentTimeMillis()): String =
+        countdownLabel(minutesUntilMinutes(epochMillis, now), resources.getString(R.string.time_now))
+
+    private fun minutesUntilMinutes(epochMillis: Long, now: Long): Long =
+        (epochMillis - now).coerceAtLeast(0) / 60_000L
+
+    /** One rendering of a countdown, shared by the plain and the localised overloads. */
+    private fun countdownLabel(minutes: Long, nowLabel: String): String = when {
+        minutes < 1 -> nowLabel
+        minutes < 60 -> "${minutes}m"
+        minutes % 60 == 0L -> "${minutes / 60}h"
+        else -> "${minutes / 60}h ${minutes % 60}m"
     }
 
     fun startOfDay(epochMillis: Long): Long = localDate(epochMillis)

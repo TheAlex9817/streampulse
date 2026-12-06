@@ -42,12 +42,12 @@ class HttpDownloads @Inject constructor(
         lastModified: String? = null,
         block: (InputStream) -> T,
     ): DownloadOutcome<T> = withContext(Dispatchers.IO) {
-        val builder = Request.Builder().url(url).get()
-        if (!referrer.isNullOrBlank()) builder.header("Referer", referrer)
-        if (!etag.isNullOrBlank()) builder.header("If-None-Match", etag)
-        if (!lastModified.isNullOrBlank()) builder.header("If-Modified-Since", lastModified)
         val request = try {
-            builder.build()
+            Request.Builder().url(url).get().apply {
+                if (!referrer.isNullOrBlank()) header("Referer", referrer)
+                if (!etag.isNullOrBlank()) header("If-None-Match", etag)
+                if (!lastModified.isNullOrBlank()) header("If-Modified-Since", lastModified)
+            }.build()
         } catch (e: IllegalArgumentException) {
             throw IOException("The address is not a valid URL: $url", e)
         }

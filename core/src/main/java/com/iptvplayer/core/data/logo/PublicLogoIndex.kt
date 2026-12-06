@@ -103,6 +103,8 @@ object PublicLogoIndex {
     private val standaloneM = Regex("""\bm\b""")
     private val nonAlnum = Regex("""[^a-z0-9]+""")
     private val prefixQuality = Regex("""\b(hd|fhd|uhd|sd|local)\b""")
+    private val whitespace = Regex("""\s+""")
+    private val accents = Regex("""\p{Mn}+""")
 
     /** Country words the provider puts before a `|` (same list as the generator). */
     private val countryNames = mapOf(
@@ -171,12 +173,12 @@ object PublicLogoIndex {
             val cleaned = stripAccents(part).lowercase()
                 .let { prefixQuality.replace(it, " ") }
                 .trim()
-                .replace(Regex("""\s+"""), " ")
+                .replace(whitespace, " ")
             countryNames[cleaned]?.let { return it }
         }
         return null
     }
 
     private fun stripAccents(value: String): String =
-        Normalizer.normalize(value, Normalizer.Form.NFD).replace(Regex("""\p{Mn}+"""), "")
+        Normalizer.normalize(value, Normalizer.Form.NFD).replace(accents, "")
 }

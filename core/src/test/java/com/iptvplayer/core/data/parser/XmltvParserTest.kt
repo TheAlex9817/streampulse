@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.time.Instant
 import java.util.zip.GZIPOutputStream
 
@@ -20,10 +21,15 @@ class XmltvParserTest {
         xml: String,
         languages: List<String> = emptyList(),
         bytes: ByteArray = xml.toByteArray(Charsets.UTF_8),
+    ): Pair<List<XmltvProgramme>, XmltvStats> = parse(ByteArrayInputStream(bytes), languages)
+
+    private fun parse(
+        input: InputStream,
+        languages: List<String> = emptyList(),
     ): Pair<List<XmltvProgramme>, XmltvStats> {
         val programmes = ArrayList<XmltvProgramme>()
         val stats = XmltvParser(preferredLanguages = languages)
-            .parse(ByteArrayInputStream(bytes), windowStart, windowEnd) { programmes += it }
+            .parse(input, windowStart, windowEnd) { programmes += it }
         return programmes to stats
     }
 
@@ -246,5 +252,59 @@ class XmltvParserTest {
         assertNull(programme.episodeNumber)
         assertNull(programme.iconUrl)
         assertTrue(!programme.isNew)
+    }
+
+    @Test
+    fun `reads a gzipped guide from a stream that returns one byte per read`() {
+        val xml = document(
+            """
+            <programme channel="two.music" start="20261017080000 +0000" stop="20261017090000 +0000">
+              <title>Compressed</title>
+            </programme>
+            """.trimIndent(),
+        )
+        val compressed = ByteArrayOutputStream().also { buffer ->
+            GZIPOutputStream(buffer).use { it.write(xml.toByteArray(Charsets.UTF_8)) }
+        }.toByteArray()
+
+        val (programmes, _) = parse(TrickleStream(compressed, caps = listOf(1)))
+        assertEquals("Compressed", programmes.single().title)
+    }
+
+    @Test
+    fun `skips the bom when reads are split across calls`() {
+        val xml = document(
+            """
+            <programme channel="two.music" start="20261017080000 +0000" stop="20261017090000 +0000">
+              <title>Bom</title>
+            </programme>
+            """.trimIndent(),
+        )
+        val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+        // The first read delivers the whole BOM, later reads a single byte: the
+        // pushback of a partially read BOM must not corrupt the stream.
+        val (programmes, _) = parse(
+            TrickleStream(bom + xml.toByteArray(Charsets.UTF_8), caps = listOf(3, 1)),
+        )
+
+        assertEquals("Bom", programmes.single().title)
+    }
+
+    /** A stream whose reads return at most the next entry of [caps], like a slow socket. */
+    private class TrickleStream(private val data: ByteArray, private val caps: List<Int>) : InputStream() {
+        private var position = 0
+        private var calls = 0
+
+        override fun read(): Int = if (position < data.size) data[position++].toInt() and 0xFF else -1
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (position >= data.size) return -1
+            val cap = caps.getOrElse(calls) { caps.lastOrNull() ?: len }
+            calls++
+            val count = minOf(len, cap, data.size - position)
+            data.copyInto(b, off, position, position + count)
+            position += count
+            return count
+        }
     }
 }

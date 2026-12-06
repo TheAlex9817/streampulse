@@ -28,7 +28,7 @@ object PlaylistDetector {
         // Stalker / MAG portals: a portal URL paired with a MAC address. The MAC
         // is carried in the username field so the rest of the pipeline (which
         // keys credentials off username/password) does not need a new shape.
-        if (looksLikeStalker(trimmed) || (hasCredentials && trimmed.contains("/c/", ignoreCase = true))) {
+        if (looksLikeStalker(trimmed)) {
             val mac = username?.trim().orEmpty()
             if (mac.isNotBlank()) {
                 return DetectedPlaylist(
@@ -70,7 +70,14 @@ object PlaylistDetector {
     }
 
     private fun nameFromHost(url: String): String {
-        val host = url.substringAfter("://").substringBefore('/').substringBefore(':')
+        // Drop the scheme, the path and any userinfo (user:pass@) before the
+        // host, and keep IPv6 literals (which are full of colons) in brackets.
+        val authority = url.substringAfter("://").substringBefore('/').substringAfterLast('@')
+        val host = if (authority.startsWith("[")) {
+            authority.substringBefore(']') + "]"
+        } else {
+            authority.substringBefore(':')
+        }
         return host.ifBlank { "Xtream playlist" }
     }
 

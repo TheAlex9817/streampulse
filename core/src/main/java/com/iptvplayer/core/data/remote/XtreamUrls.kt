@@ -44,7 +44,7 @@ object XtreamUrls {
     fun normalise(rawUrl: String, username: String?, password: String?): XtreamEndpoint? {
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) return null
-        val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        val withScheme = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
             trimmed
         } else {
             "http://$trimmed"
@@ -63,7 +63,7 @@ object XtreamUrls {
             else -> rawPath.trimEnd('/')
         }
         val port = if (uri.port > 0) ":${uri.port}" else ""
-        val scheme = uri.scheme ?: "http"
+        val scheme = (uri.scheme ?: "http").lowercase()
         val base = "$scheme://$host$port$basePath".trimEnd('/')
         return XtreamEndpoint(baseUrl = base, username = user, password = pass)
     }

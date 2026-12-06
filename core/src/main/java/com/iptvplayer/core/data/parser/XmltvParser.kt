@@ -5,7 +5,6 @@ import org.xml.sax.InputSource
 import org.xml.sax.helpers.DefaultHandler
 import java.io.BufferedInputStream
 import java.io.InputStream
-import java.io.PushbackInputStream
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.zip.GZIPInputStream
@@ -77,18 +76,14 @@ class XmltvParser(
         val buffered = if (input is BufferedInputStream) input else BufferedInputStream(input, 1 shl 16)
         buffered.mark(4)
         val head = ByteArray(4)
-        val read = buffered.read(head)
+        val read = buffered.readFully(head)
         buffered.reset()
-        if (read > 0 && head[0] == 0x1F.toByte() && head[1] == 0x8B.toByte()) {
+        if (read >= 2 && head[0] == 0x1F.toByte() && head[1] == 0x8B.toByte()) {
             return GZIPInputStream(buffered, 1 shl 16)
         }
         if (read >= 3 && head[0] == 0xEF.toByte() && head[1] == 0xBB.toByte() && head[2] == 0xBF.toByte()) {
-            val pushback = PushbackInputStream(buffered, 3)
-            val bom = ByteArray(3)
-            if (pushback.read(bom) != 3 || !bom.contentEquals(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))) {
-                pushback.unread(bom)
-            }
-            return pushback
+            // The BOM is back at the front of the stream after the reset; drop it.
+            buffered.skip(3)
         }
         return buffered
     }

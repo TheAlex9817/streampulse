@@ -150,7 +150,7 @@ class GuideViewModel @Inject constructor(
             if (programs.isEmpty()) {
                 null
             } else {
-                GuideRow(stream = channel, slots = slotsOf(programs, windowStart, windowEnd))
+                GuideRow(stream = channel, slots = guideSlots(programs, windowStart, windowEnd))
             }
         }
 
@@ -164,37 +164,42 @@ class GuideViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Turns the programmes of one channel into a gapless sequence of cells.
-     *
-     * Providers deliver overlapping and out-of-window programmes, both of which
-     * would break the alignment of a grid where every row has to line up with the
-     * shared time axis.
-     */
-    private fun slotsOf(
-        programs: List<EpgProgram>,
-        windowStart: Long,
-        windowEnd: Long,
-    ): List<GuideSlot> {
-        val slots = ArrayList<GuideSlot>(programs.size + 2)
-        var cursor = windowStart
-        programs.sortedBy { it.startUtc }.forEach { program ->
-            val start = maxOf(program.startUtc, windowStart)
-            val end = minOf(program.endUtc, windowEnd)
-            if (end <= cursor) return@forEach
-            if (start > cursor) slots += GuideSlot(null, cursor, start)
-            val cellStart = maxOf(start, cursor)
-            slots += GuideSlot(program, cellStart, end)
-            cursor = end
-        }
-        if (cursor < windowEnd) slots += GuideSlot(null, cursor, windowEnd)
-        return slots
-    }
-
     private companion object {
         const val SUBSCRIPTION_TIMEOUT = 5_000L
         const val DAY_MS = 86_400_000L
         const val ERROR_MESSAGE = "The guide could not be downloaded"
         const val REMINDER_LEAD_MS = 5 * 60 * 1000L
     }
+}
+
+/**
+ * Turns the programmes of one channel into a gapless sequence of cells.
+ *
+ * Providers deliver overlapping, zero-length and out-of-window programmes, all
+ * of which would break the alignment of a grid where every row has to line up
+ * with the shared time axis: a cell whose end precedes its start gets a negative
+ * width, which Compose rejects at measure time.
+ */
+internal fun guideSlots(
+    programs: List<EpgProgram>,
+    windowStart: Long,
+    windowEnd: Long,
+): List<GuideSlot> {
+    if (windowEnd <= windowStart) return emptyList()
+    val slots = ArrayList<GuideSlot>(programs.size + 2)
+    var cursor = windowStart
+    programs.sortedBy { it.startUtc }.forEach { program ->
+        // Clamp both edges before anything else: a programme that ends before
+        // it starts (bad XMLTV data) or that lies outside the window would
+        // otherwise produce a cell wider than its own programme.
+        val start = program.startUtc.coerceIn(windowStart, windowEnd)
+        val end = program.endUtc.coerceIn(windowStart, windowEnd)
+        if (end <= start || end <= cursor) return@forEach
+        if (start > cursor) slots += GuideSlot(null, cursor, start)
+        val cellStart = maxOf(start, cursor)
+        slots += GuideSlot(program, cellStart, end)
+        cursor = end
+    }
+    if (cursor < windowEnd) slots += GuideSlot(null, cursor, windowEnd)
+    return slots
 }

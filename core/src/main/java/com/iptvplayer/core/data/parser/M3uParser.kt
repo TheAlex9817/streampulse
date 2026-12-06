@@ -168,18 +168,25 @@ class M3uParser @Inject constructor() {
      * leading `duration` token is dropped from the attribute segment.
      */
     internal fun splitName(body: String): NameAndAttributes {
-        var inQuotes = false
+        // Only the quote that opened a value closes it: an apostrophe inside a
+        // double-quoted value ("Kids' TV") is part of the value, not a delimiter.
+        var quote: Char? = null
         var index = 0
         var attributesEnd = body.length
         var name = ""
         while (index < body.length) {
-            when (val c = body[index]) {
-                '"', '\'' -> inQuotes = !inQuotes
-                ',' -> if (!inQuotes) {
+            val c = body[index]
+            when {
+                c == '"' || c == '\'' -> quote = when {
+                    quote == null -> c
+                    quote == c -> null
+                    else -> quote
+                }
+
+                c == ',' && quote == null -> {
                     attributesEnd = index
                     name = body.substring(index + 1).trim()
-                    index = body.length
-                    continue
+                    break
                 }
             }
             index++
@@ -199,7 +206,7 @@ class M3uParser @Inject constructor() {
         val buffered = if (input is BufferedInputStream) input else BufferedInputStream(input, BUFFER_SIZE)
         buffered.mark(BUFFER_SIZE)
         val sample = ByteArray(BUFFER_SIZE)
-        val read = runCatching { buffered.read(sample) }.getOrDefault(-1)
+        val read = runCatching { buffered.readFully(sample) }.getOrDefault(-1)
         buffered.reset()
         if (read <= 0) return buffered to Charsets.UTF_8
         val bytes = if (read < sample.size) sample.copyOf(read) else sample
@@ -210,12 +217,12 @@ class M3uParser @Inject constructor() {
     private fun isValidUtf8(bytes: ByteArray): Boolean {
         // The sampling window can cut a multi-byte character in half, so the last
         // few bytes are excluded from the test.
-        val usable = if (bytes.size > 4) bytes.copyOf(bytes.size - 4) else bytes
+        val usable = if (bytes.size > 4) bytes.size - 4 else bytes.size
         val decoder = Charsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
         return try {
-            decoder.decode(ByteBuffer.wrap(usable))
+            decoder.decode(ByteBuffer.wrap(bytes, 0, usable))
             true
         } catch (_: CharacterCodingException) {
             false
