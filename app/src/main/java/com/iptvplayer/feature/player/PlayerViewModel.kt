@@ -302,15 +302,76 @@ class PlayerViewModel @Inject constructor(
         _floating.value = current
     }
 
-    /** The floating channel becomes the main one; the old main drops to a window. */
+    /** The floating channel becomes the main one; the old main drops to a window.
+     *
+     * Both players are already running the streams they show, so the swap
+     * reuses them instead of releasing and reloading (which made the promoted
+     * channel stutter and dropped the PiP window's playback position).
+     */
     fun promoteFloating(index: Int) {
         val slot = _floating.value.getOrNull(index) ?: return
         val oldMain = _stream.value
+        val oldPlayer = _player.value
+        if (oldPlayer == null) {
+            // No main player yet: fall back to the reloading path.
+            val current = _floating.value.toMutableList()
+            current.removeAt(index).player.release()
+            _floating.value = current
+            viewModelScope.launch { switchTo(slot.stream) }
+            if (oldMain != null && oldMain.id != slot.stream.id) addFloating(oldMain)
+            return
+        }
         val current = _floating.value.toMutableList()
-        current.removeAt(index).player.release()
+        current.removeAt(index)
+
+        // Reuse the floating player as the main one.
+        viewModelScope.launch { persistProgress() }
+        recording.stop()
+        _stream.value = slot.stream
+        watchKey = if (slot.stream.kind != StreamKind.LIVE) {
+            WatchHistory.streamKey(slot.stream.id)
+        } else {
+            null
+        }
+        _now.value = null
+        _next.value = null
+
+        _player.value = slot.player
+        playbackJob?.cancel()
+        playbackJob = viewModelScope.launch {
+            slot.player.state.collect { _playback.value = it }
+        }
+
+        epgJob?.cancel()
+        epgJob = viewModelScope.launch {
+            val (cur, upcoming) = epg.nowNext(slot.stream)
+            if (_stream.value?.id == slot.stream.id) {
+                _now.value = cur
+                _next.value = upcoming
+            }
+        }
+        channelListJob?.cancel()
+        channelListJob = viewModelScope.launch {
+            val channels = catalog.channelsOf(slot.stream.playlistId, slot.stream.kind)
+            val categoryId = _selectedCategoryId.value
+            _channelList.value = channels.filter {
+                categoryId == null || it.categoryId == categoryId
+            }
+        }
+
+        // Move the old main player into a floating window without reloading.
+        if (oldMain != null && oldMain.id != slot.stream.id) {
+            val floatingSlot = FloatingSlot(
+                stream = oldMain,
+                player = oldPlayer,
+                corner = floatingPrefs.corner(oldMain.uid),
+                widthFraction = floatingPrefs.widthFraction(oldMain.uid),
+            )
+            current.add(floatingSlot)
+        } else {
+            oldPlayer.release()
+        }
         _floating.value = current
-        viewModelScope.launch { switchTo(slot.stream) }
-        if (oldMain != null && oldMain.id != slot.stream.id) addFloating(oldMain)
     }
 
     fun setFloatingCorner(index: Int, corner: Int) {
