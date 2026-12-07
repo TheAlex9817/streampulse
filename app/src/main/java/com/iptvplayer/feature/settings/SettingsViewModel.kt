@@ -13,6 +13,7 @@ import com.iptvplayer.core.work.SyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -37,10 +38,12 @@ class SettingsViewModel @Inject constructor(
             emit(recording.recordings())
             kotlinx.coroutines.delay(2_000L)
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+        // The list is a directory scan: never on the main thread.
+    }.flowOn(kotlinx.coroutines.Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     fun deleteRecording(file: java.io.File) {
-        recording.delete(file)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { recording.delete(file) }
     }
 
     suspend fun exportBackup(): String = backup.export()

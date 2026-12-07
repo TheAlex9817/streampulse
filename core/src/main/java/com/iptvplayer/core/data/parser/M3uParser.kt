@@ -6,10 +6,7 @@ import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
-import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
-import java.nio.charset.CodingErrorAction
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -66,6 +63,10 @@ class M3uParser @Inject constructor() {
 
         var header = M3uHeader()
         var pending: PendingEntry? = null
+        // #EXTGRP / #EXTVLCOPT apply to the next URL whether they are written
+        // before or after its #EXTINF, so they live apart from the entry: a
+        // broken #EXTINF (no URL) must not leak its own attributes forward.
+        var directives: PendingEntry? = null
         var firstLine = true
 
         reader.forEachLine { rawLine ->
@@ -89,29 +90,22 @@ class M3uParser @Inject constructor() {
                 }
 
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
-                    val entry = parseExtInf(line)
-                    // A #EXTGRP or #EXTVLCOPT line written before the entry still
-                    // applies to it, the same way it does after it.
-                    pending = entry.copy(
-                        group = entry.group ?: pending?.group,
-                        userAgent = entry.userAgent ?: pending?.userAgent,
-                        referrer = entry.referrer ?: pending?.referrer,
-                    )
+                    pending = parseExtInf(line)
                 }
 
                 line.startsWith("#EXTGRP:", ignoreCase = true) -> {
                     val group = line.substringAfter(':').trim().ifEmpty { null }
-                    pending = (pending ?: PendingEntry(name = "")).copy(group = group)
+                    directives = (directives ?: PendingEntry(name = "")).copy(group = group)
                 }
 
                 line.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
                     val opt = line.substringAfter(':').trim()
                     val value = opt.substringAfter('=', "").trim()
                     if (value.isNotEmpty()) {
-                        pending = when (opt.substringBefore('=').trim().lowercase()) {
-                            "http-user-agent" -> (pending ?: PendingEntry(name = "")).copy(userAgent = value)
-                            "http-referrer" -> (pending ?: PendingEntry(name = "")).copy(referrer = value)
-                            else -> pending
+                        directives = when (opt.substringBefore('=').trim().lowercase()) {
+                            "http-user-agent" -> (directives ?: PendingEntry(name = "")).copy(userAgent = value)
+                            "http-referrer" -> (directives ?: PendingEntry(name = "")).copy(referrer = value)
+                            else -> directives
                         }
                     }
                 }
@@ -121,8 +115,16 @@ class M3uParser @Inject constructor() {
                 line.startsWith("#") -> Unit
 
                 else -> {
-                    buildEntry(pending, line)?.let(onEntry)
+                    // Explicit entry attributes win over bare directives.
+                    val current = pending
+                    val entry = current?.copy(
+                        group = current.group ?: directives?.group,
+                        userAgent = current.userAgent ?: directives?.userAgent,
+                        referrer = current.referrer ?: directives?.referrer,
+                    ) ?: directives
+                    buildEntry(entry, line)?.let(onEntry)
                     pending = null
+                    directives = null
                 }
             }
         }
@@ -204,33 +206,74 @@ class M3uParser @Inject constructor() {
 
     private fun detectCharset(input: InputStream): Pair<InputStream, Charset> {
         val buffered = if (input is BufferedInputStream) input else BufferedInputStream(input, BUFFER_SIZE)
-        buffered.mark(BUFFER_SIZE)
-        val sample = ByteArray(BUFFER_SIZE)
-        val read = runCatching { buffered.readFully(sample) }.getOrDefault(-1)
-        buffered.reset()
-        if (read <= 0) return buffered to Charsets.UTF_8
-        val bytes = if (read < sample.size) sample.copyOf(read) else sample
+        buffered.mark(MAX_SAMPLE + 1)
+        // Read until the first non-ASCII byte (or the cap): an all-ASCII prefix
+        // says nothing about the encoding, and a windows-1252 playlist can keep
+        // its first accent far past any fixed window.
+        val sample = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(BUFFER_SIZE)
+        var firstHigh = -1
+        var total = 0
+        try {
+            while (total < MAX_SAMPLE) {
+                val read = buffered.read(chunk, 0, minOf(chunk.size, MAX_SAMPLE - total))
+                if (read <= 0) break
+                if (firstHigh < 0) {
+                    for (index in 0 until read) {
+                        if (chunk[index].toInt() and 0xFF >= 0x80) {
+                            firstHigh = total + index
+                            break
+                        }
+                    }
+                }
+                sample.write(chunk, 0, read)
+                total += read
+                // Four bytes past the first high byte complete its UTF-8
+                // sequence, so the validator can judge it instead of dropping
+                // it as a possibly-truncated tail.
+                if (firstHigh >= 0 && total >= firstHigh + 4) break
+            }
+        } finally {
+            buffered.reset()
+        }
+        if (total == 0) return buffered to Charsets.UTF_8
+        val bytes = sample.toByteArray()
         val charset = if (isValidUtf8(bytes)) Charsets.UTF_8 else Charset.forName("windows-1252")
         return buffered to charset
     }
 
     private fun isValidUtf8(bytes: ByteArray): Boolean {
-        // The sampling window can cut a multi-byte character in half, so the last
-        // few bytes are excluded from the test.
-        val usable = if (bytes.size > 4) bytes.size - 4 else bytes.size
-        val decoder = Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-        return try {
-            decoder.decode(ByteBuffer.wrap(bytes, 0, usable))
-            true
-        } catch (_: CharacterCodingException) {
-            false
+        // Strict enough as a heuristic: an invalid lead or a missing
+        // continuation byte proves the stream is not UTF-8. A sequence cut by
+        // the end of the sample is inconclusive and assumed UTF-8.
+        var i = 0
+        val n = bytes.size
+        while (i < n) {
+            val b = bytes[i].toInt() and 0xFF
+            if (b < 0x80) {
+                i++
+                continue
+            }
+            val needed = when {
+                b in 0xC2..0xDF -> 1
+                b in 0xE0..0xEF -> 2
+                b in 0xF0..0xF4 -> 3
+                else -> return false
+            }
+            if (i + needed >= n) return true
+            for (k in 1..needed) {
+                if (bytes[i + k].toInt() and 0xFF !in 0x80..0xBF) return false
+            }
+            i += needed + 1
         }
+        return true
     }
 
     companion object {
         private const val BUFFER_SIZE = 1 shl 16
+
+        /** How far the charset probe reads before giving up and assuming UTF-8. */
+        private const val MAX_SAMPLE = 1 shl 18
         private const val EXTM3U = "#EXTM3U"
 
         /**

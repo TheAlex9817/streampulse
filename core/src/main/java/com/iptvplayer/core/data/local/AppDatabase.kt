@@ -40,7 +40,8 @@ import com.iptvplayer.core.data.model.WatchHistory
     // v6 adds HTTP validators, manual EPG overrides and watch history. The
     // migration below is the only path: the app now ships to users, so a
     // destructive fallback would wipe their 20k-channel catalogue.
-    version = 7,
+    // v8 only adds indices (guide boundary + search join); no table changes.
+    version = 8,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -76,6 +77,25 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE UNIQUE INDEX IF NOT EXISTS index_streams_playlistId_uid_kind " +
                         "ON streams(playlistId, uid, kind)",
+                )
+            }
+        }
+
+        /**
+         * v8 adds two indices and nothing else: `streams(playlistId, epgKey)`
+         * for the guide search join and `epg_programs(endUtc)` for the
+         * now-playing ticker. The names must match what Room generates from
+         * the entity annotations, or it refuses to open the database.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_streams_playlistId_epgKey " +
+                        "ON streams(playlistId, epgKey)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_epg_programs_endUtc " +
+                        "ON epg_programs(endUtc)",
                 )
             }
         }

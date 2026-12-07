@@ -155,6 +155,20 @@ class M3uParserTest {
     }
 
     @Test
+    fun `decodes windows-1252 when the first accent is far into the file`() {
+        val content = buildString {
+            append("#EXTM3U\n")
+            // More than the old 64 KiB sampling window of pure ASCII.
+            repeat(3_000) { append("#EXTINF:-1,Channel $it\nhttp://host/$it.ts\n") }
+            append("#EXTINF:-1,Televisión Española\n")
+            append("http://host/tdp.ts\n")
+        }
+        val bytes = content.toByteArray(charset("windows-1252"))
+
+        assertEquals("Televisión Española", parse(bytes).last().name)
+    }
+
+    @Test
     fun `strips the utf-8 bom`() {
         val bytes = ByteArray(3) { byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())[it] } +
             "#EXTM3U\n#EXTINF:-1,Canal\nhttp://host/c.ts\n".toByteArray(Charsets.UTF_8)
@@ -179,6 +193,22 @@ class M3uParserTest {
         assertEquals(1, entries.size)
         assertEquals("Real", entries[0].name)
         assertTrue(entries[0].url.endsWith("/real.ts"))
+    }
+
+    @Test
+    fun `a broken extinf does not leak its group into the next entry`() {
+        val entries = parse(
+            """
+            #EXTM3U
+            #EXTINF:-1 group-title="Leaked",Broken
+            #EXTINF:-1,Real
+            http://host/real.ts
+            """.trimIndent(),
+        )
+
+        assertEquals(1, entries.size)
+        assertEquals("Real", entries[0].name)
+        assertNull(entries[0].group)
     }
 
     @Test

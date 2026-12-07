@@ -18,8 +18,9 @@ import java.util.zip.GZIPOutputStream
 class BenchmarkTest {
 
     private fun time(label: String, block: () -> Unit) {
-        // Warm up
-        repeat(2) { block() }
+        // Warm up enough for the JIT: with two warmups the same code measured
+        // 3-5x apart between runs.
+        repeat(WARMUP) { block() }
         val start = System.nanoTime()
         repeat(ITERATIONS) { block() }
         val ms = (System.nanoTime() - start) / 1_000_000.0 / ITERATIONS
@@ -64,6 +65,13 @@ class BenchmarkTest {
     }
 
     @Test
+    fun benchXmltvTime() {
+        time("XmltvParser.parseXmltvTime x100k") {
+            repeat(100_000) { XmltvParser.parseXmltvTime("20261017183000 +0200") }
+        }
+    }
+
+    @Test
     fun benchImageUrlSanitize() {
         val url = "https://image.example.com/a.png tvg-country=ES\tfoo"
         time("sanitizeImageUrl x100k") {
@@ -91,6 +99,7 @@ class BenchmarkTest {
     companion object {
         private const val CHANNELS = 50_000
         private const val PROGRAMMES = 50_000
-        private const val ITERATIONS = 3
+        private const val WARMUP = 3
+        private const val ITERATIONS = 5
     }
 }

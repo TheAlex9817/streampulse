@@ -23,6 +23,9 @@ import androidx.room.PrimaryKey
     indices = [
         Index(value = ["playlistId", "xmltvChannelId", "startUtc"], unique = true),
         Index(value = ["playlistId", "startUtc", "endUtc"]),
+        // The "now playing" ticker sleeps until MIN(endUtc) ahead: without this
+        // index that query walked the whole guide every wake.
+        Index(value = ["endUtc"]),
     ],
 )
 data class EpgProgram(

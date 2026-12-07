@@ -102,7 +102,6 @@ class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactor
         // Background refreshes follow the settings, wherever they are changed.
         appScope.launch {
             settings.settings
-                .map { it }
                 .distinctUntilChanged()
                 .collectLatest { snapshot ->
                     syncScheduler.applySchedule(

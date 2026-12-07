@@ -197,4 +197,22 @@ class XtreamClientTest {
             server.takeRequest().path,
         )
     }
+
+    @Test
+    fun `streams refuses a non-array answer instead of reporting zero channels`() = runTest {
+        // A panel that answers with an error object must not look like an
+        // empty catalogue: the importer would delete every stored channel.
+        enqueue("""{ "user_info": { "auth": 0 }, "error": "blocked" }""")
+
+        val failure = runCatching { client.streams(endpoint, StreamKind.LIVE) }.exceptionOrNull()
+
+        assertTrue(failure is XtreamException)
+    }
+
+    @Test
+    fun `streams keeps the empty array meaning the provider has no channels`() = runTest {
+        enqueue("[]")
+
+        assertTrue(client.streams(endpoint, StreamKind.LIVE).isEmpty())
+    }
 }

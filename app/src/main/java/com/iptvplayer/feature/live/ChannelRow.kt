@@ -176,10 +176,11 @@ fun ChannelRow(
                     // The progress bar belongs to the programme line: it sits
                     // under the text and spans only the text column, not the
                     // whole row.
-                    if (showProgress && program != null && program.progressAt(now) > 0f) {
+                    val progress = if (showProgress && program != null) program.progressAt(now) else 0f
+                    if (progress > 0f) {
                         Spacer(Modifier.height(4.dp))
                         LinearProgressIndicator(
-                            progress = { program.progressAt(now) },
+                            progress = { progress },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(2.dp),

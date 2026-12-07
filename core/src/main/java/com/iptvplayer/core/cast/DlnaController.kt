@@ -4,6 +4,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /**
@@ -14,7 +16,7 @@ import java.io.IOException
  */
 class DlnaController(private val client: OkHttpClient) {
 
-    fun setUri(device: DlnaDevice, url: String, title: String = "IPTV"): Boolean =
+    suspend fun setUri(device: DlnaDevice, url: String, title: String = "IPTV"): Boolean =
         send(device, "SetAVTransportURI", """
             <u:SetAVTransportURI xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
               <InstanceID>0</InstanceID>
@@ -23,7 +25,7 @@ class DlnaController(private val client: OkHttpClient) {
             </u:SetAVTransportURI>
         """.trimIndent())
 
-    fun play(device: DlnaDevice): Boolean =
+    suspend fun play(device: DlnaDevice): Boolean =
         send(device, "Play", """
             <u:Play xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
               <InstanceID>0</InstanceID>
@@ -31,21 +33,21 @@ class DlnaController(private val client: OkHttpClient) {
             </u:Play>
         """.trimIndent())
 
-    fun pause(device: DlnaDevice): Boolean =
+    suspend fun pause(device: DlnaDevice): Boolean =
         send(device, "Pause", """
             <u:Pause xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
               <InstanceID>0</InstanceID>
             </u:Pause>
         """.trimIndent())
 
-    fun stop(device: DlnaDevice): Boolean =
+    suspend fun stop(device: DlnaDevice): Boolean =
         send(device, "Stop", """
             <u:Stop xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
               <InstanceID>0</InstanceID>
             </u:Stop>
         """.trimIndent())
 
-    fun seek(device: DlnaDevice, target: String): Boolean =
+    suspend fun seek(device: DlnaDevice, target: String): Boolean =
         send(device, "Seek", """
             <u:Seek xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
               <InstanceID>0</InstanceID>
@@ -54,21 +56,25 @@ class DlnaController(private val client: OkHttpClient) {
             </u:Seek>
         """.trimIndent())
 
-    private fun send(device: DlnaDevice, action: String, body: String): Boolean {
-        val envelope = """<?xml version="1.0" encoding="utf-8"?>
+    private suspend fun send(device: DlnaDevice, action: String, body: String): Boolean {
+        // SOAP is a network round trip: never on the caller's (main) thread,
+        // where a slow renderer would freeze the player UI.
+        return withContext(Dispatchers.IO) {
+            val envelope = """<?xml version="1.0" encoding="utf-8"?>
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
   <s:Body>$body</s:Body>
 </s:Envelope>"""
-        val request = Request.Builder()
-            .url(device.controlUrl)
-            .addHeader("Content-Type", "text/xml; charset=\"utf-8\"")
-            .addHeader("SOAPAction", "\"urn:schemas-upnp-org:service:AVTransport:1#$action\"")
-            .post(envelope.toRequestBody("text/xml; charset=utf-8".toMediaType()))
-            .build()
-        return try {
-            client.newCall(request).execute().use { it.isSuccessful }
-        } catch (_: IOException) {
-            false
+            val request = Request.Builder()
+                .url(device.controlUrl)
+                .addHeader("Content-Type", "text/xml; charset=\"utf-8\"")
+                .addHeader("SOAPAction", "\"urn:schemas-upnp-org:service:AVTransport:1#$action\"")
+                .post(envelope.toRequestBody("text/xml; charset=utf-8".toMediaType()))
+                .build()
+            try {
+                client.newCall(request).execute().use { it.isSuccessful }
+            } catch (_: IOException) {
+                false
+            }
         }
     }
 

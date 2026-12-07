@@ -71,6 +71,7 @@ class RefreshPlaylistsWorker @AssistedInject constructor(
         const val NO_PLAYLIST = -1L
         /** Set by SyncScheduler for a sync the user explicitly asked for. */
         const val KEY_ON_DEMAND = "on_demand"
-        private const val MAX_RETRIES = 3
+        /** Shared with EpgSyncWorker: one retry policy for background syncs. */
+        const val MAX_RETRIES = 3
     }
 }

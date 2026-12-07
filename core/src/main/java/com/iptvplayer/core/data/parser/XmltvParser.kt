@@ -293,28 +293,65 @@ class XmltvParser(
          */
         fun parseXmltvTime(value: String?): Long {
             if (value.isNullOrBlank()) return 0L
-            val trimmed = value.trim()
-            val digits = trimmed.takeWhile { it.isDigit() }
-            if (digits.length < 12) return 0L
-            val year = digits.substring(0, 4).toIntOrNull() ?: return 0L
-            val month = digits.substring(4, 6).toIntOrNull() ?: return 0L
-            val day = digits.substring(6, 8).toIntOrNull() ?: return 0L
-            val hour = digits.substring(8, 10).toIntOrNull() ?: return 0L
-            val minute = digits.substring(10, 12).toIntOrNull() ?: return 0L
-            val second = if (digits.length >= 14) digits.substring(12, 14).toIntOrNull() ?: 0 else 0
+            val s = value
+            var start = 0
+            while (start < s.length && s[start] == ' ') start++
+            var end = start
+            while (end < s.length && s[end].isDigit()) end++
+            val digitCount = end - start
+            if (digitCount < 12) return 0L
 
-            val zoneText = trimmed.substring(digits.length).trim()
-            val zone = when {
-                zoneText.isEmpty() -> ZoneOffset.UTC
-                zoneText.equals("Z", ignoreCase = true) -> ZoneOffset.UTC
-                else -> runCatching {
-                    val sign = if (zoneText.startsWith("-")) -1 else 1
-                    val zoneDigits = zoneText.filter { it.isDigit() }
-                    val hours = zoneDigits.take(2).toIntOrNull() ?: 0
-                    val minutes = zoneDigits.drop(2).take(2).toIntOrNull() ?: 0
-                    ZoneOffset.ofHoursMinutes(sign * hours, sign * minutes)
-                }.getOrNull() ?: return 0L
+            // yyyyMMddHHmm[ss], read straight from the string: this runs twice
+            // per programme, so the old substring-per-field version was a
+            // third of the whole parse.
+            var year = 0
+            var month = 0
+            var day = 0
+            var hour = 0
+            var minute = 0
+            var second = 0
+            var field = 0
+            var acc = 0
+            var count = 0
+            var width = 4
+            for (k in start until start + minOf(digitCount, 14)) {
+                acc = acc * 10 + (s[k] - '0')
+                count++
+                if (count == width) {
+                    when (field) {
+                        0 -> year = acc
+                        1 -> month = acc
+                        2 -> day = acc
+                        3 -> hour = acc
+                        4 -> minute = acc
+                        else -> second = acc
+                    }
+                    field++
+                    acc = 0
+                    count = 0
+                    width = 2
+                }
             }
+
+            var z = end
+            while (z < s.length && s[z].isWhitespace()) z++
+            val zone = if (z >= s.length || s[z].equals('Z', ignoreCase = true)) {
+                ZoneOffset.UTC
+            } else {
+                val sign = if (s[z] == '-') -1 else 1
+                var hours = 0
+                var minutes = 0
+                var seen = 0
+                var q = z + 1
+                while (q < s.length && s[q].isDigit() && seen < 4) {
+                    if (seen < 2) hours = hours * 10 + (s[q] - '0') else minutes = minutes * 10 + (s[q] - '0')
+                    seen++
+                    q++
+                }
+                runCatching { ZoneOffset.ofHoursMinutes(sign * hours, sign * minutes) }
+                    .getOrNull() ?: return 0L
+            }
+
             return try {
                 LocalDateTime.of(year, month, day, hour, minute, second).toInstant(zone).toEpochMilli()
             } catch (_: Exception) {

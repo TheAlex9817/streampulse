@@ -103,7 +103,10 @@ class SeriesDetailViewModel @Inject constructor(
 
     private suspend fun sync(stream: Stream) {
         when (val result = series.sync(stream)) {
-            is EpisodeSyncResult.Failed -> _state.value = SeriesDetailState.Failed(result.message)
+            // A failed refresh must not hide episodes that are already cached:
+            // the error is only the answer when there is nothing to show.
+            is EpisodeSyncResult.Failed ->
+                if (cached.isEmpty()) _state.value = SeriesDetailState.Failed(result.message) else publish(stream)
             is EpisodeSyncResult.Imported, EpisodeSyncResult.NotApplicable -> publish(stream)
         }
     }

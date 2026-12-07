@@ -136,9 +136,11 @@ fun SettingsScreen(
                 visualTransformation = PasswordVisualTransformation(),
             )
             TextButton(onClick = {
-                // Skip the write when the field was not touched: Save on a
-                // fresh screen must never delete the stored PIN.
-                pin?.let { edited -> viewModel.setParentalPin(edited.takeIf { it.length == 4 }) }
+                when (val action = pinSaveAction(pin)) {
+                    PinSave.NoChange -> Unit
+                    PinSave.Clear -> viewModel.setParentalPin(null)
+                    is PinSave.Set -> viewModel.setParentalPin(action.pin)
+                }
             }) {
                 Text(stringResource(R.string.action_save))
             }
@@ -429,6 +431,29 @@ internal fun displayedSetting(edited: String?, stored: String?): String =
  */
 internal fun displayedBufferSeconds(edited: Float?, storedMs: Int): Float =
     edited ?: storedMs / 1000f
+
+/** What Save does with the parental PIN field. */
+internal sealed interface PinSave {
+    /** The field was not touched, or holds a partial PIN: write nothing. */
+    data object NoChange : PinSave
+
+    /** The field is empty: remove the stored PIN. */
+    data object Clear : PinSave
+
+    /** Four digits: store this PIN. */
+    data class Set(val pin: String) : PinSave
+}
+
+/**
+ * A partial PIN is not a decision: typing one or two digits and pressing Save
+ * must never delete the stored PIN. Only an empty field clears it.
+ */
+internal fun pinSaveAction(edited: String?): PinSave = when {
+    edited == null -> PinSave.NoChange
+    edited.isEmpty() -> PinSave.Clear
+    edited.length == 4 -> PinSave.Set(edited)
+    else -> PinSave.NoChange
+}
 
 /**
  * A settings field that stays the size of a field.

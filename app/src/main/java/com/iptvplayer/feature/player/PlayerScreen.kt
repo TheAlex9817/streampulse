@@ -555,6 +555,44 @@ private fun PlayerOverlay(
     val dlnaDevices = remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
     var dlnaTarget by remember { mutableStateOf<DlnaDevice?>(null) }
 
+    // One discovery pass shared by the Cast button and the dialog's retry.
+    suspend fun discoverTargets() {
+        val router = androidx.mediarouter.media.MediaRouter.getInstance(context)
+        val selector = androidx.mediarouter.media.MediaRouteSelector.Builder()
+            .addControlCategory(
+                com.google.android.gms.cast.CastMediaControlIntent.categoryForCast(
+                    com.google.android.gms.cast.CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID,
+                ),
+            )
+            .build()
+        val callback = object : androidx.mediarouter.media.MediaRouter.Callback() {
+            override fun onRouteAdded(
+                router: androidx.mediarouter.media.MediaRouter,
+                route: androidx.mediarouter.media.MediaRouter.RouteInfo,
+            ) {
+                if (route.matchesSelector(selector) && !route.isDefault && !route.isDefaultOrBluetooth() &&
+                    route.name != "HDMI" && !route.name.contains("Built-in", ignoreCase = true)
+                ) {
+                    castRoutes.add(route)
+                }
+            }
+        }
+        router.addCallback(
+            selector,
+            callback,
+            androidx.mediarouter.media.MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY,
+        )
+        try {
+            dlnaDevices.value = DlnaDiscovery().discover()
+            kotlinx.coroutines.delay(3000)
+        } finally {
+            // Also on cancellation: a callback left registered keeps writing
+            // into a composition that no longer exists.
+            router.removeCallback(callback)
+        }
+        discovering = false
+    }
+
     val scrim = Brush.verticalGradient(
         colors = listOf(
             Color.Black.copy(alpha = 0.72f),
@@ -615,33 +653,7 @@ private fun PlayerOverlay(
                             discovering = true
                             castRoutes.clear()
                             dlnaDevices.value = emptyList()
-                            scope.launch {
-                                // Chromecast discovery
-                                val router = androidx.mediarouter.media.MediaRouter.getInstance(context)
-                                val selector = androidx.mediarouter.media.MediaRouteSelector.Builder()
-                                    .addControlCategory(
-                                        com.google.android.gms.cast.CastMediaControlIntent.categoryForCast(
-                                            com.google.android.gms.cast.CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID,
-                                        ),
-                                    )
-                                    .build()
-                                val cb = object : androidx.mediarouter.media.MediaRouter.Callback() {
-                                    override fun onRouteAdded(router: androidx.mediarouter.media.MediaRouter, route: androidx.mediarouter.media.MediaRouter.RouteInfo) {
-                                        if (route.matchesSelector(selector) && !route.isDefault && !route.isDefaultOrBluetooth()
-                                            && route.name != "HDMI" && !route.name.contains("Built-in", ignoreCase = true)
-                                        ) {
-                                            castRoutes.add(route)
-                                        }
-                                    }
-                                }
-                                router.addCallback(selector, cb, androidx.mediarouter.media.MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
-                                // DLNA discovery in parallel
-                                val dlna = DlnaDiscovery().discover()
-                                dlnaDevices.value = dlna
-                                kotlinx.coroutines.delay(3000)
-                                router.removeCallback(cb)
-                                discovering = false
-                            }
+                            scope.launch { discoverTargets() }
                         },
                         modifier = Modifier.tvFocusable(
                             androidx.compose.foundation.shape.CircleShape,
@@ -817,30 +829,7 @@ private fun PlayerOverlay(
                         discovering = true
                         castRoutes.clear()
                         dlnaDevices.value = emptyList()
-                        scope.launch {
-                            val router = androidx.mediarouter.media.MediaRouter.getInstance(context)
-                            val selector = androidx.mediarouter.media.MediaRouteSelector.Builder()
-                                .addControlCategory(
-                                    com.google.android.gms.cast.CastMediaControlIntent.categoryForCast(
-                                        com.google.android.gms.cast.CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID,
-                                    ),
-                                )
-                                .build()
-                            val cb = object : androidx.mediarouter.media.MediaRouter.Callback() {
-                                override fun onRouteAdded(router: androidx.mediarouter.media.MediaRouter, route: androidx.mediarouter.media.MediaRouter.RouteInfo) {
-                                    if (route.matchesSelector(selector) && !route.isDefault && !route.isDefaultOrBluetooth()
-                                        && route.name != "HDMI" && !route.name.contains("Built-in", ignoreCase = true)
-                                    ) {
-                                        castRoutes.add(route)
-                                    }
-                                }
-                            }
-                            router.addCallback(selector, cb, androidx.mediarouter.media.MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
-                            dlnaDevices.value = DlnaDiscovery().discover()
-                            kotlinx.coroutines.delay(3000)
-                            router.removeCallback(cb)
-                            discovering = false
-                        }
+                        scope.launch { discoverTargets() }
                     }) { Text("Buscar de nuevo") }
                 }
             },

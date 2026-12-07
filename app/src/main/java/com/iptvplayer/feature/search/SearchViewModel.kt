@@ -45,10 +45,13 @@ class SearchViewModel @Inject constructor(
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
-    private val terms: Flow<String> = _query
+    // One shared debounce pipeline: as a cold Flow, each of the five consumers
+    // below re-ran the debounce on every keystroke.
+    private val terms: StateFlow<String> = _query
         .debounce(DEBOUNCE_MS)
         .map { it.trim() }
         .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
     val channels: Flow<PagingData<Stream>> = terms
         .flatMapLatest { text ->
@@ -97,7 +100,6 @@ class SearchViewModel @Inject constructor(
      * [query], or the stale empty state flashes while the keystrokes are pending.
      */
     val settledTerm: StateFlow<String> = terms
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(TIMEOUT_MS), "")
 
     fun onQueryChange(value: String) {
         _query.value = value

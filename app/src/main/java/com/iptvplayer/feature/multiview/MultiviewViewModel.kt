@@ -143,12 +143,15 @@ class MultiviewViewModel @Inject constructor(
         _layout.value = newLayout
         _slots.value = List(newLayout.tileCount) { index -> current.getOrNull(index) }
         val preferred = _active.value.coerceIn(0, newLayout.tileCount - 1)
-        val target = if (_slots.value.getOrNull(preferred) != null) {
-            preferred
+        val target = resolveActiveIndex(_slots.value.map { it != null }, preferred)
+        if (target >= 0) {
+            setActive(target)
         } else {
-            _slots.value.indexOfFirst { it != null }
+            // Every tile is empty: leaving the old index behind would make the
+            // next put() index a list that no longer has it.
+            _active.value = 0
+            pipController.clearPlayback()
         }
-        if (target >= 0) setActive(target) else pipController.clearPlayback()
         persist()
     }
 
@@ -176,7 +179,7 @@ class MultiviewViewModel @Inject constructor(
             current[target]?.player?.release()
             current[target] = createSlot(stream, muted = target != _active.value)
             _slots.value = current
-            if (current[_active.value] == null) setActive(target)
+            if (current.getOrNull(_active.value) == null) setActive(target)
             persist()
         }
     }
@@ -278,4 +281,13 @@ class MultiviewViewModel @Inject constructor(
         const val SEARCH_LIMIT = 40
         const val EMPTY_ID = -1L
     }
+}
+
+/**
+ * Keeps the focused tile valid when the mosaic changes: the current tile when
+ * it still holds a channel, otherwise the first occupied one, otherwise -1.
+ */
+internal fun resolveActiveIndex(occupied: List<Boolean>, current: Int): Int {
+    if (occupied.getOrNull(current) == true) return current
+    return occupied.indexOfFirst { it }
 }

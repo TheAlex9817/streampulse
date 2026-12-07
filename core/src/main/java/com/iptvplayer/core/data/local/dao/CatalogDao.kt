@@ -152,12 +152,6 @@ interface CatalogDao {
     @Query("UPDATE streams SET epgKey = :epgKey WHERE id = :streamId")
     suspend fun setEpgKey(streamId: Long, epgKey: String?)
 
-    @Query("SELECT * FROM streams WHERE playlistId = :playlistId AND uid = :uid LIMIT 1")
-    suspend fun streamByUid(playlistId: Long, uid: String): Stream?
-
-    @Query("SELECT COUNT(*) FROM streams WHERE playlistId = :playlistId AND kind = :kind")
-    suspend fun countByKind(playlistId: Long, kind: StreamKind): Int
-
     @Query("SELECT * FROM streams WHERE kind = :kind AND playlistId = :playlistId ORDER BY sortIndex ASC")
     suspend fun streamsOfPlaylist(playlistId: Long, kind: StreamKind): List<Stream>
 
@@ -235,9 +229,6 @@ interface CatalogDao {
     @Query("DELETE FROM streams WHERE playlistId = :playlistId AND kind = :kind")
     suspend fun deleteStreamsOfKind(playlistId: Long, kind: StreamKind)
 
-    @Query("DELETE FROM streams WHERE playlistId = :playlistId")
-    suspend fun deleteStreamsOfPlaylist(playlistId: Long)
-
     // ------------------------------------------------------------------ episodes
 
     // Episodes hang off a SERIES row (`streamId`) with ON DELETE CASCADE, so
@@ -245,9 +236,6 @@ interface CatalogDao {
 
     @Query("SELECT * FROM episodes WHERE streamId = :streamId ORDER BY season ASC, episodeNumber ASC")
     fun observeEpisodes(streamId: Long): Flow<List<Episode>>
-
-    @Query("SELECT * FROM episodes WHERE streamId = :streamId ORDER BY season ASC, episodeNumber ASC")
-    suspend fun episodesOfStream(streamId: Long): List<Episode>
 
     @Query("SELECT * FROM episodes WHERE id = :id")
     suspend fun episodeById(id: Long): Episode?
@@ -260,7 +248,4 @@ interface CatalogDao {
 
     @Query("DELETE FROM episodes WHERE streamId = :streamId")
     suspend fun deleteEpisodesOfStream(streamId: Long)
-
-    @Query("DELETE FROM episodes WHERE playlistId = :playlistId")
-    suspend fun deleteEpisodesOfPlaylist(playlistId: Long)
 }

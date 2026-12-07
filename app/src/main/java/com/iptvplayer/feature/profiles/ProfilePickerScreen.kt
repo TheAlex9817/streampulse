@@ -173,7 +173,10 @@ private fun AddProfileDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name, pin.takeIf { it.length == 4 }) }) {
+            TextButton(
+                enabled = pin.isEmpty() || pin.length == 4,
+                onClick = { onConfirm(name, pin.takeIf { it.length == 4 }) },
+            ) {
                 Text(stringResource(R.string.action_save))
             }
         },
@@ -205,7 +208,10 @@ private fun SetPinDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(pin.takeIf { it.length == 4 }) }) {
+            TextButton(
+                enabled = pin.isEmpty() || pin.length == 4,
+                onClick = { onConfirm(pin.takeIf { it.length == 4 }) },
+            ) {
                 Text(stringResource(R.string.action_save))
             }
         },

@@ -34,4 +34,24 @@ class SettingsFieldResolutionTest {
     fun `edited buffer value wins over the stored one`() {
         assertEquals(4f, displayedBufferSeconds(edited = 4f, storedMs = 1500))
     }
+
+    @Test
+    fun `a partial PIN is not a decision to clear the stored one`() {
+        assertEquals(PinSave.NoChange, pinSaveAction("12"))
+    }
+
+    @Test
+    fun `an empty PIN field clears the stored one`() {
+        assertEquals(PinSave.Clear, pinSaveAction(""))
+    }
+
+    @Test
+    fun `four digits save the PIN`() {
+        assertEquals(PinSave.Set("1234"), pinSaveAction("1234"))
+    }
+
+    @Test
+    fun `an untouched PIN field writes nothing`() {
+        assertEquals(PinSave.NoChange, pinSaveAction(null))
+    }
 }

@@ -96,7 +96,12 @@ class XtreamClient @Inject constructor(
             StreamKind.SERIES -> "get_series"
         }
         val extra = if (categoryId != null) mapOf("category_id" to categoryId) else emptyMap()
-        return apiCall(endpoint, action, extra).asObjectArray().mapNotNull { obj ->
+        val body = apiCall(endpoint, action, extra)
+        // An error object is not an empty catalogue: treating it as one would
+        // make the importer delete every stored stream of this kind.
+        val list = body as? JsonArray
+            ?: throw XtreamException("The server returned an unexpected stream list")
+        return list.mapNotNull { it as? JsonObject }.mapNotNull { obj ->
             val id = obj.string("stream_id")
                 ?: obj.string("series_id")
                 ?: obj.string("vod_id")

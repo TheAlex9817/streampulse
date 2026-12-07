@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
-import android.media.MediaFormat
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
@@ -81,8 +80,8 @@ class IptvPlayer(
                 Player.STATE_BUFFERING -> _state.update { it.copy(status = PlaybackStatus.Buffering) }
                 Player.STATE_READY -> _state.update {
                     it.copy(
-                        status = if (exoPlayer.isPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused,
-                        isLive = exoPlayer.isCurrentMediaItemLive,
+                        status = if (activePlayer.isPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused,
+                        isLive = activePlayer.isCurrentMediaItemLive,
                     )
                 }
                 Player.STATE_ENDED -> _state.update { it.copy(status = PlaybackStatus.Ended) }
@@ -130,13 +129,13 @@ class IptvPlayer(
                         videoWidth = video?.width ?: state.info.videoWidth,
                         videoHeight = video?.height ?: state.info.videoHeight,
                         videoCodec = video?.sampleMimeType?.let { codecName(it) },
-                        videoBitrate = video?.averageBitrate ?: 0,
-                        videoPeakBitrate = video?.peakBitrate ?: 0,
+                        videoBitrate = video?.averageBitrate?.takeIf { it > 0 } ?: 0,
+                        videoPeakBitrate = video?.peakBitrate?.takeIf { it > 0 } ?: 0,
                         audioCodec = audio?.sampleMimeType?.let { codecName(it) },
                         audioChannels = audio?.channelCount ?: 0,
                         audioSampleRate = audio?.sampleRate ?: 0,
                         audioLanguage = audio?.language,
-                        audioBitrate = audio?.averageBitrate ?: 0,
+                        audioBitrate = audio?.averageBitrate?.takeIf { it > 0 } ?: 0,
                         container = containerName(url) ?: state.info.container,
                     ),
                 )
@@ -194,11 +193,19 @@ class IptvPlayer(
                     castPlayer.playWhenReady = exoPlayer.playWhenReady
                     castPlayer.prepare()
                 }
+                // The television now decodes: leaving the local player running
+                // played everything twice.
+                exoPlayer.pause()
+                // The state must follow the player that is actually decoding.
+                exoPlayer.removeListener(playerListener)
+                castPlayer?.addListener(playerListener)
                 _isCasting.value = true
                 _state.update { it.copy(isCasting = true) }
             }
 
             override fun onCastSessionUnavailable() {
+                castPlayer?.removeListener(playerListener)
+                exoPlayer.addListener(playerListener)
                 _isCasting.value = false
                 _state.update { it.copy(isCasting = false) }
                 exoPlayer.seekTo(castPlayer?.currentPosition ?: 0L)
@@ -244,17 +251,8 @@ class IptvPlayer(
         val measured = framesInWindow * 1_000_000_000.0 / elapsedNs
         windowStartNs = now
         framesInWindow = 0
-        val declared = format.frameRate.takeIf { it > 0f }?.toInt()
-            ?: mediaFormat?.let { mf ->
-                if (mf.containsKey(MediaFormat.KEY_FRAME_RATE)) mf.getInteger(MediaFormat.KEY_FRAME_RATE) else null
-            }
         _state.update {
-            it.copy(
-                info = it.info.copy(
-                    frameRate = measured.toFloat(),
-                    frameRateDeclared = declared,
-                ),
-            )
+            it.copy(info = it.info.copy(frameRate = measured.toFloat()))
         }
     }
 
@@ -310,7 +308,8 @@ class IptvPlayer(
 
     fun togglePlayPause() {
         if (released) return
-        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+        val player = activePlayer
+        if (player.isPlaying) player.pause() else player.play()
     }
 
     /** Multiview uses 0 for the tiles that are not carrying the audio. */
@@ -354,6 +353,7 @@ class IptvPlayer(
         exoPlayer.removeListener(playerListener)
         exoPlayer.stop()
         exoPlayer.release()
+        castPlayer?.removeListener(playerListener)
         castPlayer?.release()
     }
 
@@ -380,10 +380,11 @@ class IptvPlayer(
             .build()
         // A retry of a failed source starts from the beginning; only the first
         // prepare of a newly selected movie/episode consumes the resume point.
-        exoPlayer.setMediaItem(item, startPositionMs)
+        val player = activePlayer
+        player.setMediaItem(item, startPositionMs)
         startPositionMs = 0L
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+        player.prepare()
+        player.playWhenReady = true
     }
 
     /**

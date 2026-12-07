@@ -44,7 +44,7 @@ class EpgSyncWorker @AssistedInject constructor(
             }
         }
         val allFailed = failures == targets.size
-        return if (allFailed && runAttemptCount < 3) Result.retry() else Result.success()
+        return if (allFailed && runAttemptCount < RefreshPlaylistsWorker.MAX_RETRIES) Result.retry() else Result.success()
     }
 
     companion object {

@@ -46,7 +46,11 @@ class DlnaDiscovery {
                     val text = String(resp.data, 0, resp.length, Charsets.UTF_8)
                     parseLocation(text)?.let { loc ->
                         if (!found.containsKey(loc)) {
-                            parseDevice(loc)?.let { dev -> found[loc] = dev }
+                            // Fetching the description is a network round trip:
+                            // give it only what is left of the discovery window,
+                            // or a few slow devices stretch a 4 s search to 20 s.
+                            val remaining = (deadline - System.currentTimeMillis()).toInt().coerceAtLeast(1)
+                            parseDevice(loc, remaining)?.let { dev -> found[loc] = dev }
                         }
                     }
                 } catch (_: Exception) {
@@ -69,12 +73,13 @@ class DlnaDiscovery {
         return null
     }
 
-    private fun parseDevice(location: String): DlnaDevice? {
+    private fun parseDevice(location: String, timeoutMs: Int): DlnaDevice? {
         return try {
             val url = URL(location)
             val conn = url.openConnection()
-            conn.connectTimeout = 3000
-            conn.readTimeout = 3000
+            val timeout = timeoutMs.coerceIn(1, 3000)
+            conn.connectTimeout = timeout
+            conn.readTimeout = timeout
             val stream = conn.getInputStream()
             val factory = XmlPullParserFactory.newInstance()
             val parser = factory.newPullParser()

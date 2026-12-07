@@ -1,6 +1,7 @@
 package com.iptvplayer.core.data.remote
 
 import com.iptvplayer.core.di.DownloadClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -66,6 +67,10 @@ class HttpDownloads @Inject constructor(
                 DownloadOutcome.Loaded(value, meta)
             }
         } catch (e: IOException) {
+            throw e
+        } catch (e: CancellationException) {
+            // A cancelled import must propagate as cancellation, not be
+            // recorded as a failed download the caller can no longer recognise.
             throw e
         } catch (e: Exception) {
             throw IOException("Could not read $url: ${e.message ?: "unknown error"}", e)

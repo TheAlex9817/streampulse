@@ -16,10 +16,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -71,7 +71,9 @@ fun CatalogGridScreen(
     val playlists by viewModel.playlistList.collectAsStateWithLifecycle()
     // The hero follows the focused card, like every TV home screen: moving the
     // D-pad swaps the artwork and the title in the banner.
-    var focused by remember { mutableStateOf<Stream?>(null) }
+    // Held as a raw state and read only inside HeroSection: a focus move then
+    // recomposes the banner, not this whole screen (rail, chips, grid).
+    val focused = remember { mutableStateOf<Stream?>(null) }
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
     val count by viewModel.itemCount.collectAsStateWithLifecycle()
@@ -81,7 +83,7 @@ fun CatalogGridScreen(
     // A changed filter invalidates the focused card: the hero would otherwise
     // keep showing a title that is no longer on screen.
     LaunchedEffect(filters) {
-        focused = null
+        focused.value = null
     }
 
     val open: (Stream) -> Unit = { stream -> onOpen(stream, filters.categoryId) }
@@ -122,20 +124,13 @@ fun CatalogGridScreen(
             // wherever the platform default leaves it.
             VerticalDivider(modifier = Modifier.fillMaxHeight())
             Column(modifier = Modifier.weight(1f)) {
-                // peek() throws on an empty snapshot, so the guard is not
-                // optional: the grid composes before the first page arrives.
-                val heroStream = focused ?: if (paged.itemCount > 0) paged.peek(0) else null
-                heroStream?.let { hero: Stream ->
-                    // A 1080p TV has 540 dp of height: the phone-sized hero plus
-                    // the chip stack would leave no room for a whole card row.
-                    HeroBanner(
-                        stream = hero,
-                        onPlay = { onOpen(hero, filters.categoryId) },
-                        modifier = Modifier.padding(12.dp),
-                        height = heroHeightOf(window),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
+                HeroSection(
+                    paged = paged,
+                    focused = focused,
+                    window = window,
+                    categoryId = filters.categoryId,
+                    onOpen = onOpen,
+                )
                 // Favourites, playlist and poster filters share one row so the
                 // header stack stays as short as the TV grid needs it to be.
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -158,7 +153,7 @@ fun CatalogGridScreen(
                     paged = paged,
                     favouriteUids = favouriteUids,
                     onToggleFavourite = viewModel::toggleFavourite,
-                    onFocused = { focused = it },
+                    onFocused = { focused.value = it },
                     minCellWidth = posterCellWidthOf(window),
                     onOpen = open,
                     modifier = Modifier.weight(1f),
@@ -167,17 +162,13 @@ fun CatalogGridScreen(
         }
 
         else -> Column(modifier = modifier.fillMaxSize()) {
-            // peek() throws on an empty snapshot, so the guard is not optional.
-            val heroStream = focused ?: if (paged.itemCount > 0) paged.peek(0) else null
-            heroStream?.let { hero: Stream ->
-                HeroBanner(
-                    stream = hero,
-                    onPlay = { onOpen(hero, filters.categoryId) },
-                    modifier = Modifier.padding(12.dp),
-                    height = heroHeightOf(window),
-                )
-                Spacer(Modifier.height(8.dp))
-            }
+            HeroSection(
+                paged = paged,
+                focused = focused,
+                window = window,
+                categoryId = filters.categoryId,
+                onOpen = onOpen,
+            )
             if (playlists.size > 1) {
                 PlaylistChips(
                     playlists = playlists,
@@ -214,12 +205,40 @@ fun CatalogGridScreen(
                 paged = paged,
                 favouriteUids = favouriteUids,
                 onToggleFavourite = viewModel::toggleFavourite,
-                onFocused = { focused = it },
+                onFocused = { focused.value = it },
                 minCellWidth = posterCellWidthOf(window),
                 onOpen = open,
                 modifier = Modifier.weight(1f),
             )
         }
+    }
+}
+
+/**
+ * The banner above the grid. It is the only composable that reads [focused], so
+ * a D-pad move recomposes this section alone instead of the whole screen.
+ */
+@Composable
+private fun HeroSection(
+    paged: LazyPagingItems<Stream>,
+    focused: MutableState<Stream?>,
+    window: WindowWidth,
+    categoryId: Long?,
+    onOpen: (Stream, Long?) -> Unit,
+) {
+    // peek() throws on an empty snapshot, so the guard is not optional: the
+    // grid composes before the first page arrives.
+    val heroStream = focused.value ?: if (paged.itemCount > 0) paged.peek(0) else null
+    heroStream?.let { hero: Stream ->
+        // A 1080p TV has 540 dp of height: the phone-sized hero plus the chip
+        // stack would leave no room for a whole card row.
+        HeroBanner(
+            stream = hero,
+            onPlay = { onOpen(hero, categoryId) },
+            modifier = Modifier.padding(12.dp),
+            height = heroHeightOf(window),
+        )
+        Spacer(Modifier.height(8.dp))
     }
 }
 

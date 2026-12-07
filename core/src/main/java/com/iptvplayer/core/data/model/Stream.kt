@@ -77,6 +77,9 @@ data class Category(
         // the kind is part of the identity so one never REPLACEs the other.
         Index(value = ["playlistId", "uid", "kind"], unique = true),
         Index(value = ["playlistId", "kind", "sortIndex"]),
+        // The guide search joins a programme to its channel on
+        // (playlistId, epgKey); without this the join scanned every stream.
+        Index(value = ["playlistId", "epgKey"]),
     ],
 )
 data class Stream(

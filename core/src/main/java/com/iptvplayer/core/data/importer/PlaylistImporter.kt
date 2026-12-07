@@ -344,8 +344,10 @@ class PlaylistImporter @Inject constructor(
             }
 
             val missing = existingByUid.keys - seen
-            if (missing.isNotEmpty()) {
-                catalog.deleteStreamsByUid(playlistId, kind, missing.toList())
+            // SQLite caps the host variables of one statement (999 on old
+            // Android), and a refresh can drop thousands of channels at once.
+            missing.chunked(INSERT_CHUNK).forEach { chunk ->
+                catalog.deleteStreamsByUid(playlistId, kind, chunk)
             }
             toUpdate.chunked(INSERT_CHUNK).forEach { catalog.updateStreams(it) }
             toInsert.chunked(INSERT_CHUNK).forEach { catalog.insertStreams(it) }
