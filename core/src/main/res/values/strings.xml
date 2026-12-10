@@ -105,7 +105,7 @@
     <string name="multiview_title">Multiview</string>
     <string name="multiview_heavy">More than nine tiles at once can make a weak box drop streams.</string>
     <string name="multiview_budget">This device can decode %1$d live streams at once, so the mosaic was reduced to stay stable.</string>
-    <string name="multiview_provider_budget">Your provider allows %1$d simultaneous streams, so the mosaic was limited to that many panes.</string>
+    <string name="multiview_provider_budget">Your provider allows %1$d simultaneous streams, so the mosaic was reduced.</string>
     <string name="multiview_add">Add channel</string>
     <string name="multiview_pick">Pick a channel</string>
     <string name="multiview_search">Search channels…</string>
