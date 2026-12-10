@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,6 +38,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -187,7 +187,7 @@ fun ChannelRow(
                     else -> false
                 }
             }
-            .padding(horizontal = AppSpacing.Md, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The channel number is a mono column: digits never shift while zapping.
@@ -200,7 +200,7 @@ fun ChannelRow(
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
             maxLines = 1,
-            modifier = Modifier.width(28.dp),
+            modifier = Modifier.width(24.dp),
         )
         Spacer(Modifier.width(AppSpacing.Sm))
         ChannelLogo(
@@ -212,17 +212,37 @@ fun ChannelRow(
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
+            // The name owns its line: sharing it with the telemetry cut a
+            // channel like "M+ LaLiga TV FHD HEVC" down to "[ES] M+...".
+            Text(
+                text = name,
+                // One step below the card title of the design: a television
+                // gives the grid 425 dp per card, and provider names such as
+                // "[ES] (En Pruebas) M+ LaLiga HDR" need the room. The weight
+                // keeps the hierarchy the size alone would lose.
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(2.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    // Without a guide there is nothing to say here: the hero
+                    // already states it, and the card keeps the room for the
+                    // telemetry instead of cutting "No programme informa…".
+                    text = program?.let {
+                        "${it.title}  ·  ${TimeFormat.range(it.startUtc, it.endUtc)}"
+                    } ?: "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f),
                 )
                 if (quality != null) {
                     Spacer(Modifier.width(AppSpacing.Sm))
@@ -236,16 +256,6 @@ fun ChannelRow(
                     )
                 }
             }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = program?.let {
-                    "${it.title}  ·  ${TimeFormat.range(it.startUtc, it.endUtc)}"
-                } ?: stringResource(R.string.live_no_guide),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
             if (progress > 0f) {
                 Spacer(Modifier.height(AppSpacing.Xs))
                 LinearProgressIndicator(
@@ -271,14 +281,6 @@ fun ChannelRow(
                     MaterialTheme.colorScheme.outline
                 },
                 onClick = onToggleFavourite,
-            )
-        }
-        if (onMapEpg != null) {
-            CardAction(
-                icon = Icons.Outlined.Edit,
-                description = stringResource(R.string.epg_map_title),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                onClick = onMapEpg,
             )
         }
     }

@@ -51,7 +51,9 @@ fun Modifier.tvFocusable(
         .graphicsLayer {
             scaleX = currentScale
             scaleY = currentScale
-            shadowElevation = if (focused) 24f else 0f
+            // No shadow here: a layer without a shape draws its elevation as a
+            // rectangle, which shows through inside a pill or a rounded card as
+            // a lighter slab. The ring and the growth are the focus feedback.
             cameraDistance = 12f * density
         }
         .border(
@@ -76,10 +78,8 @@ fun Modifier.focusRing(
     val ring = if (color == Color.Unspecified) MaterialTheme.colorScheme.primary else color
     this
         .onFocusChanged { focused = it.isFocused }
-        .graphicsLayer {
-            shadowElevation = if (focused) 20f else 0f
-            cameraDistance = 12f * density
-        }
+        // No elevation either: a layer without a shape casts a rectangular
+        // shadow, which is exactly the slab this ring is meant to replace.
         .clip(shape)
         .background(
             when {

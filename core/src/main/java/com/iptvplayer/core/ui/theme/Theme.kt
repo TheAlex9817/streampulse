@@ -1,6 +1,9 @@
 package com.iptvplayer.core.ui.theme
 
 import android.app.Activity
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -10,9 +13,15 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -22,6 +31,30 @@ import com.iptvplayer.core.ui.ProvideWindowWidth
 
 /** True when running on a television (set once at the activity root). */
 val LocalIsTv = staticCompositionLocalOf { false }
+
+/**
+ * A television has no pointer: what it needs from a press is nothing.
+ *
+ * Compose draws the Material state layer inside the bounds of the clickable node,
+ * which on a pill or a rounded card shows up as a rectangle over the rounded
+ * shape. On TV the focus ring and the lift already say where the viewer is, so
+ * the layer is replaced by a no-op; phones keep the ripple.
+ */
+private object NoIndication : IndicationNodeFactory {
+    // One node per clickable: a shared node would be delegated twice and Compose
+    // throws "Cannot delegate to an already delegated node" on the first focus.
+    override fun create(interactionSource: InteractionSource): DelegatableNode = NoIndicationNode()
+
+    override fun hashCode(): Int = "NoIndication".hashCode()
+
+    override fun equals(other: Any?): Boolean = other === this
+}
+
+private class NoIndicationNode : Modifier.Node(), DrawModifierNode {
+    override fun ContentDrawScope.draw() {
+        drawContent()
+    }
+}
 
 private val DarkScheme = darkColorScheme(
     primary = Palette.Emerald,
@@ -174,9 +207,16 @@ fun IptvTheme(
             typography = if (isTv) TvTypography else PhoneTypography,
             shapes = AppShapes,
         ) {
-            // The width class is published here so every screen reads the same
-            // answer instead of measuring the window on its own.
-            ProvideWindowWidth(content)
+            // MaterialTheme installs its own ripple, so the television override
+            // has to sit inside it, not outside.
+            val systemIndication = LocalIndication.current
+            CompositionLocalProvider(
+                LocalIndication provides if (isTv) NoIndication else systemIndication,
+            ) {
+                // The width class is published here so every screen reads the
+                // same answer instead of measuring the window on its own.
+                ProvideWindowWidth(content)
+            }
         }
     }
 }

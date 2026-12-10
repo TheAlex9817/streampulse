@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -16,8 +17,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -68,6 +74,11 @@ fun PillTab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The design rings the selected tab outside its fill, with a gap of the bar
+    // showing through. A ring drawn on the pill itself would either vanish into
+    // the emerald or read as a dark box, so the ring lives on an outer box with
+    // 2 dp of padding acting as the offset.
+    var focused by remember { mutableStateOf(false) }
     val container = if (selected) {
         MaterialTheme.colorScheme.primary
     } else {
@@ -78,38 +89,42 @@ fun PillTab(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Row(
+    Box(
         modifier = modifier
             .clip(AppRadius.PillShape)
-            .background(container)
-            // On the filled tab an emerald ring would vanish into the fill: the
-            // ring takes the contrast colour of the pill instead.
-            .tvFocusable(
-                AppRadius.PillShape,
-                borderColor = if (selected) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
+            .border(
+                width = 2.dp,
+                // Near-white both on the emerald fill and on the dark bar: one
+                // ring colour that never disappears and never reads as a box.
+                color = if (focused) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                shape = AppRadius.PillShape,
             )
+            .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .defaultMinSize(minHeight = MinimumTouchTarget)
-            .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+            .padding(2.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = content,
-            modifier = Modifier.size(18.dp),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = content,
-            maxLines = 1,
-        )
+        Row(
+            modifier = Modifier
+                .clip(AppRadius.PillShape)
+                .background(container)
+                .defaultMinSize(minHeight = 44.dp)
+                .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = content,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = content,
+                maxLines = 1,
+            )
+        }
     }
 }
 

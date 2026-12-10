@@ -82,8 +82,6 @@ fun PosterCard(
             .graphicsLayer {
                 scaleX = lift
                 scaleY = lift
-                shadowElevation = if (focused) 20f else 0f
-                cameraDistance = 12f * density
             }
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
