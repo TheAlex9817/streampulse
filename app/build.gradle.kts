@@ -21,6 +21,19 @@ android {
         versionName = "0.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // The mpv engine drags libmpv + ffmpeg (~24 MB per ABI). A universal
+        // APK with four of them is 107 MB; real TVs are arm64 or armv7, so
+        // x86/x86_64 (emulator, ChromeOS) only come back on demand:
+        //   ./gradlew assembleDebug -PallAbis
+        val abis = if (project.hasProperty("allAbis")) {
+            listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+        } else {
+            listOf("arm64-v8a", "armeabi-v7a")
+        }
+        ndk {
+            abiFilters += abis
+        }
     }
 
     signingConfigs {
@@ -69,12 +82,6 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
-    }
-    lint {
-        // AGP 8.7's lint crashes on Kotlin 2.1 code inside this detector
-        // (KaCallableMemberCall). It only targets LiveData, which this app does
-        // not use; every other lint check keeps running.
-        disable += "NullSafeMutableLiveData"
     }
 }
 
