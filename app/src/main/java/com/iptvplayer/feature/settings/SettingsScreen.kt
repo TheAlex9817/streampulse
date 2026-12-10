@@ -6,6 +6,8 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -13,9 +15,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -38,6 +42,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clip
@@ -59,12 +65,15 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -72,6 +81,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,8 +98,11 @@ import com.iptvplayer.core.ui.WindowWidth
 import com.iptvplayer.core.ui.components.appChipColors
 import com.iptvplayer.core.ui.QrImage
 import com.iptvplayer.core.ui.modifier.readableWidth
-import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.modifier.focusHighlight
+import com.iptvplayer.core.ui.modifier.minTouchTarget
+import com.iptvplayer.core.ui.modifier.tvFocusable
+import com.iptvplayer.core.ui.theme.AppRadius
+import com.iptvplayer.core.ui.theme.AppSpacing
 
 @Composable
 fun SettingsScreen(
@@ -195,23 +208,58 @@ fun SettingsScreen(
     // The form lives in a capped column inside a box that centres it: a
     // scrolling column sizes itself to its widest child, so the cap and the
     // centring have to live on two different nodes.
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        // The form has a fixed measure on a television and fills the screen on
-        // a phone. A width cap alone is not enough: a column that sizes itself
-        // to its children has no room to centre them against, and the form
-        // ends up glued to the left edge.
-        val wide = LocalWindowWidth.current.isExpanded
-        Column(
-            modifier = if (wide) Modifier.width(640.dp) else Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
+    val wide = LocalWindowWidth.current.isExpanded
+    val scroll = rememberScrollState()
+    // The rail needs to know where each section landed. The sections report
+    // themselves while they lay out, so the list stays correct when one of them
+    // expands or a device-only section appears.
+    val sectionOffsets = remember { mutableStateMapOf<String, Int>() }
+    val sectionTitles = remember {
+        listOf(
+            R.string.settings_profiles,
+            R.string.settings_parental_pin,
+            R.string.settings_appearance,
+            R.string.settings_artwork,
+            R.string.settings_playback,
+            R.string.settings_sync,
+            R.string.settings_reminders,
+            R.string.settings_network,
+            R.string.settings_recordings,
+            R.string.settings_channels,
+            R.string.settings_backup,
+            R.string.settings_vpn,
+            R.string.settings_maintenance,
+            R.string.settings_about,
+        ).map { context.getString(it) }
+    }
+
+    CompositionLocalProvider(LocalSectionOffsets provides sectionOffsets) {
+        Row(modifier = modifier.fillMaxSize()) {
+            if (wide) {
+                SettingsRail(
+                    titles = sectionTitles,
+                    onPick = { title ->
+                        sectionOffsets[title]?.let { y ->
+                            scope.launch { scroll.animateScrollTo(y) }
+                        }
+                    },
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .verticalScroll(scroll)
+                    .padding(16.dp),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                // The form has a fixed measure on a television and fills the
+                // screen on a phone.
+                Column(
+                    modifier = if (wide) Modifier.width(680.dp) else Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.Md),
+                ) {
         SettingsSection(stringResource(R.string.settings_profiles)) {
             TextButton(onClick = onOpenProfiles) {
                 Text(stringResource(R.string.settings_profiles_open))
@@ -837,6 +885,8 @@ fun SettingsScreen(
         }
 
         Spacer(Modifier.height(8.dp))
+                }
+            }
         }
     }
 }
@@ -949,47 +999,112 @@ private fun SettingTextField(
     )
 }
 
+/** Where each section starts, so the rail can jump to it. */
+private val LocalSectionOffsets = compositionLocalOf<MutableMap<String, Int>?> { null }
+
+/**
+ * The left index of the design: one row per section. Picking one scrolls the
+ * form to it; the section itself still opens with the D-pad, so the rail is a
+ * shortcut and never a second navigation model.
+ */
+@Composable
+private fun SettingsRail(titles: List<String>, onPick: (String) -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(260.dp)
+            .fillMaxHeight()
+            .padding(vertical = AppSpacing.Md, horizontal = AppSpacing.Sm),
+    ) {
+        Text(
+            text = stringResource(R.string.nav_settings),
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
+        )
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            contentPadding = PaddingValues(bottom = AppSpacing.Lg),
+        ) {
+            items(titles, key = { it }) { title ->
+                val shape = RoundedCornerShape(AppRadius.Md)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minTouchTarget()
+                        .clip(shape)
+                        .tvFocusable(shape, scale = 1f, borderColor = MaterialTheme.colorScheme.primary)
+                        .clickable { onPick(title) }
+                        .padding(horizontal = AppSpacing.Md, vertical = 10.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun SettingsSection(
     title: String,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    // Each section is a category header the D-pad can open: the screen reads
-    // as an index instead of one long wall of unrelated controls.
+    // Each section is one card of the design: a header the D-pad can open and
+    // the controls behind it, so the screen reads as an index instead of one
+    // long wall of unrelated switches.
     var expanded by rememberSaveable { mutableStateOf(false) }
-    Column(modifier = Modifier.readableWidth()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+    val shape = RoundedCornerShape(AppRadius.Xxl)
+    val sectionOffsets = LocalSectionOffsets.current
+    Column(
+        modifier = Modifier
+            .readableWidth()
+            .onGloballyPositioned { coordinates ->
+                sectionOffsets?.put(title, coordinates.positionInParent().y.roundToInt())
+            },
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .focusHighlight()
-                .clickable { expanded = !expanded }
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        AnimatedVisibility(visible = expanded) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
+                    .focusHighlight(shape = shape)
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = AppSpacing.Md, vertical = 12.dp),
             ) {
+                Text(
+                    text = title,
+                    style = if (expanded) {
+                        MaterialTheme.typography.headlineSmall
+                    } else {
+                        MaterialTheme.typography.titleMedium
+                    },
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = if (expanded) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = AppSpacing.Md, end = AppSpacing.Md, bottom = AppSpacing.Md),
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
                     content = content,
                 )
             }
@@ -1015,13 +1130,13 @@ private fun SwitchRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             summary?.let {
                 Text(
                     text = it,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -1071,13 +1186,13 @@ private fun <T> OptionRow(
         Column(modifier = Modifier.padding(top = 8.dp).focusHighlight()) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             summary?.let {
                 Text(
                     text = it,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
