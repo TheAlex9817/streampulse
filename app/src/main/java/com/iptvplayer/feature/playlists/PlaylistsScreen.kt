@@ -216,9 +216,9 @@ private fun PlaylistCard(
                 MonoLabel(
                     text = stringResource(
                         R.string.playlist_counts,
-                        playlist.liveCount,
-                        playlist.movieCount,
-                        playlist.seriesCount,
+                        "%,d".format(playlist.liveCount),
+                        "%,d".format(playlist.movieCount),
+                        "%,d".format(playlist.seriesCount),
                     ),
                 )
             }
@@ -252,12 +252,12 @@ private fun PlaylistCard(
             )
             StatCell(
                 label = stringResource(R.string.playlist_live),
-                value = playlist.liveCount.toString(),
+                value = "%,d".format(playlist.liveCount),
                 modifier = Modifier.weight(1f),
             )
             StatCell(
                 label = stringResource(R.string.playlist_catalogue),
-                value = (playlist.movieCount + playlist.seriesCount).toString(),
+                value = "%,d".format(playlist.movieCount + playlist.seriesCount),
                 modifier = Modifier.weight(1f),
             )
             StatCell(

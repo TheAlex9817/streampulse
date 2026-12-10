@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -262,7 +261,6 @@ private fun SeriesSummary(
     val shape = RoundedCornerShape(AppRadius.Xxl)
     Column(
         modifier = modifier
-            .fillMaxHeight()
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
@@ -272,7 +270,7 @@ private fun SeriesSummary(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 320.dp)
+                .heightIn(max = 240.dp)
                 .clip(RoundedCornerShape(AppRadius.Lg))
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest),
             contentAlignment = Alignment.Center,

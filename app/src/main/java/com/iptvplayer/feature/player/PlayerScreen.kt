@@ -609,7 +609,9 @@ fun PlayerScreen(
                     info.videoCodec?.takeIf { it.isNotBlank() },
                     (info.bitrate.takeIf { it > 0 } ?: info.videoBitrate.toLong())
                         .takeIf { it > 0 }
-                        ?.let { "%.1f Mbps".format(it / 1_000_000.0) },
+                        // Locale.US: the telemetry uses a dot, like the rest of
+                        // the mono labels; a comma reads as a typo on a TV.
+                        ?.let { "%.1f Mbps".format(java.util.Locale.US, it / 1_000_000.0) },
                 ).joinToString(" · ").ifBlank { null }
             }
             PlayerOverlay(

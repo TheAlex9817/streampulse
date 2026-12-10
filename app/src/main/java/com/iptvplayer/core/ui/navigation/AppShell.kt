@@ -3,6 +3,7 @@ package com.iptvplayer.core.ui.navigation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -198,49 +199,67 @@ private fun AppTopDock(
     onSelect: (TopLevelDestination) -> Unit,
     onOpenMultiview: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = if (showLabels) 48.dp else AppSpacing.Md, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BrandMark(showName = showLabels)
-        Spacer(Modifier.width(AppSpacing.Md))
-        AppPill(modifier = Modifier.weight(1f, fill = false)) {
-            destinations.filter { it.primary }.forEach { destination ->
-                PillTab(
-                    icon = if (currentDestination.isOn(destination)) {
-                        destination.selectedIcon
-                    } else {
-                        destination.icon
-                    },
-                    label = stringResource(destination.labelRes),
-                    selected = currentDestination.isOn(destination),
-                    onClick = { onSelect(destination) },
-                )
-            }
-        }
-        Spacer(Modifier.weight(1f))
+    // A 1080p television reports 960 dp of width, not the 1440 of the design
+    // canvas, and the type is already 1.2x for viewing distance. Below 1100 dp
+    // the header gives up the brand name and the Multiview label instead of
+    // clipping a tab: the five sections are the part a viewer must never lose.
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 1100.dp
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = if (showLabels) AppSpacing.Page else AppSpacing.Md,
+                    vertical = 12.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
         ) {
-            PillButton(
-                label = stringResource(R.string.multiview_open),
-                icon = Icons.Outlined.GridView,
-                tone = PillTone.Tonal,
-                onClick = onOpenMultiview,
-            )
-            TopLevelDestination.entries.filterNot { it.primary }.forEach { destination ->
-                IconPill(
-                    icon = if (currentDestination.isOn(destination)) {
-                        destination.selectedIcon
-                    } else {
-                        destination.icon
-                    },
-                    contentDescription = stringResource(destination.labelRes),
-                    onClick = { onSelect(destination) },
-                )
+            BrandMark(showName = showLabels && !compact)
+            Spacer(Modifier.width(AppSpacing.Md))
+            AppPill {
+                destinations.filter { it.primary }.forEach { destination ->
+                    PillTab(
+                        icon = if (currentDestination.isOn(destination)) {
+                            destination.selectedIcon
+                        } else {
+                            destination.icon
+                        },
+                        label = stringResource(destination.labelRes),
+                        selected = currentDestination.isOn(destination),
+                        onClick = { onSelect(destination) },
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+            ) {
+                if (compact) {
+                    IconPill(
+                        icon = Icons.Outlined.GridView,
+                        contentDescription = stringResource(R.string.multiview_open),
+                        onClick = onOpenMultiview,
+                    )
+                } else {
+                    PillButton(
+                        label = stringResource(R.string.multiview_open),
+                        icon = Icons.Outlined.GridView,
+                        tone = PillTone.Tonal,
+                        onClick = onOpenMultiview,
+                    )
+                }
+                TopLevelDestination.entries.filterNot { it.primary }.forEach { destination ->
+                    IconPill(
+                        icon = if (currentDestination.isOn(destination)) {
+                            destination.selectedIcon
+                        } else {
+                            destination.icon
+                        },
+                        contentDescription = stringResource(destination.labelRes),
+                        onClick = { onSelect(destination) },
+                    )
+                }
             }
         }
     }

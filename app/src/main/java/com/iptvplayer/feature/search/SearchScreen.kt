@@ -20,6 +20,11 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -114,6 +119,7 @@ fun SearchScreen(
         Column(
             modifier = Modifier
                 .readableWidth(980.dp)
+                .padding(horizontal = AppSpacing.Md)
                 .align(Alignment.CenterHorizontally),
         ) {
             SearchField(
@@ -248,6 +254,7 @@ private fun SearchField(
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
 ) {
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
@@ -296,7 +303,19 @@ private fun SearchField(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
+            .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm)
+            // A text field eats the arrow keys for the caret, so on a television
+            // the viewer would be stuck here. Up hands focus back to the shell.
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                    // The field eats the arrows for the caret; hand the key to
+                    // the focus system so the viewer can reach the tabs again.
+                    focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Up)
+                    true
+                } else {
+                    false
+                }
+            },
     )
 }
 

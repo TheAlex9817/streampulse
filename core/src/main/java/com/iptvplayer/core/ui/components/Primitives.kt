@@ -82,7 +82,16 @@ fun PillTab(
         modifier = modifier
             .clip(AppRadius.PillShape)
             .background(container)
-            .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+            // On the filled tab an emerald ring would vanish into the fill: the
+            // ring takes the contrast colour of the pill instead.
+            .tvFocusable(
+                AppRadius.PillShape,
+                borderColor = if (selected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            )
             .clickable(onClick = onClick)
             .defaultMinSize(minHeight = MinimumTouchTarget)
             .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),

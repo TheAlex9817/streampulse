@@ -72,6 +72,7 @@ import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
 import com.iptvplayer.core.ui.theme.LocalIsTv
+import com.iptvplayer.core.ui.theme.monoStyle
 import com.iptvplayer.feature.live.ChannelLogo
 import com.iptvplayer.core.common.CatchupTemplate
 import kotlin.math.roundToInt
@@ -331,7 +332,7 @@ private fun GuideGrid(
                     val current = now >= tick && now < tick + 3_600_000L
                     Text(
                         text = TimeFormat.time(tick),
-                        style = MaterialTheme.typography.labelMedium.scaled(scale),
+                        style = monoStyle(small = true),
                         color = if (current) {
                             MaterialTheme.colorScheme.primary
                         } else {

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -37,8 +35,6 @@ import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.WindowWidth
 import com.iptvplayer.core.ui.components.CategoryChips
-import com.iptvplayer.core.ui.components.CategoryRail
-import com.iptvplayer.core.ui.components.CategoryRailWidth
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
 import com.iptvplayer.core.ui.components.FavouritesFilterChip
@@ -117,76 +113,9 @@ fun CatalogGridScreen(
             modifier = modifier.padding(horizontal = overscan, vertical = verticalOverscan),
         )
 
-        count == 0 -> EmptyState(
-            title = stringResource(emptyTitle),
-            message = stringResource(emptyBody),
-            icon = emptyIcon,
-            modifier = modifier.padding(horizontal = overscan, vertical = verticalOverscan),
-        )
-
-        // Only the expanded class is television-sized; a tablet keeps the
-        // chip layout, whose filter rows scroll instead of pinning a column.
-        window.isExpanded -> Row(modifier = modifier.fillMaxSize().padding(horizontal = overscan, vertical = verticalOverscan)) {
-            CategoryRail(
-                categories = categories,
-                selectedId = filters.categoryId,
-                allLabel = allCategories,
-                onSelect = viewModel::selectCategory,
-                modifier = Modifier
-                    .width(CategoryRailWidth)
-                    .fillMaxHeight(),
-            )
-            // Fill the rail's height explicitly: without it the divider stops
-            // wherever the platform default leaves it.
-            VerticalDivider(modifier = Modifier.fillMaxHeight())
-            Column(modifier = Modifier.weight(1f)) {
-                HeroSection(
-                    paged = paged,
-                    focused = focused,
-                    window = window,
-                    categoryId = filters.categoryId,
-                    artwork = artworkPosters,
-                    categoryNames = categoryNames,
-                    onOpen = onOpen,
-                )
-                // Favourites, playlist and poster filters share one row so the
-                // header stack stays as short as the TV grid needs it to be.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FavouritesFilterChip(
-                        selected = filters.favouritesOnly,
-                        onToggle = viewModel::toggleFavouritesOnly,
-                        modifier = Modifier.padding(start = 12.dp, end = 4.dp),
-                    )
-                    if (playlists.size > 1) {
-                        PlaylistChips(
-                            playlists = playlists,
-                            selectedId = filters.playlistId,
-                            allLabel = stringResource(R.string.live_all_playlists),
-                            onSelect = viewModel::selectPlaylist,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    count?.let {
-                        MonoLabel(
-                            text = stringResource(R.string.catalog_item_count, "%,d".format(it)),
-                            modifier = Modifier.padding(horizontal = AppSpacing.Md),
-                        )
-                    }
-                }
-                PosterGrid(
-                    paged = paged,
-                    favouriteUids = favouriteUids,
-                    artwork = artworkPosters,
-                    onToggleFavourite = viewModel::toggleFavourite,
-                    onFocused = { focused.value = it },
-                    minCellWidth = posterCellWidthOf(window),
-                    categoryNames = categoryNames,
-                    onOpen = open,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
+        // The reference screen has no rail: one scrollable row of genre pills
+        // above the grid, on every width. It also gives the posters the full
+        // width of a 960 dp television.
         else -> Column(modifier = modifier.fillMaxSize()) {
             HeroSection(
                 paged = paged,
@@ -227,6 +156,14 @@ fun CatalogGridScreen(
                         onSelect = viewModel::selectCategory,
                         modifier = Modifier.weight(1f),
                     )
+                    // The size of the catalogue, at the end of the filter row as
+                    // in the reference.
+                    count?.let {
+                        MonoLabel(
+                            text = stringResource(R.string.catalog_item_count, "%,d".format(it)),
+                            modifier = Modifier.padding(start = AppSpacing.Md, end = AppSpacing.Md),
+                        )
+                    }
                 }
             }
             PosterGrid(
@@ -237,6 +174,9 @@ fun CatalogGridScreen(
                 onFocused = { focused.value = it },
                 minCellWidth = posterCellWidthOf(window),
                 categoryNames = categoryNames,
+                emptyIcon = emptyIcon,
+                emptyTitle = emptyTitle,
+                emptyBody = emptyBody,
                 onOpen = open,
                 modifier = Modifier.weight(1f),
             )
@@ -286,6 +226,9 @@ private fun PosterGrid(
     onFocused: (Stream) -> Unit,
     minCellWidth: Dp,
     categoryNames: Map<Long, String>,
+    emptyIcon: ImageVector,
+    @StringRes emptyTitle: Int,
+    @StringRes emptyBody: Int,
     onOpen: (Stream) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -300,8 +243,12 @@ private fun PosterGrid(
             modifier = modifier,
         )
 
+        // Empty stays inside the grid: the hero and the filter chips above it
+        // are how the viewer gets out of an empty filter.
         paged.itemCount == 0 -> EmptyState(
-            title = stringResource(R.string.state_empty),
+            title = stringResource(emptyTitle),
+            message = stringResource(emptyBody),
+            icon = emptyIcon,
             modifier = modifier,
         )
 
@@ -354,7 +301,7 @@ private fun PosterGrid(
 fun posterCellWidthOf(window: WindowWidth): Dp = when (window) {
     WindowWidth.Compact -> 108.dp
     WindowWidth.Medium -> 132.dp
-    WindowWidth.Expanded -> 128.dp
+    WindowWidth.Expanded -> 116.dp
 }
 
 /**
@@ -372,6 +319,8 @@ private fun factsOf(stream: Stream, categoryNames: Map<Long, String>): String? =
  * a compact block on a phone or tablet.
  */
 fun heroHeightOf(window: WindowWidth): Dp = when (window) {
-    WindowWidth.Compact, WindowWidth.Medium -> 180.dp
-    WindowWidth.Expanded -> 150.dp
+    WindowWidth.Compact, WindowWidth.Medium -> 190.dp
+    // The hero carries a badge row, a display title and a 44 dp action, and the
+    // television type scale is 1.2x: 150 dp clipped the play button.
+    WindowWidth.Expanded -> 148.dp
 }

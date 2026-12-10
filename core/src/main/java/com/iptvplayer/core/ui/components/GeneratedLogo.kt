@@ -22,21 +22,25 @@ import androidx.compose.ui.unit.sp
  * Deterministic stand-in for a channel or title whose artwork is missing.
  *
  * Provider panels routinely publish dead logo URLs, and a wall of identical
- * grey TV icons reads as "broken". A coloured tile with the initials of the
- * name instead looks deliberate, identifies the channel at a glance and needs
- * no network round-trip.
+ * grey TV icons reads as "broken". A tile with the initials of the name instead
+ * looks deliberate, identifies the channel at a glance and needs no network
+ * round-trip.
+ *
+ * The tiles are tonal, not saturated: a grid of forty posters should look like
+ * the rest of the app, and the emerald of focus has to stay the brightest thing
+ * on screen.
  */
 private val GeneratedLogoColors = listOf(
-    Color(0xFF2F6FED),
-    Color(0xFF7C4DFF),
-    Color(0xFF009688),
-    Color(0xFFD84315),
-    Color(0xFF8E24AA),
-    Color(0xFF00695C),
-    Color(0xFF3949AB),
-    Color(0xFFEF6C00),
-    Color(0xFF546E7A),
-    Color(0xFF1E88E5),
+    Color(0xFF1E4636),
+    Color(0xFF243845),
+    Color(0xFF33304A),
+    Color(0xFF43382A),
+    Color(0xFF2A4238),
+    Color(0xFF2E3A40),
+    Color(0xFF3B3040),
+    Color(0xFF3A3B2C),
+    Color(0xFF2B3A34),
+    Color(0xFF343036),
 )
 
 /** Words that add no information to an initials tile. */

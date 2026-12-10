@@ -101,14 +101,10 @@ fun HeroBanner(
             }
             var artFailed by remember(safeUrl) { mutableStateOf(false) }
             if (safeUrl.isNullOrBlank() || artFailed) {
-                GeneratedLogo(
-                    name = stream.displayName,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(vertical = 20.dp, horizontal = 24.dp),
-                    corner = 16.dp,
-                    fontSize = 52.sp,
-                )
+                // A dead artwork leaves the tonal panel alone: a giant initials
+                // tile across 45 % of the banner reads as a rendering bug, not
+                // as artwork.
+                Unit
             } else {
                 AsyncImage(
                     model = coil.request.ImageRequest.Builder(context)
@@ -141,7 +137,7 @@ fun HeroBanner(
         Column(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(AppSpacing.Lg),
+                .padding(horizontal = AppSpacing.Lg, vertical = AppSpacing.Md),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
         ) {
             // Facts first, title second: the badge and the genre tell the viewer

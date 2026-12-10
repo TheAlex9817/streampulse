@@ -488,7 +488,11 @@ private fun FeaturedChannelCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
             ) {
-                LiveBadge(label = stringResource(R.string.live_on_air))
+                // "On air" is a claim about a programme: without one, the badge
+                // would be lying about the channel.
+                if (program != null) {
+                    LiveBadge(label = stringResource(R.string.live_on_air))
+                }
                 quality?.let { MonoTag(text = it) }
             }
             val number = channel.manualNumber ?: channel.channelNumber
@@ -647,6 +651,7 @@ private fun LiveFilterRow(
                 )
             }
         }
+        Spacer(Modifier.width(AppSpacing.Md))
         MonoLabel(text = stringResource(R.string.live_channels_count, "%,d".format(count)))
         Spacer(Modifier.width(AppSpacing.Sm))
         Box(

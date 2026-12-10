@@ -156,7 +156,9 @@ fun MultiviewScreen(
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    AppPill {
+                    // Eleven presets do not fit 960 dp: the switcher scrolls
+                    // instead of wrapping a label onto two lines.
+                    AppPill(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         MultiviewLayout.entries.forEach { option ->
                             LayoutPill(
                                 label = option.label,
@@ -470,6 +472,7 @@ private fun LayoutPill(label: String, selected: Boolean, onClick: () -> Unit) {
     Text(
         text = label,
         style = monoStyle(small = true),
+        maxLines = 1,
         color = if (selected) {
             MaterialTheme.colorScheme.onPrimary
         } else {
