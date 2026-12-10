@@ -360,3 +360,21 @@ serve two concurrent streams, so a ring with its own connection cannot grow.
 The architecture that fits this provider is a local proxy: one upstream connection, fanned
 out to the player and the ring, with the playlist served from loopback. That is the next
 slice; it also removes the "second connection" cost from the setting.
+
+### L16 (2026-12-11) Timeshift works: local proxy, verified on the TV
+
+L16.1 verbatim: "Sigue" (after the plan of a local proxy).
+
+Commit 8ecbdb3. `TimeshiftProxy` opens the stream once and serves it to the player as a
+live HLS playlist on loopback; the player never opens the upstream, so the account keeps a
+single connection and the window is ours. Segments live in a `SegmentStore` (disk by
+default, RAM selectable), the playlist is regenerated per request and whatever leaves the
+ring is deleted.
+
+Verified on the Shield: the ring grows, the OSD shows the scrub bar and an emerald
+"Go live", and a drag shows the seek HUD at **0:32 / 2:36**, i.e. a real two-and-a-half
+minute window after a couple of minutes of watching.
+
+Defaults shipped: timeshift on, disk, 256 MB, all three configurable in Settings ->
+Playback, and carried in the backup. If the upstream refuses, the playlist answers 302 to
+the real stream so playback degrades to plain live instead of a dead window.
