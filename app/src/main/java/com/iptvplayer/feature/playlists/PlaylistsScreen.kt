@@ -1,5 +1,7 @@
 package com.iptvplayer.feature.playlists
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,9 +16,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +57,12 @@ import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.components.EmptyState
+import com.iptvplayer.core.ui.components.MonoLabel
+import com.iptvplayer.core.ui.components.MonoTag
+import com.iptvplayer.core.ui.components.PillButton
+import com.iptvplayer.core.ui.components.PillTone
+import com.iptvplayer.core.ui.theme.AppRadius
+import com.iptvplayer.core.ui.theme.AppSpacing
 import com.iptvplayer.core.ui.modifier.readableWidth
 import com.iptvplayer.core.ui.modifier.tvFocusable
 import kotlinx.coroutines.launch
@@ -177,115 +189,133 @@ private fun PlaylistCard(
     onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
+    val shape = RoundedCornerShape(AppRadius.Xxl)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .padding(AppSpacing.Lg),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.Md),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = playlist.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(playlist.type.labelRes()),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = stringResource(
-                            R.string.playlist_counts,
-                            playlist.liveCount,
-                            playlist.movieCount,
-                            playlist.seriesCount,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = playlist.name,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    Text(
-                        text = stringResource(
-                            R.string.playlist_last_refresh,
-                            playlist.lastRefreshedAt
-                                ?.let { "${TimeFormat.dayLabel(it, context.resources)} ${TimeFormat.time(it)}" }
-                                ?: stringResource(R.string.playlist_never_refreshed),
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    PlaylistAccountLine(playlist)
-                    if (playlist.epgProgramCount > 0) {
-                        Text(
-                            text = stringResource(
-                                R.string.playlist_epg_count,
-                                playlist.epgProgramCount,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    playlist.lastError?.takeIf { it.isNotBlank() }?.let { error ->
-                        Text(
-                            text = error,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
+                    Spacer(Modifier.width(AppSpacing.Sm))
+                    MonoTag(text = stringResource(playlist.type.labelRes()))
                 }
-                if (busy || syncingGuide) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(12.dp))
-                }
-                Switch(
-                    checked = playlist.enabled,
-                    onCheckedChange = onToggleEnabled,
+                MonoLabel(
+                    text = stringResource(
+                        R.string.playlist_counts,
+                        playlist.liveCount,
+                        playlist.movieCount,
+                        playlist.seriesCount,
+                    ),
                 )
             }
-
-            Row(
-                modifier = Modifier.padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    onClick = onRefresh,
-                    enabled = !busy,
-                    modifier = Modifier.tvFocusable(
-                        RoundedCornerShape(20.dp),
-                        borderColor = MaterialTheme.colorScheme.primary,
-                    ),
-                ) {
-                    Text(stringResource(R.string.playlist_refresh))
-                }
-                TextButton(
-                    onClick = onSyncGuide,
-                    enabled = !syncingGuide,
-                    modifier = Modifier.tvFocusable(
-                        RoundedCornerShape(20.dp),
-                        borderColor = MaterialTheme.colorScheme.primary,
-                    ),
-                ) {
-                    Text(stringResource(R.string.playlist_sync_guide))
-                }
-                Box(modifier = Modifier.weight(1f))
-                TextButton(
-                    onClick = onDelete,
-                    modifier = Modifier.tvFocusable(
-                        RoundedCornerShape(20.dp),
-                        borderColor = MaterialTheme.colorScheme.error,
-                    ),
-                ) {
-                    Text(stringResource(R.string.action_delete))
-                }
+            if (busy || syncingGuide) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(AppSpacing.Md))
             }
+            Switch(
+                checked = playlist.enabled,
+                onCheckedChange = onToggleEnabled,
+            )
         }
+
+        // The facts of the list, in the design's mono grid: four cells on a
+        // television, two on a phone.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(AppRadius.Lg))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(AppRadius.Lg))
+                .padding(AppSpacing.Md),
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.Md),
+        ) {
+            StatCell(
+                label = stringResource(R.string.playlist_updated),
+                value = playlist.lastRefreshedAt
+                    ?.let { "${TimeFormat.dayLabel(it, context.resources)} ${TimeFormat.time(it)}" }
+                    ?: stringResource(R.string.playlist_never_refreshed),
+                modifier = Modifier.weight(1f),
+            )
+            StatCell(
+                label = stringResource(R.string.playlist_live),
+                value = playlist.liveCount.toString(),
+                modifier = Modifier.weight(1f),
+            )
+            StatCell(
+                label = stringResource(R.string.playlist_catalogue),
+                value = (playlist.movieCount + playlist.seriesCount).toString(),
+                modifier = Modifier.weight(1f),
+            )
+            StatCell(
+                label = stringResource(R.string.playlist_epg),
+                value = playlist.epgProgramCount.toString(),
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        PlaylistAccountLine(playlist)
+
+        playlist.lastError?.takeIf { it.isNotBlank() }?.let { error ->
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+        ) {
+            PillButton(
+                label = stringResource(R.string.playlist_refresh),
+                icon = Icons.Filled.Refresh,
+                enabled = !busy,
+                onClick = onRefresh,
+            )
+            PillButton(
+                label = stringResource(R.string.playlist_sync_guide),
+                icon = Icons.Outlined.Sync,
+                enabled = !syncingGuide,
+                onClick = onSyncGuide,
+            )
+            Spacer(Modifier.weight(1f))
+            PillButton(
+                label = stringResource(R.string.action_delete),
+                icon = Icons.Outlined.Delete,
+                tone = PillTone.Danger,
+                onClick = onDelete,
+            )
+        }
+    }
+}
+
+/** One cell of the fact grid: a small label over a mono value. */
+@Composable
+private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        MonoLabel(text = value, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
