@@ -58,6 +58,7 @@ import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.ui.components.chipFocusColor
 import com.iptvplayer.core.ui.components.AppPill
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.IconPill
@@ -303,7 +304,7 @@ private fun GuidePill(label: String, selected: Boolean, onClick: () -> Unit) {
             .background(
                 if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
             )
-            .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+            .tvFocusable(AppRadius.PillShape, borderColor = chipFocusColor(selected))
             .clickable(onClick = onClick)
             .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
     )

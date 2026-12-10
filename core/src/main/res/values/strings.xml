@@ -166,6 +166,8 @@
     <string name="player_aspect_stretch">Stretch</string>
     <string name="player_aspect_zoom">Zoom</string>
     <string name="player_error_title">Playback failed</string>
+    <string name="player_no_network_title">No internet connection</string>
+    <string name="player_no_network_body">The device has no working connection, so the stream cannot start. Check the network and try again.</string>
     <string name="player_other_source">Try another source</string>
 
     <!-- Guide -->

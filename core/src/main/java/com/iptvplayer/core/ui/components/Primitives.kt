@@ -20,6 +20,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -128,6 +130,20 @@ fun PillTab(
     }
 }
 
+/**
+ * Ring colour of a selectable chip.
+ *
+ * An emerald ring on an emerald chip disappears, which is why a selected chip
+ * looked unselected while the viewer was on it. The surface colour separates it
+ * from the fill; everything else keeps the accent.
+ */
+@Composable
+fun chipFocusColor(selected: Boolean): Color = if (selected) {
+    MaterialTheme.colorScheme.surfaceContainerLowest
+} else {
+    MaterialTheme.colorScheme.primary
+}
+
 /** How loud a button is: one primary action per screen, the rest tonal. */
 enum class PillTone { Primary, Tonal, Danger }
 
@@ -143,6 +159,7 @@ fun PillButton(
     icon: ImageVector? = null,
     tone: PillTone = PillTone.Tonal,
     enabled: Boolean = true,
+    focusRequester: FocusRequester? = null,
 ) {
     val container = when {
         !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -170,6 +187,8 @@ fun PillButton(
             )
             .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
             .clickable(enabled = enabled, onClick = onClick)
+            // After the focus target, or the requester does not bind.
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .defaultMinSize(minHeight = 44.dp)
             .padding(horizontal = horizontal, vertical = AppSpacing.Sm),
         verticalAlignment = Alignment.CenterVertically,

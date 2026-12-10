@@ -66,6 +66,7 @@ import androidx.media3.ui.PlayerView
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.pip.LocalIsInPip
+import com.iptvplayer.core.ui.components.chipFocusColor
 import com.iptvplayer.core.ui.components.AppPill
 import com.iptvplayer.core.ui.components.IconPill
 import com.iptvplayer.core.ui.components.LiveBadge
@@ -492,7 +493,7 @@ private fun LayoutPill(label: String, selected: Boolean, onClick: () -> Unit) {
             .background(
                 if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
             )
-            .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+            .tvFocusable(AppRadius.PillShape, borderColor = chipFocusColor(selected))
             .clickable(onClick = onClick)
             .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
     )
