@@ -105,7 +105,7 @@ fun PillTab(
 }
 
 /** How loud a button is: one primary action per screen, the rest tonal. */
-enum class PillTone { Primary, Tonal }
+enum class PillTone { Primary, Tonal, Danger }
 
 /**
  * A pill button. [PillTone.Primary] is the emerald call to action ("Ver en
@@ -123,11 +123,13 @@ fun PillButton(
     val container = when {
         !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
         tone == PillTone.Primary -> MaterialTheme.colorScheme.primary
+        tone == PillTone.Danger -> MaterialTheme.colorScheme.errorContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val content = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
         tone == PillTone.Primary -> MaterialTheme.colorScheme.onPrimary
+        tone == PillTone.Danger -> MaterialTheme.colorScheme.onErrorContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
     val horizontal = if (tone == PillTone.Primary) AppSpacing.Lg else AppSpacing.Md
