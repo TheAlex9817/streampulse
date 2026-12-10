@@ -55,6 +55,11 @@ plus `./gradlew :core:testDebugUnitTest :app:testDebugUnitTest`.
 | T7 | S4d | inline | done | 4d47db9 — feature/guide/GuideScreen.kt |
 | T8 | S4e | inline | done | 812ca12 — core/ui/catalog/CatalogGridScreen.kt, HeroBanner.kt, PosterCard.kt |
 | T9 | S5 | inline | done | :core + :app unit tests green, :app:assembleDebug 32 MB |
+| T10 | S2, S4 | inline | done | 2ae4fa1 — feature/search/SearchScreen.kt |
+| T11 | S4 | inline | done | d9716a3 — feature/series/SeriesDetailScreen.kt |
+| T12 | S4 | inline | done | 8beb0cb — feature/playlists/PlaylistsScreen.kt, AddPlaylistScreen.kt |
+| T13 | S4 | inline | done | 180d9aa — feature/settings/SettingsScreen.kt |
+| T14 | S1 | inline | done | 6d04c07 — drawable/ic_launcher_foreground.xml, drawable-nodpi/tv_banner.webp, values/colors.xml |
 
 ## Log
 
@@ -128,3 +133,26 @@ file untouched otherwise (adding an entry does not change a data model).
   rest show the estimate from the name (`≈ 1080p`), never an invented Mbps.
 - Series detail, playlists, settings and search inherit the new tokens but keep
   their old layouts: they were not in the five reference screens.
+
+### L6 (2026-12-10) Second pass: every screen in the folder
+
+L6.1 verbatim: "tienes tambien mas pantallas para adaptar en la carpeta, revisa que
+hayas hecho todas" and "cambiaste los logos tambien? estan en la carpeta".
+
+The archive holds nine screens, not five: Search, Series detail, Playlists +
+Add playlist and Settings were still on the old language, plus the two logo
+exports (16:9 TV banner, 1:1 icon). All of them are covered by T10-T14.
+
+- Search keeps its four paging sources and gains a local result-group filter; the
+  "remind me" button of the reference is not implemented because search does not
+  own reminders.
+- Series detail takes the 4/8 split on a television; the poster keeps 2:3 instead
+  of the reference's 16:9, because provider series artwork is portrait.
+- Playlists keeps its route-based add screen instead of the reference's single
+  two-pane page: merging them would change navigation, not presentation.
+- Settings keeps the accordion and adds the rail of the reference as an index that
+  scrolls to the measured section.
+- The 1:1 mark is a vector (crisp at every density, usable as the monochrome
+  layer); the 16:9 banner is the exported artwork, which carries the "StreamPulse"
+  wordmark while the app label is still "IPTV Player". That mismatch is a product
+  decision left open, not an oversight.
