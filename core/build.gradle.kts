@@ -32,12 +32,6 @@ android {
     ksp {
         arg("room.schemaLocation", "$projectDir/schemas")
     }
-    lint {
-        // AGP 8.7's lint crashes on Kotlin 2.1 code inside this detector
-        // (KaCallableMemberCall). It only targets LiveData, which this app does
-        // not use; every other lint check keeps running.
-        disable += "NullSafeMutableLiveData"
-    }
 }
 
 kotlin {
