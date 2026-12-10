@@ -60,6 +60,8 @@ plus `./gradlew :core:testDebugUnitTest :app:testDebugUnitTest`.
 | T12 | S4 | inline | done | 8beb0cb — feature/playlists/PlaylistsScreen.kt, AddPlaylistScreen.kt |
 | T13 | S4 | inline | done | 180d9aa — feature/settings/SettingsScreen.kt |
 | T14 | S1 | inline | done | 6d04c07 — drawable/ic_launcher_foreground.xml, drawable-nodpi/tv_banner.webp, values/colors.xml |
+| T15 | S1 | inline | done | e353902 — app_name, TV home channel, media session |
+| T16 | S3 | inline | done | 4c11f8a — device pass: shell width, focus escape, hero/grid sizing, empty-filter trap |
 
 ## Log
 
@@ -156,3 +158,32 @@ exports (16:9 TV banner, 1:1 icon). All of them are covered by T10-T14.
   layer); the 16:9 banner is the exported artwork, which carries the "StreamPulse"
   wordmark while the app label is still "IPTV Player". That mismatch is a product
   decision left open, not an oversight.
+
+### L7 (2026-12-10) Device verification
+
+Installed the debug build on the Shield (1920x1080 px at 320 dpi = 960x540 dp) and walked
+every screen with the remote. The compiler and the tests had all passed; seven defects
+only the television showed, fixed in 4c11f8a:
+
+1. The shell clipped its tabs — a weighted pill took half the row. Below 1100 dp the
+   header drops the brand name and the Multiview label instead of a section.
+2. A `FocusRequester` placed before `tvFocusable` did not bind and froze D-pad traversal
+   on the selected tab. Removed; the search field hands Up back to the focus system.
+3. The catalogue hero clipped its play button at the TV type scale, and posters were cut
+   by the fold. 148 dp hero and 116 dp cells; `CatalogSizingTest` now pins the invariant.
+4. The reference catalogue has no rail: the rail is gone, the chips carry the count.
+5. Dead artwork painted a giant initials tile across the hero, and the placeholder palette
+   was saturated. Tiles are tonal; the hero leaves the panel empty.
+6. An empty filter replaced the whole screen, hiding the chips that caused it (found by
+   accidentally switching "Favourites" on). Empty now lives inside the grid.
+7. Multiview's "4x3" wrapped, the player printed "4,3 Mbps" with a decimal comma,
+   playlist counts had no thousands separator and the guide ruler was not mono.
+
+What the reference cannot give the app, and is not a defect:
+
+- Channels and series have no broadcast still or poster: the spotlight carries the logo
+  and posters fall back to tonal initials.
+- Bitrate only exists for channels the player has measured; the rest show the estimate
+  from the name.
+- The design canvas is 1440x1024; a television is 960x540 dp, so one poster row plus its
+  title is the maximum under the hero.
