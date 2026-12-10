@@ -800,6 +800,9 @@ class PlayerViewModel @Inject constructor(
             statsJob = viewModelScope.launch {
                 kotlinx.coroutines.delay(QUALITY_SAMPLE_DELAY_MS)
                 if (_stream.value?.id != target.id) return@launch
+                // Through the timeshift proxy the bytes come from loopback, so a
+                // measured throughput would describe the disk, not the channel.
+                if (_playback.value.timeshiftEdgeMs > 0) return@launch
                 val info = _playback.value.info
                 val bitrate = if (info.videoBitrate > 0) {
                     info.videoBitrate.toLong()

@@ -39,14 +39,18 @@ class TimeshiftProxy(
         if (storage == TimeshiftStorage.Ram) MemorySegmentStore() else DiskSegmentStore(directory)
     private var server: TimeshiftServer? = null
     private val written = HashSet<String>()
+    private var publishedSeconds = 0.0
+    private var onEdge: ((Double) -> Unit)? = null
 
     /**
      * Opens [url] once and returns the loopback playlist the player should read.
      * The call returns immediately: the server answers the playlist when the
      * first segment exists, and redirects to [url] if the upstream refuses.
      */
-    fun start(url: String): String {
+    fun start(url: String, onEdge: ((Double) -> Unit)? = null): String {
         stop()
+        this.onEdge = onEdge
+        publishedSeconds = 0.0
         sequence.set(0)
         written.clear()
         store.clear()
@@ -99,6 +103,7 @@ class TimeshiftProxy(
         server = null
         store.clear()
         written.clear()
+        onEdge = null
     }
 
     private fun publish(chunk: ByteArray) {
@@ -114,6 +119,8 @@ class TimeshiftProxy(
                 seconds = segmentBytes / 512_000.0,
             ),
         )
+        publishedSeconds += segmentBytes / 512_000.0
+        onEdge?.invoke(publishedSeconds)
         // Whatever fell out of the window is dead weight in the store too.
         val alive = ring.all().mapTo(HashSet()) { it.name }
         written.filterNot { it in alive }.forEach { stale ->
@@ -123,7 +130,13 @@ class TimeshiftProxy(
     }
 
     companion object {
-        /** About two seconds of a 4 Mbps channel. */
-        const val DEFAULT_SEGMENT_BYTES = 1_048_576L
+        /**
+         * About one second of a 4 Mbps channel.
+         *
+         * The proxy is behind the broadcast by one segment plus the playlist
+         * refresh, so a smaller segment is a smaller delay. Below this, the
+         * playlist churn stops being worth it.
+         */
+        const val DEFAULT_SEGMENT_BYTES = 524_288L
     }
 }

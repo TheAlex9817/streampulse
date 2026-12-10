@@ -42,6 +42,8 @@ data class PlayerState(
     val isLive: Boolean = true,
     /** False for a live stream with no DVR window: nothing to rewind into. */
     val seekable: Boolean = false,
+    /** Length of the local timeshift window, 0 when playing the upstream directly. */
+    val timeshiftEdgeMs: Long = 0,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val attempt: Int = 0,

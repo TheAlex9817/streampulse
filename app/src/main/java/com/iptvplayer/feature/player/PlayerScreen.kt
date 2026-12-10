@@ -658,6 +658,7 @@ fun PlayerScreen(
                 onSeek = viewModel::seekTo,
                 isLive = playback.isLive,
                 seekable = playback.seekable,
+                timeshiftEdgeMs = playback.timeshiftEdgeMs,
                 onGoLive = viewModel::goLive,
                 mainControlFocus = mainControlFocus,
                 onBack = onBack,
@@ -807,6 +808,7 @@ private fun PlayerOverlay(
     onSeek: (Long) -> Unit,
     isLive: Boolean,
     seekable: Boolean,
+    timeshiftEdgeMs: Long,
     onGoLive: () -> Unit,
     mainControlFocus: FocusRequester,
     onBack: () -> Unit,
@@ -1091,6 +1093,11 @@ private fun PlayerOverlay(
                 TimeshiftBar(
                     position = position,
                     bufferedPosition = bufferedPosition,
+                    behindMs = if (timeshiftEdgeMs > 0) {
+                        (timeshiftEdgeMs - position).coerceAtLeast(0L)
+                    } else {
+                        null
+                    },
                     onSeek = onSeek,
                     modifier = measure,
                 )
@@ -2273,6 +2280,8 @@ private fun TimeshiftBar(
     bufferedPosition: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    /** How far the picture is from the newest second kept locally; null without a ring. */
+    behindMs: Long? = null,
 ) {
     if (bufferedPosition <= 0L) return
     val max = bufferedPosition.coerceAtLeast(1L).toFloat()
@@ -2280,23 +2289,38 @@ private fun TimeshiftBar(
     // otherwise fight it and snap it back every 500 ms, and seeking on every
     // drag pixel hammers the player. The seek happens once, on release.
     var draggedValue by remember { mutableStateOf<Float?>(null) }
-    Slider(
-        value = draggedValue ?: position.coerceIn(0L, bufferedPosition).toFloat(),
-        onValueChange = { draggedValue = it },
-        onValueChangeFinished = {
-            draggedValue?.let { onSeek(it.toLong()) }
-            draggedValue = null
-        },
-        valueRange = 0f..max,
-        // The design's scrub bar: emerald for what has played, a tonal track for
-        // what is buffered. White was the last element of the old overlay.
-        colors = SliderDefaults.colors(
-            thumbColor = MaterialTheme.colorScheme.primary,
-            activeTrackColor = MaterialTheme.colorScheme.primary,
-            inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
-        ),
-        modifier = modifier,
-    )
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Slider(
+            value = draggedValue ?: position.coerceIn(0L, bufferedPosition).toFloat(),
+            onValueChange = { draggedValue = it },
+            onValueChangeFinished = {
+                draggedValue?.let { onSeek(it.toLong()) }
+                draggedValue = null
+            },
+            valueRange = 0f..max,
+            // The design's scrub bar: emerald for what has played, a tonal track
+            // for what is buffered.
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        if (behindMs != null) {
+            // The "-02:14" of the design: how far the picture is from the newest
+            // second this device has already received.
+            Spacer(Modifier.width(AppSpacing.Md))
+            MonoLabel(
+                text = "-" + TimeFormat.clock(behindMs),
+                color = if (behindMs < 10_000) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.secondary
+                },
+            )
+        }
+    }
 }
 
 /** A row of the player picker: a channel or an episode, already formatted. */

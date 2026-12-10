@@ -139,7 +139,8 @@ fun PillTab(
  */
 @Composable
 fun chipFocusColor(selected: Boolean): Color = if (selected) {
-    MaterialTheme.colorScheme.surfaceContainerLowest
+    // Light: on an emerald chip a dark ring reads as an edge, not as focus.
+    MaterialTheme.colorScheme.onSurface
 } else {
     MaterialTheme.colorScheme.primary
 }
@@ -185,7 +186,16 @@ fun PillButton(
                     Modifier
                 },
             )
-            .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+            // A primary pill is filled with the accent, so the accent ring would
+            // vanish into it: the ring takes the surface colour there.
+            .tvFocusable(
+                AppRadius.PillShape,
+                borderColor = if (tone == PillTone.Primary) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            )
             .clickable(enabled = enabled, onClick = onClick)
             // After the focus target, or the requester does not bind.
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)

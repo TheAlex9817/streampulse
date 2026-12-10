@@ -12,6 +12,9 @@ import java.util.Locale
  */
 object ChannelQuality {
 
+    /** Ceiling above which a measurement is certainly not the stream. */
+    private const val MAX_PLAUSIBLE_BPS = 160_000_000L
+
     /** True when the new sample is a better picture than the stored one. */
     fun better(
         newWidth: Int,
@@ -57,7 +60,9 @@ object ChannelQuality {
             else -> "${height}p"
         }
         val mbps = bitrateBps / 1_000_000.0
-        return if (mbps >= 0.1) {
+        // No channel delivers 160 Mbps: a sample above that is a measurement of
+        // the loopback or the disk, and showing it is worse than showing none.
+        return if (mbps >= 0.1 && bitrateBps <= MAX_PLAUSIBLE_BPS) {
             "%s · %s Mbps".format(Locale.US, resolution, "%.1f".format(Locale.US, mbps))
         } else {
             resolution

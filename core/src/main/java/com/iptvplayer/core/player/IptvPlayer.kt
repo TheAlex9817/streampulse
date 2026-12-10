@@ -488,6 +488,7 @@ class IptvPlayer(
         timeshift?.stop()
         timeshift = null
         timeshiftUri = null
+        _state.update { it.copy(timeshiftEdgeMs = 0) }
         if (kind == StreamKind.LIVE && settings.timeshiftEnabled) {
             // The player reads the loopback playlist from the first frame: the
             // upstream connection belongs to the proxy, which is what makes a
@@ -499,7 +500,15 @@ class IptvPlayer(
                 directory = java.io.File(context.cacheDir, "timeshift"),
             )
             timeshift = proxy
-            timeshiftUri = runCatching { proxy.start(url) }.getOrNull()
+            timeshiftUri = runCatching {
+                proxy.start(url) { seconds ->
+                    mainHandler.post {
+                        if (timeshift === proxy) {
+                            _state.update { it.copy(timeshiftEdgeMs = (seconds * 1000).toLong()) }
+                        }
+                    }
+                }
+            }.getOrNull()
         }
         current = Playable(url, kind)
         attempts = PlaybackLadder.build(
