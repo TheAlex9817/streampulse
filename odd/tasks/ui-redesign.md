@@ -282,3 +282,24 @@ Fixed in 497d236 and b2019a5:
 
 NOT verified on screen: the Shield dropped off the network (connection refused) after
 the first three fixes, so the last batch is compile and tests only.
+
+### L12 (2026-12-10) Live rewind budget
+
+L12.1 verbatim: "En android tv no se puede mover hacia atras el directo y entonces lo de go
+live no tiene mucho sentido. Lo suyo seria ir guardando en memoria o en ram un trozo para
+poder retroceder, poder decidir cuantos mb destinar a eso".
+
+Commit 679693c. The player already asked for a 120 s back buffer but never sized
+Media3's allocator and did not retain from keyframes, so the request had nothing to hold.
+
+- `AppSettings.liveRewindMb` (0 / 32 / 64 / 128 / 256, default 64) travels in the backup
+  with a default so older files still import.
+- `bufferProfile` now returns `targetBytes`; `IptvPlayer` calls `setTargetBufferBytes` and
+  `setBackBuffer(15 min, retainBackBufferFromKeyframe = true)`. The bytes are the real
+  knob, the duration is deliberately generous.
+- `PlayerState.seekable` (from `isCurrentMediaItemSeekable`) hides "Go live" and the scrub
+  bar when the stream has no DVR window.
+
+The caveat is the important part: a live MPEG-TS stream is not seekable in Media3, so the
+budget only buys anything on a source with a window (HLS with DVR). Switching the playlist
+output to HLS is the lever. Not verified on a device: the Shield was offline.
