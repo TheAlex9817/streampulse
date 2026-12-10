@@ -7,6 +7,12 @@ import com.iptvplayer.core.common.SubtitleEdge
 
 enum class ThemeMode { Dark, Light, System }
 
+/**
+ * Accent colours the viewer can pick for the app chrome. TV-first values: each
+ * one has to stay legible over near-black surfaces and read from the sofa.
+ */
+enum class AccentColor { Azure, Teal, Mint, Amber, Orange, Rose, Red, Violet, Sand, Mono }
+
 /** Live stream container asked from an Xtream panel. */
 enum class OutputFormat { TS, HLS }
 
@@ -22,6 +28,10 @@ enum class PlaybackEngine { Media3, External }
  */
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.Dark,
+    /** Colour of buttons, focus borders and the selected dock item. */
+    val primaryAccent: AccentColor = AccentColor.Azure,
+    /** Second colour: programme times, badges and secondary highlights. */
+    val secondaryAccent: AccentColor = AccentColor.Amber,
     val useHardwareDecoding: Boolean = true,
     /** ExoPlayer buffer, in milliseconds. */
     val bufferSizeMs: Int = 1500,

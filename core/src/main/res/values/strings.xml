@@ -325,6 +325,8 @@
     <string name="settings_appearance">Appearance</string>
     <string name="settings_theme">Theme</string>
     <string name="settings_theme_dark">Dark</string>
+    <string name="settings_primary_color">Primary colour</string>
+    <string name="settings_secondary_color">Secondary colour</string>
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_system">System</string>
     <string name="settings_playback">Playback</string>

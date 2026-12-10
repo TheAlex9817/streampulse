@@ -68,7 +68,12 @@ class MainActivity : ComponentActivity() {
             val viewModel: MainViewModel = hiltViewModel()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val pipState by pipController.state.collectAsStateWithLifecycle()
-            IptvTheme(themeMode = settings.themeMode, isTv = isTv) {
+            IptvTheme(
+                themeMode = settings.themeMode,
+                primaryAccent = settings.primaryAccent,
+                secondaryAccent = settings.secondaryAccent,
+                isTv = isTv,
+            ) {
                 LaunchedEffect(settings.screenBrightness) {
                     window.attributes = window.attributes.apply {
                         screenBrightness = com.iptvplayer.core.common.DisplayPreferences

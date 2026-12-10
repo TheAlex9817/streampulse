@@ -5,6 +5,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.foundation.clickable
@@ -82,6 +88,7 @@ import com.iptvplayer.core.ui.WindowWidth
 import com.iptvplayer.core.ui.components.appChipColors
 import com.iptvplayer.core.ui.QrImage
 import com.iptvplayer.core.ui.modifier.readableWidth
+import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.modifier.focusHighlight
 
 @Composable
@@ -245,6 +252,23 @@ fun SettingsScreen(
                 ),
                 selected = settings.themeMode,
                 onSelect = viewModel::setThemeMode,
+            )
+            val darkTheme = when (settings.themeMode) {
+                com.iptvplayer.core.data.prefs.ThemeMode.Dark -> true
+                com.iptvplayer.core.data.prefs.ThemeMode.Light -> false
+                com.iptvplayer.core.data.prefs.ThemeMode.System -> isSystemInDarkTheme()
+            }
+            AccentRow(
+                title = stringResource(R.string.settings_primary_color),
+                selected = settings.primaryAccent,
+                dark = darkTheme,
+                onSelect = viewModel::setPrimaryAccent,
+            )
+            AccentRow(
+                title = stringResource(R.string.settings_secondary_color),
+                selected = settings.secondaryAccent,
+                dark = darkTheme,
+                onSelect = viewModel::setSecondaryAccent,
             )
             SwitchRow(
                 title = stringResource(R.string.settings_night_mode),
@@ -1154,6 +1178,56 @@ private fun ChannelEditorDialog(url: String?, onDismiss: () -> Unit) {
                 }
                 TextButton(onClick = onDismiss, modifier = Modifier.padding(top = 8.dp)) {
                     Text(stringResource(R.string.action_close))
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * The accent picker: one swatch per colour, the selected one ringed. Focus is
+ * the ring around the swatch, so the D-pad can tell where it is before OK.
+ */
+@Composable
+private fun AccentRow(
+    title: String,
+    selected: com.iptvplayer.core.data.prefs.AccentColor,
+    dark: Boolean,
+    onSelect: (com.iptvplayer.core.data.prefs.AccentColor) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            com.iptvplayer.core.data.prefs.AccentColor.entries.forEach { accent ->
+                val color = com.iptvplayer.core.ui.theme.AccentColors.color(accent, dark)
+                val isSelected = accent == selected
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(color)
+                        .border(
+                            width = if (isSelected) 3.dp else 0.dp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            shape = CircleShape,
+                        )
+                        .tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary)
+                        .clickable { onSelect(accent) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = accent.name,
+                            tint = com.iptvplayer.core.ui.theme.AccentColors.onColor(color),
+                        )
+                    }
                 }
             }
         }

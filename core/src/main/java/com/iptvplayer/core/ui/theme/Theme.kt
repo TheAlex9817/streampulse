@@ -4,6 +4,7 @@ import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,6 +16,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.iptvplayer.core.data.prefs.AccentColor
 import com.iptvplayer.core.data.prefs.ThemeMode
 import com.iptvplayer.core.ui.ProvideWindowWidth
 
@@ -103,9 +105,33 @@ private val AppShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
+/**
+ * Repaints the scheme with the viewer's accents. Containers are derived from
+ * the surface so a bright accent does not flood whole cards; the text on each
+ * new colour is chosen by luminance, not hardcoded.
+ */
+private fun ColorScheme.withAccents(primary: Color, secondary: Color): ColorScheme {
+    val primaryContainer = AccentColors.container(surface, primary)
+    val secondaryContainer = AccentColors.container(surface, secondary)
+    return copy(
+        primary = primary,
+        onPrimary = AccentColors.onColor(primary),
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = AccentColors.onColor(primaryContainer),
+        inversePrimary = primary,
+        surfaceTint = primary,
+        secondary = secondary,
+        onSecondary = AccentColors.onColor(secondary),
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = AccentColors.onColor(secondaryContainer),
+    )
+}
+
 @Composable
 fun IptvTheme(
     themeMode: ThemeMode = ThemeMode.Dark,
+    primaryAccent: AccentColor = AccentColor.Azure,
+    secondaryAccent: AccentColor = AccentColor.Amber,
     isTv: Boolean = LocalIsTv.current,
     content: @Composable () -> Unit,
 ) {
@@ -126,12 +152,15 @@ fun IptvTheme(
             }
         }
     }
+    val primary = AccentColors.color(primaryAccent, dark)
+    val secondary = AccentColors.color(secondaryAccent, dark)
+    val scheme = (if (dark) DarkScheme else LightScheme).withAccents(primary, secondary)
     CompositionLocalProvider(
         LocalIsTv provides isTv,
-        LocalExtraColors provides if (dark) ExtraColors.dark() else ExtraColors.light(),
+        LocalExtraColors provides if (dark) ExtraColors.dark(primary) else ExtraColors.light(primary),
     ) {
         MaterialTheme(
-            colorScheme = if (dark) DarkScheme else LightScheme,
+            colorScheme = scheme,
             typography = if (isTv) TvTypography else PhoneTypography,
             shapes = AppShapes,
         ) {
@@ -154,21 +183,21 @@ data class ExtraColors(
     val onSurfaceDim: Color,
 ) {
     companion object {
-        fun dark() = ExtraColors(
+        fun dark(primary: Color = Palette.Azure) = ExtraColors(
             live = Palette.Live,
             recording = Palette.Live,
             success = Palette.Green,
             progressTrack = Palette.Slate,
-            progressFill = Palette.Azure,
+            progressFill = primary,
             onSurfaceDim = Palette.TextSecondary,
         )
 
-        fun light() = ExtraColors(
+        fun light(primary: Color = Palette.AzureOnLight) = ExtraColors(
             live = ErrorLight,
             recording = ErrorLight,
             success = Palette.GreenDeep,
             progressTrack = Palette.PaperSlate,
-            progressFill = Palette.AzureOnLight,
+            progressFill = primary,
             onSurfaceDim = Palette.InkSecondary,
         )
     }
