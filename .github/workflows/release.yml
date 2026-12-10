@@ -29,22 +29,10 @@ jobs:
         with:
           packages: "platforms;android-36 build-tools;36.0.0 platform-tools"
 
-      # Caché de Gradle: sin esto cada ejecución descarga todo y el build
-      # de release con R8 se va a los 20 minutos.
-      - uses: actions/cache@v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-            .gradle
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
-
-      # Los tests unitarios no pueden pasar sin esto: son la red que atrapa las
-      # regresiones.
-      - name: Tests
-        run: ./gradlew testDebugUnitTest
+      # Caché gestionada por Gradle: home, wrapper, caché de build y de
+      # configuración, con claves que entienden los cambios del proyecto.
+      # Sustituye al cache manual, que no restauraba la caché de tareas.
+      - uses: gradle/actions/setup-gradle@v4
 
       # La firma se lee de IPTV_KEYSTORE (base64 del keystore) y sus claves.
       # El workflow FALLA si no están: un APK sin firmar o firmado con otra
@@ -76,7 +64,10 @@ jobs:
           IPTV_STORE_PASSWORD: ${{ secrets.IPTV_STORE_PASSWORD }}
           IPTV_KEY_ALIAS: ${{ secrets.IPTV_KEY_ALIAS }}
           IPTV_KEY_PASSWORD: ${{ secrets.IPTV_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease
+        # Un solo proceso de Gradle para tests y APK: una configuración, un
+        # daemon y la caché de build compartida. Los tests siguen en la
+        # variante debug, que es la que corre más rápido.
+        run: ./gradlew testDebugUnitTest assembleRelease
 
       - name: Renombrar el APK con la versión
         id: apk
