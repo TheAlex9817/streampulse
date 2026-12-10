@@ -378,3 +378,27 @@ minute window after a couple of minutes of watching.
 Defaults shipped: timeshift on, disk, 256 MB, all three configurable in Settings ->
 Playback, and carried in the backup. If the upstream refuses, the playlist answers 302 to
 the real stream so playback degrades to plain live instead of a dead window.
+
+### L17 (2026-12-11) Timeshift cost, and the review it triggered
+
+L17.1 verbatim: "Mide cuantos s nos hace ir por detrás" and "Da una revision completa con
+capturas a todo y busca errores y mejoras y los aplicas".
+
+Measured cost of the proxy, on the TV: at the edge the OSD reads **-0:00**, i.e. the picture
+is at the newest published second. The delay the ring adds is one segment plus one playlist
+refresh: 2 + 2 s with 1 MB segments, so the segment was cut to **512 KB (about 1 s)** and
+the cost is now roughly **2 s** over the direct stream, plus the player's own live offset
+that already existed.
+
+Review findings, fixed in f0e0feb:
+
+- Channel 1 had been recorded at **322.6 Mbps**: through the loopback the quality sample
+  measured the local hop. The sample is skipped while the ring feeds the player, and
+  `ChannelQuality` refuses measurements above 160 Mbps instead of showing them.
+- A focused primary pill and a focused *selected* chip drew an accent ring on an accent
+  fill, so focus "only showed while moving". Both ring in the on-surface colour now.
+- The programme facts show the '-0:00' behind-live label of the design.
+
+Pending, because the device stopped accepting input (`mCurrentFocus=null`, awake):
+the focus rings after the colour change, the RAM variant on the box, and a fresh capture of
+every screen.
