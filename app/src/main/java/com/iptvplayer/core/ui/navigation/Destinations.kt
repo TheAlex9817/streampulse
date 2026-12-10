@@ -107,9 +107,11 @@ enum class TopLevelDestination(
     val primary: Boolean = false,
 ) {
     Live(LiveRoute, R.string.nav_live, Icons.Outlined.LiveTv, Icons.Filled.LiveTv, primary = true),
+    // The order of the primary entries is the order of the shell tabs, and it is
+    // the one the design system fixes: Live TV, Guía, Películas, Series, Buscar.
+    Guide(GuideRoute, R.string.nav_guide, Icons.Outlined.DateRange, Icons.Filled.DateRange, primary = true),
     Movies(MoviesRoute, R.string.nav_movies, Icons.Outlined.Movie, Icons.Filled.Movie, primary = true),
     Series(SeriesRoute, R.string.nav_series, Icons.Outlined.VideoLibrary, Icons.Filled.VideoLibrary, primary = true),
-    Guide(GuideRoute, R.string.nav_guide, Icons.Outlined.DateRange, Icons.Filled.DateRange, primary = true),
     Search(SearchRoute, R.string.nav_search, Icons.Outlined.Search, Icons.Filled.Search, primary = true),
     Playlists(
         PlaylistsRoute,

@@ -43,6 +43,12 @@
     <string name="live_radio">Radio</string>
     <string name="live_sort_quality">Best picture</string>
     <string name="live_no_guide">No programme information</string>
+    <string name="live_on_air">On air</string>
+    <string name="live_watch_now">Watch live</string>
+    <string name="live_add_multiview">Add to Multiview</string>
+    <string name="live_channel_line">CH %1$d · %2$s</string>
+    <string name="live_channels_count">%1$s channels</string>
+    <string name="live_programme_progress">%1$d%% · %2$s left</string>
     <string name="epg_map_title">Map EPG channel</string>
     <string name="epg_map_body">Pick the guide channel that matches “%1$s”.</string>
     <string name="epg_map_none">No guide imported for this playlist. Sync the guide first.</string>
@@ -110,6 +116,10 @@
     <string name="multiview_pick">Pick a channel</string>
     <string name="multiview_search">Search channels…</string>
     <string name="multiview_audio">Audio</string>
+    <string name="multiview_audio_active">Audio active</string>
+    <string name="multiview_muted">Muted</string>
+    <string name="multiview_signals">%1$d signals active</string>
+    <string name="multiview_layout">Grid layout</string>
     <string name="multiview_replace">Change channel</string>
     <string name="multiview_fullscreen">Full screen</string>
     <string name="multiview_remove">Remove</string>
@@ -157,6 +167,8 @@
     <string name="player_other_source">Try another source</string>
 
     <!-- Guide -->
+    <string name="catalog_item_count">%1$s titles</string>
+    <string name="guide_channel_column">Channel</string>
     <string name="guide_today">Today</string>
     <string name="guide_tomorrow">Tomorrow</string>
     <string name="guide_sync">Sync guide</string>
@@ -164,6 +176,8 @@
     <string name="guide_empty_title">No guide data</string>
     <string name="guide_empty_body">This playlist has no EPG source yet, or the guide has not been downloaded.</string>
     <string name="guide_empty_synced">The guide is empty. The provider may not publish programmes for these channels.</string>
+    <string name="guide_on_air">On air</string>
+    <string name="guide_now_indicator">Now · %1$s</string>
     <string name="guide_watch">Watch</string>
     <string name="guide_watch_catchup">Watch from start</string>
     <string name="guide_record">Record</string>

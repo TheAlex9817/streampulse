@@ -1,0 +1,110 @@
+# UI redesign: design system + 5 reference screens
+
+Objective: apply the exported design system (tokens, type scale, pill shell, tonal
+surfaces) to the presentation layer only. Playback, EPG maths, Xtream/M3U parsing,
+data models and networking stay untouched.
+Branch: `feat/ui-redesign`. Delivery: `ask-on-risk`. Runner: `./gradlew :app:assembleDebug`
+plus `./gradlew :core:testDebugUnitTest :app:testDebugUnitTest`.
+
+## Specs
+
+- **S1 Tokens and theme.** "Migra el tema global de la app a los colores, tipografías,
+  radios y espaciados definidos en el sistema de diseño adjunto. Sustituye el fondo negro
+  puro (#000000) y los botones azules planos por la escala de superficies oscuras
+  tonales, el verde esmeralda para el foco activo/progreso y el ámbar para insignias en
+  directo y audio activo."
+  Tokens: primary `#4EDEA3`, on-primary `#003824`, primary-container `#10B981`,
+  secondary `#FFB95F`, secondary-container `#EE9800`, error `#FFB4AB`,
+  background/surface `#10141A`, surface-container-lowest `#0A0E14`, low `#181C22`,
+  container `#1C2026`, high `#262A31`, highest `#31353C`, on-surface `#DFE2EB`,
+  on-surface-variant `#BBCABF`, outline `#86948A`, outline-variant `#3C4A42`.
+  Radii 6/10/12/16/24/full. Space 4/8/16/24/32/section 40/page 32.
+  Fonts: Space Grotesk (display, headline), Instrument Sans (title, body, label),
+  Space Mono (mono telemetry).
+- **S2 Shared shell.** "Implementa la barra superior flotante en píldora (Live TV, Guía,
+  Películas, Series, Buscar + acciones rápidas de Multiview, Listas y Ajustes) de forma
+  consistente en todas las pantallas principales."
+- **S3 Focus and touch.** "Asegúrate de que todas las tarjetas de canal, bloques de la
+  guía, chips de categoría y botones mantengan un anillo de foco bien visible para
+  navegación con mando (D-pad) y un área táctil mínima cómoda." Minimum touch target:
+  48dp height for interactive rows and chips.
+- **S4a Live TV.** "Cabecera de canal destacado + chips horizontales + cuadrícula de
+  canales en 2 columnas con número, progreso del programa y telemetría (1080p · Mbps)."
+- **S4b Player.** "Controles divididos (cabecera con calidad del stream + barra inferior
+  translúcida con información del programa, botón «Ir al directo» y dock de transporte)."
+- **S4c Multiview.** "Selector de cuadrícula superior + rejilla con indicador de audio
+  activo y acciones rápidas en la señal enfocada."
+- **S4d Guide (EPG).** "Parrilla con barra de tiempo actual e inspector inferior de
+  programa."
+- **S4e Movies/VOD.** "catálogo VOD con héroe destacado y pósteres limpios."
+- **S5 Untouched logic.** "No modifiques los modelos de datos, reproductor nativo,
+  decodificación ni lógica de red; adapta únicamente la capa de presentación, estilos y
+  componentes UI." No changes under `core/data`, `core/player` (engine), DAO, repository,
+  parser, network, or any ViewModel contract.
+
+## Tasks
+
+| ID | Spec | Route | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| T1 | S1 | inline | pending | theme/Color.kt, Theme.kt, Type.kt, AccentColors.kt, Dimens.kt, res/font |
+| T2 | S1, S3 | inline | pending | modifier/Focus.kt, components/Pills.kt |
+| T3 | S2 | inline | pending | navigation/AppShell.kt, Destinations.kt |
+| T4 | S4a | inline | pending | feature/live/LiveTvScreen.kt, ChannelRow.kt |
+| T5 | S4b | inline | pending | feature/player/PlayerScreen.kt |
+| T6 | S4c | inline | pending | feature/multiview/MultiviewScreen.kt |
+| T7 | S4d | inline | pending | feature/guide/GuideScreen.kt |
+| T8 | S4e | inline | pending | core/ui/catalog/CatalogGridScreen.kt, HeroBanner.kt, PosterCard.kt |
+| T9 | S5 | inline | pending | assembleDebug + unit tests |
+
+## Log
+
+### L1 (2026-12-10) Original request
+
+> Objetivo: Rediseñar la interfaz de nuestra app de IPTV aplicando el nuevo sistema de
+> diseño y las pantallas de referencia exportadas, manteniendo intacta toda la lógica
+> actual de reproducción, EPG, listas Xtream/M3U y navegación con mando (D-pad) / táctil.
+>
+> Archivos de referencia: Te adjunto el sistema de diseño y las 5 pantallas rediseñadas
+> (Live TV, Reproductor, Multiview, Guía EPG y Películas/VOD).
+>
+> Instrucciones de implementación:
+>
+> Sistema de tokens y tema: Migra el tema global de la app a los colores, tipografías,
+> radios y espaciados definidos en el sistema de diseño adjunto. Sustituye el fondo negro
+> puro (#000000) y los botones azules planos por la escala de superficies oscuras
+> tonales, el verde esmeralda para el foco activo/progreso y el ámbar para insignias en
+> directo y audio activo.
+> Navegación y shell común: Implementa la barra superior flotante en píldora (Live TV,
+> Guía, Películas, Series, Buscar + acciones rápidas de Multiview, Listas y Ajustes) de
+> forma consistente en todas las pantallas principales.
+> Foco TV (10-foot UI) y táctil: Asegúrate de que todas las tarjetas de canal, bloques de
+> la guía, chips de categoría y botones mantengan un anillo de foco bien visible para
+> navegación con mando (D-pad) y un área táctil mínima cómoda.
+> Pantallas prioritarias: Aplica primero la estructura y jerarquía visual de las
+> pantallas de referencia en:
+> Live TV: Cabecera de canal destacado + chips horizontales + cuadrícula de canales en 2
+> columnas con número, progreso del programa y telemetría (1080p · Mbps).
+> Reproductor: Controles divididos (cabecera con calidad del stream + barra inferior
+> translúcida con información del programa, botón «Ir al directo» y dock de transporte).
+> Multiview: Selector de cuadrícula superior + rejilla con indicador de audio activo y
+> acciones rápidas en la señal enfocada.
+> Guía (EPG) y Películas: Parrilla con barra de tiempo actual e inspector inferior de
+> programa, y catálogo VOD con héroe destacado y pósteres limpios.
+> Restricciones: No modifiques los modelos de datos, reproductor nativo, decodificación
+> ni lógica de red; adapta únicamente la capa de presentación, estilos y componentes UI.
+> Empieza proponiendo el plan de archivos a tocar y aplica los cambios pantalla por
+> pantalla.
+
+### L2 Source material
+
+The five reference screens and the token block live in
+`stitch_redise_o_moderno_iptv.zip` (extracted to `/tmp/opencode/stitch`). The theme
+extension of `live_tv_y_canales_redise_o/code.html` is the single source of the tokens
+copied into S1; the other pages repeat the same block.
+
+### L3 Accent preference kept
+
+The app already lets the viewer pick an accent (`AccentColor`). The design's emerald is
+added as a new value and becomes the default for fresh installs; a stored preference still
+wins, so nobody's chosen colour is silently replaced. `AccentColor` stays in the prefs
+file untouched otherwise (adding an entry does not change a data model).
