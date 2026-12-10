@@ -100,6 +100,7 @@ class IptvPlayer(
                         it.copy(
                             status = if (activePlayer.isPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused,
                             isLive = activePlayer.isCurrentMediaItemLive,
+                            seekable = activePlayer.isCurrentMediaItemSeekable,
                         )
                     }
                 }
@@ -767,7 +768,11 @@ class IptvPlayer(
         // TiViMate-style aggressive buffers for fast zapping, or the user's
         // stable profile. Low latency trades rebuffer resilience for startup
         // speed, which is the right call while zapping through a 20k list.
-        val profile = bufferProfile(settings.lowLatencyMode, settings.bufferSizeMs)
+        val profile = bufferProfile(
+            lowLatencyMode = settings.lowLatencyMode,
+            bufferSizeMs = settings.bufferSizeMs,
+            rewindMb = settings.liveRewindMb,
+        )
         val delegate = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ profile.minBufferMs,
@@ -775,7 +780,10 @@ class IptvPlayer(
                 /* bufferForPlaybackMs = */ profile.playbackMs,
                 /* bufferForPlaybackAfterRebufferMs = */ profile.rebufferMs,
             )
-            .setBackBuffer(profile.backBufferMs, false)
+            .setTargetBufferBytes(profile.targetBytes)
+            // Retaining from the keyframe is what makes a rewind land instantly
+            // instead of hunting for the previous I-frame.
+            .setBackBuffer(profile.backBufferMs, true)
             .build()
         return AdaptiveLoadControl(
             delegate = delegate,
@@ -836,10 +844,21 @@ internal data class BufferProfile(
     val playbackMs: Int,
     val rebufferMs: Int,
     val backBufferMs: Int,
+    /** Bytes the allocator may hold: the forward buffer and the rewind share it. */
+    val targetBytes: Int,
 )
 
-internal fun bufferProfile(lowLatencyMode: Boolean, bufferSizeMs: Int): BufferProfile =
-    if (lowLatencyMode) {
+internal fun bufferProfile(
+    lowLatencyMode: Boolean,
+    bufferSizeMs: Int,
+    rewindMb: Int = 0,
+): BufferProfile {
+    // How much live the television can jump back. The megabytes are the knob the
+    // viewer sets; the duration is generous on purpose, so the byte budget is
+    // what bounds the buffer (64 MB is about two minutes at 4 Mbps).
+    val rewindBytes = (rewindMb.coerceIn(0, 512) * 1024 * 1024)
+    val rewindMs = if (rewindMb > 0) 15 * 60_000 else 0
+    return if (lowLatencyMode) {
         BufferProfile(
             minBufferMs = 1_000,
             maxBufferMs = 2_500,
@@ -847,7 +866,8 @@ internal fun bufferProfile(lowLatencyMode: Boolean, bufferSizeMs: Int): BufferPr
             rebufferMs = 750,
             // A zero back buffer leaves no cushion for a seek or a hiccup; a few
             // seconds are cheap and keep the recovery path usable.
-            backBufferMs = 5_000,
+            backBufferMs = if (rewindMs > 0) rewindMs else 5_000,
+            targetBytes = rewindBytes.coerceAtLeast(MIN_BUFFER_BYTES),
         )
     } else {
         val buffer = bufferSizeMs.coerceIn(500, 10_000)
@@ -858,9 +878,14 @@ internal fun bufferProfile(lowLatencyMode: Boolean, bufferSizeMs: Int): BufferPr
             // Roughly half the minimum buffer, clamped strictly below it so
             // short buffers keep some resilience instead of needing a full refill.
             rebufferMs = minOf(maxOf(buffer / 2, 250), buffer - 1),
-            backBufferMs = 120_000,
+            backBufferMs = if (rewindMs > 0) rewindMs else 120_000,
+            targetBytes = rewindBytes.coerceAtLeast(MIN_BUFFER_BYTES),
         )
     }
+}
+
+/** The floor the allocator keeps even with rewinding off: a few seconds of video. */
+private const val MIN_BUFFER_BYTES = 16 * 1024 * 1024
 
 /**
  * Next index in a MIME-type attempt ladder, wrapping around: "try another

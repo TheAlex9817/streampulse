@@ -657,6 +657,7 @@ fun PlayerScreen(
                 bufferedPosition = bufferedPosition,
                 onSeek = viewModel::seekTo,
                 isLive = playback.isLive,
+                seekable = playback.seekable,
                 onGoLive = viewModel::goLive,
                 mainControlFocus = mainControlFocus,
                 onBack = onBack,
@@ -805,6 +806,7 @@ private fun PlayerOverlay(
     bufferedPosition: Long,
     onSeek: (Long) -> Unit,
     isLive: Boolean,
+    seekable: Boolean,
     onGoLive: () -> Unit,
     mainControlFocus: FocusRequester,
     onBack: () -> Unit,
@@ -1068,7 +1070,7 @@ private fun PlayerOverlay(
             ProgrammePanel(
                 now = now,
                 next = next,
-                isLive = isLive,
+                isLive = isLive && seekable,
                 position = position,
                 buffered = bufferedPosition,
                 channelLine = listOfNotNull(
@@ -1082,13 +1084,17 @@ private fun PlayerOverlay(
                 onGoLive = onGoLive,
                 modifier = measure,
             )
-            Spacer(Modifier.height(AppSpacing.Sm))
-            TimeshiftBar(
-                position = position,
-                bufferedPosition = bufferedPosition,
-                onSeek = onSeek,
-                modifier = measure,
-            )
+            // No DVR window, no scrub bar: a live MPEG-TS stream cannot be
+            // moved in time, and a bar that snaps back is a lie.
+            if (seekable) {
+                Spacer(Modifier.height(AppSpacing.Sm))
+                TimeshiftBar(
+                    position = position,
+                    bufferedPosition = bufferedPosition,
+                    onSeek = onSeek,
+                    modifier = measure,
+                )
+            }
             Spacer(Modifier.height(AppSpacing.Md))
         }
 

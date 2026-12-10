@@ -381,6 +381,10 @@
     <string name="settings_buffer">Buffer</string>
     <string name="settings_buffer_summary">Higher is more stable, lower starts faster.</string>
     <string name="settings_buffer_value">%1$s s</string>
+    <string name="settings_live_rewind">Live rewind buffer</string>
+    <string name="settings_live_rewind_summary">Memory set aside to jump back in a live channel. About two minutes per 64 MB at 4 Mbps; it applies from the next channel you open.</string>
+    <string name="settings_live_rewind_off">Off</string>
+    <string name="settings_megabytes">%1$d MB</string>
     <string name="settings_audio_language">Preferred audio language</string>
     <string name="settings_audio_language_summary">ISO code such as “es” or “en”. Empty follows the device.</string>
     <string name="settings_subtitles">Subtitles</string>

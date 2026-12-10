@@ -37,6 +37,14 @@ data class AppSettings(
     val useHardwareDecoding: Boolean = true,
     /** ExoPlayer buffer, in milliseconds. */
     val bufferSizeMs: Int = 1500,
+    /**
+     * Memory reserved so a live channel can be rewound, in megabytes.
+     *
+     * Media3 keeps it as a back buffer; the allocator's byte budget is what
+     * really bounds it, and the duration asks for more than the budget can hold
+     * so the megabytes are the knob the viewer chose. 0 disables rewinding.
+     */
+    val liveRewindMb: Int = 64,
     /** Use aggressive (TiViMate-style) buffers for fast zapping. */
     val lowLatencyMode: Boolean = false,
     /**

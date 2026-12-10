@@ -523,6 +523,19 @@ fun SettingsScreen(
                     bufferSeconds?.let(viewModel::setBufferSeconds)
                 },
             )
+            OptionRow(
+                title = stringResource(R.string.settings_live_rewind),
+                summary = stringResource(R.string.settings_live_rewind_summary),
+                options = listOf(
+                    0 to stringResource(R.string.settings_live_rewind_off),
+                    32 to stringResource(R.string.settings_megabytes, 32),
+                    64 to stringResource(R.string.settings_megabytes, 64),
+                    128 to stringResource(R.string.settings_megabytes, 128),
+                    256 to stringResource(R.string.settings_megabytes, 256),
+                ),
+                selected = settings.liveRewindMb.coerceIn(0, 512),
+                onSelect = viewModel::setLiveRewind,
+            )
             SettingTextField(
                 value = audioLanguage ?: settings.preferredAudioLanguage,
                 onValueChange = {
