@@ -12,6 +12,9 @@ import com.iptvplayer.core.data.local.dao.FavouriteDao
 import com.iptvplayer.core.data.local.dao.PlaylistDao
 import com.iptvplayer.core.data.local.dao.ProfileDao
 import com.iptvplayer.core.data.local.dao.ReminderDao
+import com.iptvplayer.core.data.local.dao.ScheduledRecordingDao
+import com.iptvplayer.core.data.local.dao.StreamSourceDao
+import com.iptvplayer.core.data.local.dao.StreamStatsDao
 import com.iptvplayer.core.data.local.dao.WatchHistoryDao
 import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.EpgOverride
@@ -21,7 +24,10 @@ import com.iptvplayer.core.data.model.Favourite
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.Profile
 import com.iptvplayer.core.data.model.Reminder
+import com.iptvplayer.core.data.model.ScheduledRecording
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.data.model.StreamSource
+import com.iptvplayer.core.data.model.StreamStats
 import com.iptvplayer.core.data.model.WatchHistory
 
 @Database(
@@ -36,12 +42,32 @@ import com.iptvplayer.core.data.model.WatchHistory
         Profile::class,
         EpgOverride::class,
         WatchHistory::class,
+        ScheduledRecording::class,
+        StreamSource::class,
+        StreamStats::class,
     ],
     // v6 adds HTTP validators, manual EPG overrides and watch history. The
     // migration below is the only path: the app now ships to users, so a
     // destructive fallback would wipe their 20k-channel catalogue.
     // v8 only adds indices (guide boundary + search join); no table changes.
-    version = 8,
+    // v9 adds the catch-up template and archive days to streams.
+    // v10 adds scheduled recordings.
+    // v11 adds the user's channel/category overrides.
+    // v12 adds the per-channel guide time offset.
+    // v13 adds per-channel audio and subtitle language preferences.
+    // v14 adds the radio flag.
+    // v15 adds the "show on Android TV home" flag.
+    // v16 adds the custom logo path.
+    // v17 adds the provider's archive type.
+    // v18 adds the per-channel decoder preference.
+    // v19 adds the persisted external subtitle.
+    // v20 keys the watch history by profile.
+    // v21 lets a reminder carry its channel and switch to it.
+    // v22 adds the alternative sources of a channel.
+    // v23 remembers the best picture each channel has delivered.
+    // v24 keeps the provider account snapshot (expiry, connections, trial).
+    // v25 lets a category require the parental PIN.
+    version = 25,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -62,6 +88,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun epgOverrideDao(): EpgOverrideDao
 
     abstract fun watchHistoryDao(): WatchHistoryDao
+
+    abstract fun scheduledRecordingDao(): ScheduledRecordingDao
+
+    abstract fun streamSourceDao(): StreamSourceDao
+
+    abstract fun streamStatsDao(): StreamStatsDao
 
     companion object {
         const val NAME = "iptv.db"
@@ -97,6 +129,225 @@ abstract class AppDatabase : RoomDatabase() {
                     "CREATE INDEX IF NOT EXISTS index_epg_programs_endUtc " +
                         "ON epg_programs(endUtc)",
                 )
+            }
+        }
+
+        /** v9 adds catch-up playback metadata to streams; existing rows keep none. */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE streams ADD COLUMN catchupSource TEXT")
+                db.execSQL("ALTER TABLE streams ADD COLUMN catchupDays INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** v10 adds the table that holds programmed recordings. */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `scheduled_recordings` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `playlistId` INTEGER NOT NULL,
+                        `uid` TEXT NOT NULL,
+                        `streamId` INTEGER,
+                        `channelName` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `startUtc` INTEGER NOT NULL,
+                        `endUtc` INTEGER NOT NULL,
+                        `recurrence` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `filePath` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_scheduled_recordings_startUtc ON scheduled_recordings(startUtc)")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_scheduled_recordings_playlistId_uid_startUtc " +
+                        "ON scheduled_recordings(playlistId, uid, startUtc)",
+                )
+            }
+        }
+
+        /** v11 adds the user's own channel and category preferences. */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE streams ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE streams ADD COLUMN customName TEXT")
+                db.execSQL("ALTER TABLE streams ADD COLUMN manualNumber INTEGER")
+                db.execSQL("ALTER TABLE streams ADD COLUMN tag TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_streams_tag ON streams(tag)")
+                db.execSQL("ALTER TABLE categories ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE categories ADD COLUMN customName TEXT")
+            }
+        }
+
+        /** v12 adds the per-channel EPG offset (minutes) and extra guide sources. */
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE streams ADD COLUMN epgOffsetMinutes INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE playlists ADD COLUMN epgUrls TEXT")
+            }
+        }
+
+        /** v13 adds the per-channel audio and subtitle language. */
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE streams ADD COLUMN audioLanguage TEXT")
+                db.execSQL("ALTER TABLE streams ADD COLUMN subtitleLanguage TEXT")
+            }
+        }
+
+        /** v14 adds the radio flag. */
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE streams ADD COLUMN isRadio INTEGER NOT NULL DEFAULT 0")
+                // The flag is normally set by the importer; existing rows get a
+                // one-time best-effort fill so the Radio filter works before
+                // the next playlist refresh.
+                db.execSQL(
+                    """
+                    UPDATE streams SET isRadio = 1
+                    WHERE lower(streamUrl) LIKE '%.mp3%'
+                       OR lower(streamUrl) LIKE '%.aac%'
+                       OR lower(streamUrl) LIKE '%.ogg%'
+                       OR lower(streamUrl) LIKE '%.opus%'
+                       OR lower(streamUrl) LIKE '%.m4a%'
+                       OR lower(streamUrl) LIKE '%.flac%'
+                       OR lower(streamUrl) LIKE '%.wav%'
+                       OR lower(name) LIKE '%radio%'
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        /** v15 adds the "show on Android TV home" flag. */
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE streams ADD COLUMN showOnTvHome INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** v16 adds the logo chosen from the user's pack. */
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE streams ADD COLUMN customLogoPath TEXT")
+            }
+        }
+
+        /** v17 adds the provider's archive type. */
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE streams ADD COLUMN catchupType TEXT")
+            }
+        }
+
+        /** v18 adds the per-channel decoder preference. */
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE streams ADD COLUMN forceSoftwareDecoder INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** v19 adds the persisted external subtitle URI. */
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE streams ADD COLUMN subtitleUri TEXT")
+            }
+        }
+
+        /**
+         * v20 keys the watch history by profile. Existing rows go to the
+         * default profile, so nobody loses their resume points.
+         */
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE watch_history ADD COLUMN profileId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    UPDATE watch_history SET profileId = COALESCE(
+                        (SELECT id FROM profiles WHERE isDefault = 1 LIMIT 1),
+                        (SELECT id FROM profiles ORDER BY id LIMIT 1),
+                        0
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP INDEX IF EXISTS index_watch_history_key")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_watch_history_profileId_key " +
+                        "ON watch_history(profileId, key)",
+                )
+            }
+        }
+
+        /**
+         * v21 lets a reminder carry the channel it was set on and whether it
+         * should open it. Old rows keep 0/false, so they stay notifications.
+         */
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE reminders ADD COLUMN streamId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE reminders ADD COLUMN autoSwitch INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** v22: extra URLs a channel can fail over to. */
+        val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS stream_sources (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        streamId INTEGER NOT NULL,
+                        url TEXT NOT NULL,
+                        position INTEGER NOT NULL DEFAULT 0,
+                        FOREIGN KEY(streamId) REFERENCES streams(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_stream_sources_streamId ON stream_sources(streamId)")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_stream_sources_streamId_position " +
+                        "ON stream_sources(streamId, position)",
+                )
+            }
+        }
+
+        /** v23: the best resolution and bitrate seen per channel. */
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS stream_stats (
+                        streamId INTEGER PRIMARY KEY NOT NULL,
+                        width INTEGER NOT NULL,
+                        height INTEGER NOT NULL,
+                        bitrateBps INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        FOREIGN KEY(streamId) REFERENCES streams(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        /** v24: the last account snapshot of an Xtream playlist. */
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE playlists ADD COLUMN accountStatus TEXT")
+                db.execSQL("ALTER TABLE playlists ADD COLUMN accountExpiresAt INTEGER")
+                db.execSQL("ALTER TABLE playlists ADD COLUMN accountMaxConnections INTEGER")
+                db.execSQL("ALTER TABLE playlists ADD COLUMN accountActiveConnections INTEGER")
+                db.execSQL("ALTER TABLE playlists ADD COLUMN accountTrial INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE playlists ADD COLUMN accountCheckedAt INTEGER")
+            }
+        }
+
+        /** v25: locked (parental) channel groups. */
+        val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE categories ADD COLUMN locked INTEGER NOT NULL DEFAULT 0")
             }
         }
 

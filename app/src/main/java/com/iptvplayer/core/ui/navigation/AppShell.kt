@@ -51,7 +51,11 @@ private const val RAIL_MIN_WIDTH_DP = 720
  * onto a phone screen. Televisions get everything in the rail.
  */
 @Composable
-fun AppShell(modifier: Modifier = Modifier) {
+fun AppShell(
+    modifier: Modifier = Modifier,
+    startStreamId: Long? = null,
+    onStartConsumed: () -> Unit = {},
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
@@ -86,6 +90,8 @@ fun AppShell(modifier: Modifier = Modifier) {
             AppNavHost(
                 navController = navController,
                 modifier = Modifier.weight(1f),
+                startStreamId = startStreamId,
+                onStartConsumed = onStartConsumed,
             )
             if (!useRail && !chromeHidden) {
                 AppNavigationBar(

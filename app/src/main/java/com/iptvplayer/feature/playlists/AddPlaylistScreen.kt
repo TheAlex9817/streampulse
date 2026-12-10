@@ -290,7 +290,6 @@ private fun Modifier.bringIntoViewOnFocus(onFocusChanged: (Boolean) -> Unit = {}
 
 @Composable
 private fun QrImportDialog(url: String, onDismiss: () -> Unit) {
-    val bitmap = remember(url) { qrBitmap(url) }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -311,14 +310,9 @@ private fun QrImportDialog(url: String, onDismiss: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp),
                 )
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = stringResource(R.string.add_playlist_qr_title),
-                    modifier = Modifier
-                        .padding(top = 16.dp)
-                        .size(280.dp)
-                        .background(androidx.compose.ui.graphics.Color.White)
-                        .padding(10.dp),
+                com.iptvplayer.core.ui.QrImage(
+                    text = url,
+                    modifier = Modifier.padding(top = 16.dp),
                 )
                 Text(
                     text = url,
@@ -355,20 +349,6 @@ private fun QrErrorDialog(message: String, onDismiss: () -> Unit) {
     }
 }
 
-private fun qrBitmap(text: String, size: Int = 640): android.graphics.Bitmap {
-    val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size)
-    val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
-    for (x in 0 until size) {
-        for (y in 0 until size) {
-            bitmap.setPixel(
-                x,
-                y,
-                if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE,
-            )
-        }
-    }
-    return bitmap
-}
 
 @Composable
 private fun ImportedPanel(

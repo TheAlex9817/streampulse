@@ -10,8 +10,8 @@ data class MultiviewCell(
 
 /**
  * A mosaic layout. The presets cover what the big IPTV players offer (equal
- * splits, one large tile plus small ones, and 2x2/3x2/2x3/3x3 grids); the last
- * two are the "fully custom" end of the scale, up to nine simultaneous streams.
+ * splits, one large tile plus small ones, and 2x2 to 4x3 grids), up to twelve
+ * simultaneous streams; the larger ones are flagged as heavy.
  */
 enum class MultiviewLayout(
     val id: String,
@@ -82,9 +82,27 @@ enum class MultiviewLayout(
         "3×3",
         mvGrid(columns = 3, rows = 3),
     ),
+
+    Grid4x2(
+        "4x2",
+        "4×2",
+        mvGrid(columns = 4, rows = 2),
+    ),
+
+    Grid4x3(
+        "4x3",
+        "4×3",
+        mvGrid(columns = 4, rows = 3),
+    ),
     ;
 
     val tileCount: Int get() = cells.size
+
+    /**
+     * More than nine simultaneous decoders is beyond what most boxes handle:
+     * the UI warns before switching to one of these.
+     */
+    val heavy: Boolean get() = tileCount > 9
 
     companion object {
         fun fromId(id: String?): MultiviewLayout =

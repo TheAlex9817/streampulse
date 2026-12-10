@@ -39,6 +39,8 @@ data class XtreamStreamInfo(
     val channelNumber: Int? = null,
     val containerExtension: String? = null,
     val supportsArchive: Boolean = false,
+    /** Days of archive the panel keeps (`tv_archive_duration`). */
+    val archiveDays: Int = 0,
     val directSource: String? = null,
 )
 

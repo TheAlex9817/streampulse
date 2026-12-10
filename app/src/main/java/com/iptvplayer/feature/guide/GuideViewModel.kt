@@ -10,6 +10,8 @@ import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.data.repo.EpgRepository
 import com.iptvplayer.core.data.repo.PlaylistRepository
+import com.iptvplayer.core.data.repo.RecordingScheduleRepository
+import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.repo.ReminderRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -58,13 +61,24 @@ class GuideViewModel @Inject constructor(
     private val playlists: PlaylistRepository,
     private val epg: EpgRepository,
     private val reminderRepo: ReminderRepository,
+    private val recordingSchedule: RecordingScheduleRepository,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
+
+    /** The viewer's guide text scale; 1 is the normal size. */
+    val guideTextScale: StateFlow<Float> = settings.settings
+        .map { it.guideTextScale }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), 1f)
 
     val playlistList: StateFlow<List<Playlist>> = playlists.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyList())
 
     val reminders: StateFlow<List<com.iptvplayer.core.data.model.Reminder>> = reminderRepo.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyList())
+
+    val scheduledRecordings: StateFlow<List<com.iptvplayer.core.data.model.ScheduledRecording>> =
+        recordingSchedule.observeAll()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyList())
 
     private val _filters = MutableStateFlow(GuideFilters())
     val filters: StateFlow<GuideFilters> = _filters.asStateFlow()
@@ -86,7 +100,7 @@ class GuideViewModel @Inject constructor(
         _filters.update { it.copy(dayOffset = offset) }
     }
 
-    fun setReminder(stream: Stream, program: EpgProgram) {
+    fun setReminder(stream: Stream, program: EpgProgram, autoSwitch: Boolean = false) {
         val key = stream.epgKey ?: return
         viewModelScope.launch {
             reminderRepo.add(
@@ -95,6 +109,8 @@ class GuideViewModel @Inject constructor(
                     uid = stream.uid,
                     xmltvChannelId = key,
                     title = program.title,
+                    streamId = stream.id,
+                    autoSwitch = autoSwitch,
                     startUtc = program.startUtc,
                     fireAt = program.startUtc - REMINDER_LEAD_MS,
                 ),
@@ -106,6 +122,21 @@ class GuideViewModel @Inject constructor(
         val key = stream.epgKey ?: return
         viewModelScope.launch {
             reminderRepo.cancelByKey(stream.playlistId, stream.uid, key, program.startUtc)
+        }
+    }
+
+    fun scheduleRecording(stream: Stream, program: EpgProgram) {
+        viewModelScope.launch { recordingSchedule.schedule(stream, program) }
+    }
+
+    fun cancelRecording(stream: Stream, program: EpgProgram) {
+        viewModelScope.launch {
+            scheduledRecordings.value
+                .firstOrNull {
+                    it.playlistId == stream.playlistId && it.uid == stream.uid &&
+                        it.startUtc == program.startUtc
+                }
+                ?.let { recordingSchedule.cancel(it.id) }
         }
     }
 
@@ -140,13 +171,20 @@ class GuideViewModel @Inject constructor(
         val windowEnd = windowStart + DAY_MS
         val channels = catalog.channelsOf(playlistId, StreamKind.LIVE)
             .filter { !it.epgKey.isNullOrBlank() }
-        val byChannel = epg.programsInWindow(playlistId, windowStart, windowEnd)
+        // A shifted programme can fall just outside the visible window; widen
+        // the query by the largest offset any channel asks for.
+        val maxOffsetMs = (channels.maxOfOrNull { kotlin.math.abs(it.epgOffsetMinutes) } ?: 0) *
+            com.iptvplayer.core.common.EpgOffset.MINUTE_MS
+        val byChannel = epg.programsInWindow(playlistId, windowStart - maxOffsetMs, windowEnd + maxOffsetMs)
             .groupBy { it.xmltvChannelId }
 
         // Channels the provider publishes no data for are left out: an empty row
         // is noise in a grid that already scrolls sideways.
         val rows = channels.mapNotNull { channel ->
-            val programs = byChannel[channel.epgKey].orEmpty()
+            val programs = com.iptvplayer.core.common.EpgOffset.shift(
+                byChannel[channel.epgKey].orEmpty(),
+                channel.epgOffsetMinutes,
+            )
             if (programs.isEmpty()) {
                 null
             } else {

@@ -11,14 +11,14 @@ plugins {
 
 android {
     namespace = "com.iptvplayer"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.iptvplayer"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.4.8"
+        versionCode = 22
+        versionName = "0.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -71,6 +71,12 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+    lint {
+        // AGP 8.7's lint crashes on Kotlin 2.1 code inside this detector
+        // (KaCallableMemberCall). It only targets LiveData, which this app does
+        // not use; every other lint check keeps running.
+        disable += "NullSafeMutableLiveData"
+    }
 }
 
 kotlin {
@@ -89,6 +95,7 @@ dependencies {
     androidTestImplementation(platform(libs.compose.bom))
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.tvprovider)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

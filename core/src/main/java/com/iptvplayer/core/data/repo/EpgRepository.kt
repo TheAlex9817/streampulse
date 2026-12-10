@@ -3,6 +3,7 @@ package com.iptvplayer.core.data.repo
 import com.iptvplayer.core.data.importer.EpgImporter
 import com.iptvplayer.core.data.importer.EpgSyncResult
 import com.iptvplayer.core.data.local.AppDatabase
+import com.iptvplayer.core.common.EpgOffset
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.EpgSearchResult
 import com.iptvplayer.core.data.model.Stream
@@ -40,15 +41,19 @@ class EpgRepository @Inject constructor(
     /** Current and next programme for one channel, used by the player overlay. */
     suspend fun nowNext(stream: Stream): Pair<EpgProgram?, EpgProgram?> {
         val key = stream.epgKey ?: return null to null
-        val upcoming = db.epgDao().upcoming(stream.playlistId, key, System.currentTimeMillis(), limit = 3)
-        val now = upcoming.firstOrNull { it.startUtc <= System.currentTimeMillis() }
-        val next = upcoming.firstOrNull { it.startUtc > System.currentTimeMillis() }
+        val offset = stream.epgOffsetMinutes
+        val providerNow = EpgOffset.providerNow(System.currentTimeMillis(), offset)
+        val upcoming = db.epgDao().upcoming(stream.playlistId, key, providerNow, limit = 3)
+        val now = upcoming.firstOrNull { it.startUtc <= providerNow }?.let { EpgOffset.shift(it, offset) }
+        val next = upcoming.firstOrNull { it.startUtc > providerNow }?.let { EpgOffset.shift(it, offset) }
         return now to next
     }
 
     suspend fun upcoming(stream: Stream, limit: Int = 4): List<EpgProgram> {
         val key = stream.epgKey ?: return emptyList()
-        return db.epgDao().upcoming(stream.playlistId, key, System.currentTimeMillis(), limit)
+        val offset = stream.epgOffsetMinutes
+        val providerNow = EpgOffset.providerNow(System.currentTimeMillis(), offset)
+        return EpgOffset.shift(db.epgDao().upcoming(stream.playlistId, key, providerNow, limit), offset)
     }
 
     suspend fun programsInWindow(playlistId: Long, fromUtc: Long, toUtc: Long): List<EpgProgram> =

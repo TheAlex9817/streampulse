@@ -57,6 +57,15 @@ class TimeFormatTest {
     }
 
     @Test
+    fun `clock renders a playback offset`() {
+        assertEquals("0:00", TimeFormat.clock(0))
+        assertEquals("1:05", TimeFormat.clock(65_000))
+        assertEquals("1:02:03", TimeFormat.clock(3_723_000))
+        // Negative or sub-second offsets never render garbage.
+        assertEquals("0:00", TimeFormat.clock(-5_000))
+    }
+
+    @Test
     fun `relative day labels in English`() {
         val today = LocalDate.now()
         assertEquals("Today", TimeFormat.dayLabel(noon(today)))

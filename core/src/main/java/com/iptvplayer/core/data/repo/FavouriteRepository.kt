@@ -34,6 +34,16 @@ class FavouriteRepository @Inject constructor(
     /** Every favourite row, for the backup export. */
     suspend fun all(): List<Favourite> = dao.all()
 
+    /** Adds or removes a favourite without flipping whatever the TV shows. */
+    suspend fun setFavourite(stream: Stream, favourite: Boolean) {
+        val isFav = dao.isFavourite(stream.playlistId, stream.uid)
+        if (favourite && !isFav) {
+            dao.insert(Favourite(playlistId = stream.playlistId, uid = stream.uid, kind = stream.kind))
+        } else if (!favourite && isFav) {
+            dao.delete(stream.playlistId, stream.uid)
+        }
+    }
+
     suspend fun toggle(stream: Stream) {
         if (dao.isFavourite(stream.playlistId, stream.uid)) {
             dao.delete(stream.playlistId, stream.uid)

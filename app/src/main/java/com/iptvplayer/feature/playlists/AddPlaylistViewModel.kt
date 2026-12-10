@@ -2,6 +2,7 @@ package com.iptvplayer.feature.playlists
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.iptvplayer.core.common.EpgSources
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.repo.PlaylistDraft
@@ -97,6 +98,7 @@ class AddPlaylistViewModel @Inject constructor(
     fun save() {
         val current = _state.value
         if (current.importing || current.url.isBlank()) return
+        val epgSources = EpgSources.parse(current.epgUrl)
         import(
             PlaylistDraft(
                 name = current.name,
@@ -104,7 +106,8 @@ class AddPlaylistViewModel @Inject constructor(
                 url = current.url,
                 username = current.username.takeIf { it.isNotBlank() },
                 password = current.password.takeIf { it.isNotBlank() },
-                epgUrl = current.epgUrl.takeIf { it.isNotBlank() },
+                epgUrl = epgSources.firstOrNull(),
+                epgUrls = epgSources.drop(1).joinToString("\n").takeIf { it.isNotEmpty() },
                 userAgent = current.userAgent.takeIf { it.isNotBlank() },
                 autoRefresh = current.autoRefresh,
             ),
@@ -133,6 +136,7 @@ class AddPlaylistViewModel @Inject constructor(
                 qrError = null,
             )
         }
+        val remoteEpg = EpgSources.parse(remote.epgUrl)
         import(
             PlaylistDraft(
                 name = remote.name,
@@ -140,7 +144,8 @@ class AddPlaylistViewModel @Inject constructor(
                 url = url,
                 username = username,
                 password = password,
-                epgUrl = remote.epgUrl.takeIf { it.isNotBlank() },
+                epgUrl = remoteEpg.firstOrNull(),
+                epgUrls = remoteEpg.drop(1).joinToString("\n").takeIf { it.isNotEmpty() },
                 userAgent = remote.userAgent.takeIf { it.isNotBlank() },
                 autoRefresh = true,
             ),

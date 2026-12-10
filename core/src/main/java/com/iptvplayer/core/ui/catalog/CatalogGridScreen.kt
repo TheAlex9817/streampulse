@@ -280,7 +280,7 @@ private fun PosterGrid(
                 if (stream != null) {
                     PosterCard(
                         title = stream.displayName,
-                        posterUrl = stream.logoUrl,
+                        posterUrl = stream.effectiveLogoUrl,
                         onClick = { onOpen(stream) },
                         isFavourite = stream.favouriteKey in favouriteUids,
                         onToggleFavourite = { onToggleFavourite(stream) },

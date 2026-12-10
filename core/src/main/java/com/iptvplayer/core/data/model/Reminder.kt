@@ -34,6 +34,10 @@ data class Reminder(
     val uid: String,
     val xmltvChannelId: String,
     val title: String,
+    /** The channel that was on screen when the reminder was set. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val streamId: Long = 0,
+    /** Open the channel when the reminder fires, not just notify. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val autoSwitch: Boolean = false,
     val startUtc: Long,
     val fireAt: Long,
     val notified: Boolean = false,

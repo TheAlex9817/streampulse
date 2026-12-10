@@ -24,6 +24,19 @@ object TimeFormat {
 
     fun time(epochMillis: Long): String = localDateTime(epochMillis).format(hourMinute)
 
+    /** A playback offset as a clock: "1:05", "1:02:03". */
+    fun clock(millis: Long): String {
+        val totalSeconds = (millis.coerceAtLeast(0L)) / 1000
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        val seconds = totalSeconds % 60
+        return if (hours > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%d:%02d", minutes, seconds)
+        }
+    }
+
     /** "18:30 – 19:15" */
     fun range(startUtc: Long, endUtc: Long): String = "${time(startUtc)} – ${time(endUtc)}"
 

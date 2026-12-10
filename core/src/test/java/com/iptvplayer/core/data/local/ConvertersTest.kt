@@ -1,6 +1,8 @@
 package com.iptvplayer.core.data.local
 
 import com.iptvplayer.core.data.model.PlaylistType
+import com.iptvplayer.core.data.model.RecordingRecurrence
+import com.iptvplayer.core.data.model.RecordingStatus
 import com.iptvplayer.core.data.model.StreamKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -29,8 +31,20 @@ class ConvertersTest {
     }
 
     @Test
+    fun `recording enums round-trip`() {
+        for (value in RecordingRecurrence.entries) {
+            assertEquals(value, converters.stringToRecurrence(converters.recurrenceToString(value)))
+        }
+        for (value in RecordingStatus.entries) {
+            assertEquals(value, converters.stringToRecordingStatus(converters.recordingStatusToString(value)))
+        }
+    }
+
+    @Test
     fun `an unknown stored name falls back to a default`() {
         assertEquals(PlaylistType.M3U, converters.stringToPlaylistType("RSS"))
         assertEquals(StreamKind.LIVE, converters.stringToStreamKind("PODCAST"))
+        assertEquals(RecordingRecurrence.ONCE, converters.stringToRecurrence("YEARLY"))
+        assertEquals(RecordingStatus.PENDING, converters.stringToRecordingStatus("BROKEN"))
     }
 }

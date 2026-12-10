@@ -94,8 +94,8 @@ fun HeroBanner(
         ) {
             // A blank or dead artwork keeps the banner identified instead of
             // leaving an empty grey box.
-            val safeUrl = remember(stream.logoUrl) {
-                com.iptvplayer.core.common.sanitizeImageUrl(stream.logoUrl)
+            val safeUrl = remember(stream.effectiveLogoUrl) {
+                com.iptvplayer.core.common.sanitizeImageUrl(stream.effectiveLogoUrl)
             }
             var artFailed by remember(safeUrl) { mutableStateOf(false) }
             if (safeUrl.isNullOrBlank() || artFailed) {

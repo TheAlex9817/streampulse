@@ -18,27 +18,31 @@ import org.junit.Test
 class WatchHistoryRepositoryTest {
 
     private val dao = FakeWatchHistoryDao()
-    private val repo = WatchHistoryRepository(dao)
+    private val activeProfile = object : ActiveProfileProvider {
+        override fun profile(): Flow<Long> = flowOf(1L)
+        override suspend fun profileId(): Long = 1L
+    }
+    private val repo = WatchHistoryRepository(dao, activeProfile)
 
     @Test
     fun `save keeps a mid movie position`() = runTest {
         repo.save(history(position = 600_000, duration = 3_600_000))
 
-        assertEquals(600_000L, dao.byKey("stream:1")?.positionMs)
+        assertEquals(600_000L, dao.byKey(1L, "stream:1")?.positionMs)
     }
 
     @Test
     fun `save drops a position that is within the finish margin`() = runTest {
         repo.save(history(position = 3_595_000, duration = 3_600_000))
 
-        assertNull(dao.byKey("stream:1"))
+        assertNull(dao.byKey(1L, "stream:1"))
     }
 
     @Test
     fun `save ignores a position below the resume threshold`() = runTest {
         repo.save(history(position = 1_000, duration = 3_600_000))
 
-        assertNull(dao.byKey("stream:1"))
+        assertNull(dao.byKey(1L, "stream:1"))
     }
 
     @Test
@@ -47,17 +51,17 @@ class WatchHistoryRepositoryTest {
         // finished and deleted the row.
         repo.save(history(position = 6_000, duration = 20_000))
 
-        assertEquals(6_000L, dao.byKey("stream:1")?.positionMs)
+        assertEquals(6_000L, dao.byKey(1L, "stream:1")?.positionMs)
     }
 
     @Test
     fun `save updates the existing row instead of duplicating it`() = runTest {
         repo.save(history(position = 10_000, duration = 3_600_000))
-        val firstId = dao.byKey("stream:1")?.id
+        val firstId = dao.byKey(1L, "stream:1")?.id
         repo.save(history(position = 20_000, duration = 3_600_000))
 
-        assertEquals(firstId, dao.byKey("stream:1")?.id)
-        assertEquals(20_000L, dao.byKey("stream:1")?.positionMs)
+        assertEquals(firstId, dao.byKey(1L, "stream:1")?.id)
+        assertEquals(20_000L, dao.byKey(1L, "stream:1")?.positionMs)
     }
 
     @Test
@@ -94,16 +98,16 @@ class WatchHistoryRepositoryTest {
         private val rows = LinkedHashMap<String, WatchHistory>()
         private var nextId = 1L
 
-        override fun observeRecent(limit: Int): Flow<List<WatchHistory>> = flowOf(rows.values.toList())
+        override fun observeRecent(profileId: Long, limit: Int): Flow<List<WatchHistory>> = flowOf(rows.values.toList())
 
-        override suspend fun byKey(key: String): WatchHistory? = rows[key]
+        override suspend fun byKey(profileId: Long, key: String): WatchHistory? = rows[key]
 
         override suspend fun upsert(entry: WatchHistory) {
             val id = if (entry.id == 0L) nextId++ else entry.id
             rows[entry.key] = entry.copy(id = id)
         }
 
-        override suspend fun delete(key: String) {
+        override suspend fun delete(profileId: Long, key: String) {
             rows.remove(key)
         }
 

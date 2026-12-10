@@ -63,4 +63,17 @@ class PlayerErrorMessageTest {
 
         assertEquals("The device could not decode this stream. Try software decoding in Settings.", message)
     }
+
+    @Test
+    fun `http refusals become actionable sentences`() {
+        assertEquals(
+            "The provider blocks this country or network (HTTP 456).",
+            httpFailureHint(456),
+        )
+        assertEquals(
+            "Too many requests at once (HTTP 429). Wait a moment and retry.",
+            httpFailureHint(429),
+        )
+        assertEquals(null, httpFailureHint(500))
+    }
 }

@@ -49,7 +49,37 @@ class MultiviewViewModel @Inject constructor(
     private val playerFactory: IptvPlayerFactory,
     private val pipController: PipController,
     private val settings: SettingsRepository,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
 ) : ViewModel() {
+
+    /** Panes this device can decode without the platform killing the app. */
+    private val paneBudget: Int = run {
+        val manager = context.getSystemService(android.app.ActivityManager::class.java)
+        com.iptvplayer.core.common.DeviceMemoryBudget.maxPanes(
+            memoryClassMb = manager?.memoryClass ?: 256,
+            isLowRam = manager?.isLowRamDevice == true,
+        )
+    }
+
+    private val _maxPanes = MutableStateFlow(paneBudget)
+    val maxPanes: StateFlow<Int> = _maxPanes.asStateFlow()
+
+    /** True when the last pick was larger than the budget and had to shrink. */
+    private val _budgetLimited = MutableStateFlow(false)
+    val budgetLimited: StateFlow<Boolean> = _budgetLimited.asStateFlow()
+
+    /** Panes the provider's connection count allows, once known. */
+    private var providerPanes: Int? = null
+
+    /** True when the mosaic was cut by the provider's connection limit. */
+    private val _providerLimited = MutableStateFlow(false)
+    val providerLimited: StateFlow<Boolean> = _providerLimited.asStateFlow()
+
+    private val _providerPaneCount = MutableStateFlow<Int?>(null)
+    val providerPaneCount: StateFlow<Int?> = _providerPaneCount.asStateFlow()
+
+    private fun capacity(): Int =
+        com.iptvplayer.core.common.MultiviewCapacity.panes(paneBudget, providerPanes)
 
     private val route: MultiviewRoute? = runCatching {
         savedStateHandle.toRoute<MultiviewRoute>()
@@ -76,12 +106,28 @@ class MultiviewViewModel @Inject constructor(
 
     init {
         launchSearch()
+        viewModelScope.launch {
+            // The provider's stream allowance is a hard refusal at play time,
+            // so it caps the mosaic together with the heap.
+            providerPanes = com.iptvplayer.core.common.MultiviewCapacity.providerLimit(
+                playlists.playlists().map { it.accountMaxConnections },
+            )
+            _providerPaneCount.value = providerPanes
+            _maxPanes.value = capacity()
+            val current = _layout.value
+            if (current.tileCount > capacity()) setLayout(current)
+        }
         viewModelScope.launch { restore() }
     }
 
     private suspend fun restore() {
         val snapshot = settings.settings.first()
         val savedLayout = MultiviewLayout.fromId(snapshot.multiviewLayout)
+        // A mosaic saved on a bigger box is trimmed here, not when the box dies.
+        val safeLayout = clampToBudget(savedLayout)
+        _budgetLimited.value = safeLayout != savedLayout && savedLayout.tileCount > paneBudget
+        _providerLimited.value = safeLayout != savedLayout &&
+            savedLayout.tileCount <= paneBudget && providerPanes != null
         val playlistId = route?.playlistId
             ?: playlists.playlists().firstOrNull()?.id
             ?: return
@@ -89,7 +135,7 @@ class MultiviewViewModel @Inject constructor(
             playlistId = playlistId,
             kind = StreamKind.LIVE,
             categoryId = route?.categoryId,
-            limit = maxOf(savedLayout.tileCount, MULTIVIEW_SEED),
+            limit = maxOf(safeLayout.tileCount, MULTIVIEW_SEED),
         )
 
         val hasSaved = snapshot.multiviewChannels.isNotBlank()
@@ -97,10 +143,10 @@ class MultiviewViewModel @Inject constructor(
             .split(',')
             .map { it.trim().toLongOrNull() ?: EMPTY_ID }
 
-        val picked = arrayOfNulls<Stream>(savedLayout.tileCount)
-        val missing = BooleanArray(savedLayout.tileCount)
+        val picked = arrayOfNulls<Stream>(safeLayout.tileCount)
+        val missing = BooleanArray(safeLayout.tileCount)
         val used = HashSet<Long>()
-        for (index in 0 until savedLayout.tileCount) {
+        for (index in 0 until safeLayout.tileCount) {
             val id = savedIds.getOrNull(index) ?: EMPTY_ID
             if (id <= 0L) continue
             val stream = seed.firstOrNull { it.id == id }
@@ -116,7 +162,7 @@ class MultiviewViewModel @Inject constructor(
         // First run: seed the whole mosaic. Later: refill only tiles whose
         // channel disappeared from the playlist, and respect explicit empties.
         var fillIndex = 0
-        for (index in 0 until savedLayout.tileCount) {
+        for (index in 0 until safeLayout.tileCount) {
             if (picked[index] != null) continue
             if (hasSaved && !missing[index]) continue
             while (fillIndex < seed.size && seed[fillIndex].id in used) fillIndex++
@@ -126,17 +172,33 @@ class MultiviewViewModel @Inject constructor(
             fillIndex++
         }
 
-        val built = ArrayList<MultiviewSlot?>(savedLayout.tileCount)
+        val built = ArrayList<MultiviewSlot?>(safeLayout.tileCount)
         picked.forEachIndexed { index, stream ->
             built += stream?.let { createSlot(it, muted = index != 0) }
         }
-        _layout.value = savedLayout
+        _layout.value = safeLayout
         _slots.value = built
         _active.value = 0
         observeActive()
     }
 
-    fun setLayout(newLayout: MultiviewLayout) {
+    /** The largest preset that fits, used when the picked one does not. */
+    private fun clampToBudget(layout: MultiviewLayout): MultiviewLayout =
+        if (layout.tileCount <= capacity()) {
+            layout
+        } else {
+            MultiviewLayout.entries
+                .filter { it.tileCount <= capacity() }
+                .maxByOrNull { it.tileCount }
+                ?: MultiviewLayout.Single
+        }
+
+    fun setLayout(requested: MultiviewLayout) {
+        val newLayout = clampToBudget(requested)
+        val cut = newLayout != requested
+        _budgetLimited.value = cut && requested.tileCount > paneBudget
+        _providerLimited.value = cut && requested.tileCount <= paneBudget &&
+            providerPanes != null && requested.tileCount > capacity()
         if (newLayout == _layout.value) return
         val current = _slots.value
         current.drop(newLayout.tileCount).forEach { it?.player?.release() }

@@ -15,6 +15,8 @@ import org.junit.Test
  */
 class BackupManagerTest {
 
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
     @Test
     fun `an unknown theme mode falls back to the default`() {
         assertEquals(ThemeMode.Dark, backupThemeMode("Comic Sans Mode"))
@@ -56,11 +58,32 @@ class BackupManagerTest {
             }
         """.trimIndent()
 
-        val backup = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-            .decodeFromString<Backup>(old)
+        val backup = json.decodeFromString<Backup>(old)
 
         assertEquals(true, backup.settings?.matchDisplayFrameRate)
         assertEquals(false, backup.settings?.trustUnknownCertificates)
+        // Settings added after that file was written keep their defaults.
+        assertEquals(false, backup.settings?.subtitlesEnabled)
+        assertEquals(1f, backup.settings?.subtitleTextScale ?: 0f, 0.0001f)
+        assertEquals("White", backup.settings?.subtitleColor)
+        assertEquals("Zap", backup.settings?.arrowAction)
+        assertEquals("INTERNAL", backup.settings?.recordingStorage)
+    }
+
+    @Test
+    fun `a playlist entry keeps its extra epg sources`() {
+        val draft = backupPlaylistToDraft(
+            BackupPlaylist(
+                name = "p",
+                type = "M3U",
+                url = "http://host/list.m3u",
+                epgUrl = "http://a/epg.xml",
+                epgUrls = "http://b/epg.xml\nhttp://c/epg.xml",
+            ),
+        )
+
+        assertEquals("http://a/epg.xml", draft.epgUrl)
+        assertEquals("http://b/epg.xml\nhttp://c/epg.xml", draft.epgUrls)
     }
 
     @Test

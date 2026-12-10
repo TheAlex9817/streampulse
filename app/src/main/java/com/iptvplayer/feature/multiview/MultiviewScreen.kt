@@ -80,6 +80,9 @@ fun MultiviewScreen(
     viewModel: MultiviewViewModel = hiltViewModel(),
 ) {
     val layout by viewModel.layout.collectAsStateWithLifecycle()
+    val budgetLimited by viewModel.budgetLimited.collectAsStateWithLifecycle()
+    val maxPanes by viewModel.maxPanes.collectAsStateWithLifecycle()
+    val providerLimited by viewModel.providerLimited.collectAsStateWithLifecycle()
     val slots by viewModel.slots.collectAsStateWithLifecycle()
     val active by viewModel.active.collectAsStateWithLifecycle()
     val inPip = LocalIsInPip.current
@@ -153,6 +156,30 @@ fun MultiviewScreen(
                             )
                         }
                     }
+                }
+                if (providerLimited) {
+                    Text(
+                        text = stringResource(R.string.multiview_provider_budget, maxPanes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                if (budgetLimited) {
+                    Text(
+                        text = stringResource(R.string.multiview_budget, maxPanes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                if (layout.heavy) {
+                    Text(
+                        text = stringResource(R.string.multiview_heavy),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
                 }
                 if (swapSource != null) {
                     SwapBanner(onCancel = { swapSource = null })
@@ -307,7 +334,7 @@ private fun PlayerTile(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ChannelLogo(
-                url = slot.stream.logoUrl,
+                url = slot.stream.effectiveLogoUrl,
                 contentDescription = null,
                 size = 26.dp,
                 name = slot.stream.displayName,
@@ -440,7 +467,7 @@ private fun ChannelPickerDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             ChannelLogo(
-                                url = stream.logoUrl,
+                                url = stream.effectiveLogoUrl,
                                 contentDescription = null,
                                 size = 34.dp,
                                 name = stream.displayName,

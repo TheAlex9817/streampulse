@@ -228,7 +228,7 @@ private fun FloatingWindow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ChannelLogo(
-                url = slot.stream.logoUrl,
+                url = slot.stream.effectiveLogoUrl,
                 contentDescription = null,
                 size = 22.dp,
                 name = slot.stream.displayName,
@@ -393,7 +393,7 @@ fun FloatingPickerDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             ChannelLogo(
-                                url = stream.logoUrl,
+                                url = stream.effectiveLogoUrl,
                                 contentDescription = null,
                                 size = 34.dp,
                                 name = stream.displayName,

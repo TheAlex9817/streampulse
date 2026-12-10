@@ -1,6 +1,7 @@
 package com.iptvplayer.core.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.toRoute
@@ -27,7 +28,16 @@ import com.iptvplayer.feature.settings.SettingsScreen
 fun AppNavHost(
     navController: NavHostController,
     modifier: Modifier = Modifier,
+    startStreamId: Long? = null,
+    onStartConsumed: () -> Unit = {},
 ) {
+    // A card on the TV home row deep-links to one channel.
+    LaunchedEffect(startStreamId) {
+        if (startStreamId != null) {
+            navController.navigate(PlayerRoute(startStreamId))
+            onStartConsumed()
+        }
+    }
     NavHost(
         navController = navController,
         startDestination = LiveRoute,
@@ -87,6 +97,16 @@ fun AppNavHost(
             GuideScreen(
                 onOpenStream = { stream ->
                     navController.navigate(PlayerRoute(stream.id, stream.categoryId))
+                },
+                onPlayCatchup = { stream, program ->
+                    navController.navigate(
+                        PlayerRoute(
+                            streamId = stream.id,
+                            categoryId = stream.categoryId,
+                            catchupStartUtc = program.startUtc,
+                            catchupEndUtc = program.endUtc,
+                        ),
+                    )
                 },
                 onAddPlaylist = { navController.navigate(AddPlaylistRoute) },
             )

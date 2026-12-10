@@ -24,11 +24,13 @@ data class EpgSyncResult(
 /**
  * Downloads and stores the XMLTV guide of a playlist.
  *
+ * A playlist can declare several guide sources (an M3U header often lists
+ * more than one). They are imported one after another into the same window,
+ * which is cleared once, before the first batch of the whole sync.
+ *
  * Programmes are written in batches while the guide is still being parsed, so a
- * 200 MB file never has to fit in memory. Before the first batch of a sync is
- * stored, the playlist's rows inside the window are removed, so re-syncing is
- * idempotent and a programme whose start the provider moved is a single row
- * again, not two.
+ * 200 MB file never has to fit in memory. Re-syncing is idempotent and a
+ * programme whose start the provider moved is a single row again, not two.
  */
 @Singleton
 class EpgImporter @Inject constructor(
@@ -38,8 +40,8 @@ class EpgImporter @Inject constructor(
 ) {
 
     suspend fun sync(playlist: Playlist, urlOverride: String? = null): EpgSyncResult {
-        val url = (urlOverride ?: playlist.epgUrl)?.takeIf { it.isNotBlank() }
-            ?: throw IOException("This playlist has no EPG source configured")
+        val sources = urlOverride?.takeIf { it.isNotBlank() }?.let { listOf(it) } ?: playlist.epgSources()
+        if (sources.isEmpty()) throw IOException("This playlist has no EPG source configured")
 
         val snapshot = settings.settings.first()
         val now = System.currentTimeMillis()
@@ -68,43 +70,79 @@ class EpgImporter @Inject constructor(
             }
         }
 
-        val outcome = try {
-            downloads.open(
-                url = url,
-                etag = playlist.epgEtag,
-                lastModified = playlist.epgLastModified,
-            ) { input ->
-                parser.parse(input, windowStart, windowEnd) { programme ->
-                buffer += EpgProgram(
-                    playlistId = playlist.id,
-                    xmltvChannelId = programme.channelId,
-                    title = programme.title,
-                    subtitle = programme.subtitle,
-                    description = programme.description,
-                    startUtc = programme.startUtc,
-                    endUtc = programme.endUtc,
-                    category = programme.category,
-                    rating = programme.rating,
-                    episodeNumber = programme.episodeNumber,
-                    iconUrl = programme.iconUrl,
-                    isNew = programme.isNew,
-                )
-                if (buffer.size >= BATCH_SIZE) flush(buffer)
-                }
-            }
-        } catch (e: Exception) {
-            // A download that dies midway leaves a half-written guide: the
-            // window was already cleared before the first batch. Remove what
-            // this sync wrote so the viewer sees no guide instead of half of
-            // one, and the next sync repopulates it.
-            if (e is kotlinx.coroutines.CancellationException) throw e
+        fun rollback() {
             if (windowCleared) {
                 runBlocking { db.epgDao().deleteWindowForPlaylist(playlist.id, windowStart, windowEnd) }
             }
-            throw e
         }
 
-        if (outcome is DownloadOutcome.NotModified) {
+        var programmes = 0
+        var skipped = 0
+        var notModified = 0
+        val failures = ArrayList<Throwable>()
+        // Conditional GET is per URL: with several sources the stored validator
+        // belongs to one of them and cannot be sent for another.
+        val conditional = sources.size == 1
+
+        for (url in sources) {
+            try {
+                val outcome = downloads.open(
+                    url = url,
+                    etag = if (conditional) playlist.epgEtag else null,
+                    lastModified = if (conditional) playlist.epgLastModified else null,
+                ) { input ->
+                    parser.parse(input, windowStart, windowEnd) { programme ->
+                        buffer += EpgProgram(
+                            playlistId = playlist.id,
+                            xmltvChannelId = programme.channelId,
+                            title = programme.title,
+                            subtitle = programme.subtitle,
+                            description = programme.description,
+                            startUtc = programme.startUtc,
+                            endUtc = programme.endUtc,
+                            category = programme.category,
+                            rating = programme.rating,
+                            episodeNumber = programme.episodeNumber,
+                            iconUrl = programme.iconUrl,
+                            isNew = programme.isNew,
+                        )
+                        if (buffer.size >= BATCH_SIZE) flush(buffer)
+                    }
+                }
+                when (outcome) {
+                    is DownloadOutcome.NotModified -> notModified++
+                    is DownloadOutcome.Loaded -> {
+                        flush(buffer)
+                        programmes += outcome.value.programmes
+                        skipped += outcome.value.skipped
+                        if (conditional) {
+                            db.playlistDao().updateEpgValidators(
+                                playlist.id,
+                                outcome.meta.etag,
+                                outcome.meta.lastModified,
+                            )
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) {
+                    // A cancelled sync leaves a half-written guide: remove it,
+                    // as the single-source import always did.
+                    rollback()
+                    throw e
+                }
+                failures += e
+            }
+        }
+
+        // One broken source must not throw away what the others wrote; only a
+        // sync with nothing usable is a failure.
+        if (failures.isNotEmpty() && programmes == 0 && notModified == 0) {
+            rollback()
+            throw failures.first()
+        }
+
+        if (notModified == sources.size) {
             // The guide has not changed: keep the stored rows and validators.
             return EpgSyncResult(
                 programmes = 0,
@@ -113,23 +151,15 @@ class EpgImporter @Inject constructor(
                 notModified = true,
             )
         }
-        flush(buffer)
-
-        val loaded = outcome as DownloadOutcome.Loaded
-        db.playlistDao().updateEpgValidators(
-            playlist.id,
-            loaded.meta.etag,
-            loaded.meta.lastModified,
-        )
 
         db.epgDao().pruneBefore(windowStart)
         val stored = db.epgDao().programCount(playlist.id)
         db.playlistDao().updateEpgCount(playlist.id, stored)
 
         return EpgSyncResult(
-            programmes = loaded.value.programmes,
+            programmes = programmes,
             channels = db.epgDao().epgChannelCount(playlist.id, now),
-            skipped = loaded.value.skipped,
+            skipped = skipped,
         )
     }
 

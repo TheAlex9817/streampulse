@@ -196,8 +196,8 @@ private fun SeriesHeader(
         ) {
             // The icon covers both a blank URL and a dead one: the artwork
             // must never reduce to an empty grey box.
-            var artFailed by remember(stream.logoUrl) { mutableStateOf(false) }
-            if (stream.logoUrl.isNullOrBlank() || artFailed) {
+            var artFailed by remember(stream.effectiveLogoUrl) { mutableStateOf(false) }
+            if (stream.effectiveLogoUrl.isNullOrBlank() || artFailed) {
                 Icon(
                     imageVector = Icons.Outlined.VideoLibrary,
                     contentDescription = null,
@@ -206,7 +206,7 @@ private fun SeriesHeader(
                 )
             } else {
                 AsyncImage(
-                    model = stream.logoUrl,
+                    model = stream.effectiveLogoUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     onError = { _ -> artFailed = true },

@@ -9,7 +9,9 @@ import okhttp3.OkHttpClient
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.remote.CertificatePolicy
 import com.iptvplayer.core.data.remote.UserAgentHolder
+import com.iptvplayer.core.data.repo.RecordingScheduleRepository
 import com.iptvplayer.core.di.ApplicationScope
+import com.iptvplayer.core.tvhome.TvHomePublisher
 import com.iptvplayer.core.work.ReminderWorker
 import com.iptvplayer.core.work.SyncScheduler
 import dagger.hilt.android.HiltAndroidApp
@@ -41,6 +43,12 @@ class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactor
 
     @Inject
     lateinit var syncScheduler: SyncScheduler
+
+    @Inject
+    lateinit var recordingSchedule: RecordingScheduleRepository
+
+    @Inject
+    lateinit var tvHomePublisher: TvHomePublisher
 
     @Inject
     @ApplicationScope
@@ -98,6 +106,13 @@ class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactor
     fun startBackgroundWork() {
         if (backgroundWorkStarted) return
         backgroundWorkStarted = true
+
+        // A recording whose window opened while the app was closed still gets
+        // one chance to run (or to be marked missed) on the next start.
+        appScope.launch { recordingSchedule.reschedulePending() }
+
+        // The TV home row follows the channels the user pinned.
+        appScope.launch { runCatching { tvHomePublisher.publish() } }
 
         // Background refreshes follow the settings, wherever they are changed.
         appScope.launch {

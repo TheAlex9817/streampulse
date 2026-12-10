@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.iptvplayer.core.player
 
 import android.content.Context
@@ -9,11 +11,13 @@ import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Tracks
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.cast.CastPlayer
 import androidx.media3.cast.SessionAvailabilityListener
@@ -52,8 +56,12 @@ import java.util.Locale
  *   chokes on certain profiles.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
+@Suppress("DEPRECATION")
 /** The window over which the frame rate is measured. */
 private const val FRAME_RATE_WINDOW_NS = 1_000_000_000L
+
+/** How often the frozen-picture watchdog looks at the surface. */
+private const val WATCHDOG_INTERVAL_MS = 2_000L
 
 class IptvPlayer(
     private val context: Context,
@@ -63,26 +71,37 @@ class IptvPlayer(
     private val trustsUnknownCertificates: Boolean = false,
     /** Multiview does not cast, and four CastPlayers would register four listeners. */
     private val enableCast: Boolean = true,
-) {
+) : StreamEngine {
     private val _state = MutableStateFlow(
         PlayerState(matchDisplayFrameRate = settings.matchDisplayFrameRate),
     )
-    val state: StateFlow<PlayerState> = _state.asStateFlow()
+    override val state: StateFlow<PlayerState> = _state.asStateFlow()
 
     // Track parameters must be in place before the player is built, so the very
     // first playback already honours the preferred audio and subtitle languages.
-    private val trackSelector = DefaultTrackSelector(context, buildTrackParameters())
+    private val trackSelector = DefaultTrackSelector(context, buildTrackParameters()).apply {
+        // Hardware tunneled playback: the SoC pipeline handles A/V sync and,
+        // on most TVs, deinterlacing. It only engages on a SurfaceView with
+        // both audio and video, and the player falls back otherwise.
+        if (settings.tunneledPlayback) {
+            parameters = parameters.buildUpon().setTunnelingEnabled(true).build()
+        }
+    }
 
     private val playerListener = object : Player.Listener {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
                 Player.STATE_BUFFERING -> _state.update { it.copy(status = PlaybackStatus.Buffering) }
-                Player.STATE_READY -> _state.update {
-                    it.copy(
-                        status = if (activePlayer.isPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused,
-                        isLive = activePlayer.isCurrentMediaItemLive,
-                    )
+                Player.STATE_READY -> {
+                    // A successful frame means the stream recovered.
+                    networkRetries = 0
+                    _state.update {
+                        it.copy(
+                            status = if (activePlayer.isPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused,
+                            isLive = activePlayer.isCurrentMediaItemLive,
+                        )
+                    }
                 }
                 Player.STATE_ENDED -> _state.update { it.copy(status = PlaybackStatus.Ended) }
                 else -> Unit
@@ -90,6 +109,9 @@ class IptvPlayer(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            // A resume after a pause is not a frozen picture: the frame clock
+            // starts again from now, so the stall watchdog cannot misfire.
+            if (isPlaying) lastFrameRenderMs = android.os.SystemClock.elapsedRealtime()
             _state.update { current ->
                 when {
                     current.status is PlaybackStatus.Failed -> current
@@ -107,14 +129,22 @@ class IptvPlayer(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            lastTracks = tracks
             // The negotiated formats describe what is really being decoded:
             // the resolution, the codecs, the bitrate and the audio channels.
             var video: Format? = null
             var audio: Format? = null
+            val audioChoices = ArrayList<TrackChoice>()
+            val textChoices = ArrayList<TrackChoice>()
             for (group in tracks.groups) {
                 for (index in 0 until group.length) {
-                    if (!group.isTrackSelected(index)) continue
                     val format = group.getTrackFormat(index)
+                    when (group.type) {
+                        C.TRACK_TYPE_AUDIO -> audioChoices += format.toChoice(group.mediaTrackGroup.id, index)
+                        C.TRACK_TYPE_TEXT -> textChoices += format.toChoice(group.mediaTrackGroup.id, index)
+                        else -> Unit
+                    }
+                    if (!group.isTrackSelected(index)) continue
                     when (group.type) {
                         C.TRACK_TYPE_VIDEO -> if (video == null) video = format
                         C.TRACK_TYPE_AUDIO -> if (audio == null) audio = format
@@ -137,16 +167,33 @@ class IptvPlayer(
                         audioLanguage = audio?.language,
                         audioBitrate = audio?.averageBitrate?.takeIf { it > 0 } ?: 0,
                         container = containerName(url) ?: state.info.container,
+                        hdr = video?.colorInfo?.let { HdrFormat.label(it) } ?: state.info.hdr,
                     ),
+                    audioTracks = audioChoices.distinctBy { it.language to it.label },
+                    textTracks = textChoices.distinctBy { it.language to it.label },
                 )
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            // A transient network failure gets its backoff retries before the
+            // source is written off: skipping to another line on the first
+            // timeout would abandon a provider that was about to recover.
+            if (current?.kind == StreamKind.LIVE && ReconnectPolicy.isRetriable(error.errorCode)) {
+                val delay = ReconnectPolicy.delayMs(networkRetries + 1)
+                if (delay != null) {
+                    networkRetries++
+                    _state.update { it.copy(status = PlaybackStatus.Buffering, error = null) }
+                    mainHandler.postDelayed(reconnect, delay)
+                    return
+                }
+            }
+            // Retries exhausted, or an error no retry fixes (dead URL, wrong
+            // container): walk the ladder, which ends in the user's
+            // alternative sources.
             if (current != null && attemptIndex < attempts.size - 1) {
-                // The stream is probably not what the URL suggested: try the next
-                // container before giving up.
                 attemptIndex++
+                networkRetries = 0
                 prepare(attempts[attemptIndex])
                 return
             }
@@ -213,6 +260,7 @@ class IptvPlayer(
                 exoPlayer.prepare()
             }
         })
+        if (settings.videoSharpening) setVideoSharpening(true)
     }
 
     private val analyticsListener = object : AnalyticsListener {
@@ -224,6 +272,34 @@ class IptvPlayer(
         ) {
             if (bitrateEstimate <= 0) return
             _state.update { it.copy(info = it.info.copy(bitrate = bitrateEstimate)) }
+        }
+
+        // The real numbers behind "it stutters": which decoder is running and
+        // how many frames the display never got.
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long,
+        ) {
+            _state.update { it.copy(decoderName = decoderName) }
+            if (com.iptvplayer.core.BuildConfig.DEBUG) {
+                android.util.Log.d("IPTVMetrics", "decoder=$decoderName")
+            }
+        }
+
+        override fun onDroppedVideoFrames(
+            eventTime: AnalyticsListener.EventTime,
+            droppedFrames: Int,
+            elapsedMs: Long,
+        ) {
+            _state.update { it.copy(droppedFrames = it.droppedFrames + droppedFrames) }
+            if (com.iptvplayer.core.BuildConfig.DEBUG) {
+                android.util.Log.d(
+                    "IPTVMetrics",
+                    "dropped+=$droppedFrames total=${_state.value.droppedFrames}",
+                )
+            }
         }
     }
 
@@ -238,8 +314,15 @@ class IptvPlayer(
     private var framesInWindow = 0
     private var windowStartNs = 0L
 
+    /** Wall-clock time of the last rendered frame; 0 until one is rendered. */
+    @Volatile
+    private var lastFrameRenderMs = 0L
+
     private val frameRateListener = VideoFrameMetadataListener { _, _, format, mediaFormat ->
         val now = System.nanoTime()
+        // The stall watchdog measures this in wall-clock time, which keeps
+        // running while the surface is stuck; nanoTime feeds the frame rate.
+        lastFrameRenderMs = android.os.SystemClock.elapsedRealtime()
         if (windowStartNs == 0L) {
             windowStartNs = now
             framesInWindow = 0
@@ -266,6 +349,24 @@ class IptvPlayer(
         )
         .setLoadControl(loadControl())
         .setHandleAudioBecomingNoisy(true)
+        // Keeps the CPU and the Wi-Fi radio awake while playing, which is what
+        // lets radio survive the screen turning off. The locks are only held
+        // during playback.
+        .setWakeMode(C.WAKE_MODE_NETWORK)
+        // One owner for the refresh-rate request: ExoPlayer knows the exact
+        // frame rate and the live changes. Seamless switching while zapping,
+        // or nothing when the viewer opted out.
+        .setVideoChangeFrameRateStrategy(
+            if (settings.matchDisplayFrameRate) {
+                // Measured on a Shield (API 30): neither ONLY_IF_SEAMLESS nor
+                // ALWAYS changed the panel mode, because the system never
+                // switches it. Keep the seamless default, which avoids a black
+                // flash on devices that do honour it.
+                C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+            } else {
+                C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+            },
+        )
         .build()
         .also { player ->
             player.addListener(playerListener)
@@ -274,10 +375,62 @@ class IptvPlayer(
         }
 
     private var current: Playable? = null
-    private var attempts: List<String?> = emptyList()
+    /** Last track list, kept so a menu choice can name one concrete track. */
+    private var lastTracks: Tracks? = null
+    private var attempts: List<PlaybackAttempt> = emptyList()
     private var attemptIndex = 0
     /** Resume point for the next [prepare]; consumed once. */
     private var startPositionMs = 0L
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var networkRetries = 0
+    private val reconnect = Runnable {
+        // Retry the attempt that was running: after a failover, restarting the
+        // ladder would walk back into the source that just died.
+        prepare(attempts.getOrNull(attemptIndex))
+    }
+
+    /** Last position seen by the watchdog, to tell "moving" from "stuck". */
+    private var watchdogPositionMs = 0L
+
+    /** Last time the watchdog re-prepared the stream, for the cooldown. */
+    private var lastStallRecoveryMs = 0L
+
+    /**
+     * Looks for the frozen-picture failure every couple of seconds.
+     *
+     * The recovery is the same re-prepare a manual retry does: it is silent,
+     * keeps the channel and lands on the live edge, which is what the viewer
+     * was trying to get back to by zapping away and returning.
+     */
+    private val stallWatchdog = object : Runnable {
+        override fun run() {
+            if (released) return
+            val now = android.os.SystemClock.elapsedRealtime()
+            val position = exoPlayer.currentPosition
+            val stalled = !isCasting.value && StallDetector.isStalled(
+                nowMs = now,
+                lastFrameMs = lastFrameRenderMs,
+                positionMs = position,
+                previousPositionMs = watchdogPositionMs,
+                playing = exoPlayer.isPlaying,
+                buffering = exoPlayer.playbackState == androidx.media3.common.Player.STATE_BUFFERING,
+                hasVideo = exoPlayer.videoSize.height > 0,
+            )
+            watchdogPositionMs = position
+            if (stalled && StallDetector.canRecover(now, lastStallRecoveryMs) && current != null) {
+                lastStallRecoveryMs = now
+                // Re-preparing restarts the frame clock; without this the next
+                // tick would see the same old timestamp and retry in a loop.
+                lastFrameRenderMs = now
+                if (com.iptvplayer.core.BuildConfig.DEBUG) {
+                    android.util.Log.d("IPTVMetrics", "picture frozen: re-preparing the source")
+                }
+                retry()
+            }
+            mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
+        }
+    }
 
     // Populated during construction and made true by release(): afterwards every
     // public call is a no-op, so a queued switchTo coroutine cannot touch the
@@ -285,8 +438,33 @@ class IptvPlayer(
     @Volatile
     private var released = false
 
-    fun play(stream: Stream, mimeHint: String? = null, startPositionMs: Long = 0L) =
-        play(stream.streamUrl, stream.kind, mimeHint, startPositionMs)
+    /** Per-player decoder choice: this channel's, else the global setting. */
+    @Volatile
+    private var softwareOnly = !settings.useHardwareDecoding
+
+    fun play(
+        stream: Stream,
+        mimeHint: String? = null,
+        startPositionMs: Long = 0L,
+        alternatives: List<String> = emptyList(),
+    ) {
+        // A channel can force the software decoder when its hardware one fails.
+        softwareOnly = stream.forceSoftwareDecoder || !settings.useHardwareDecoding
+        // The channel's own language choice wins over the global setting. The
+        // TrackSelectionParameters overload merges, keeping video-size caps.
+        trackSelector.setParameters(buildTrackParameters(stream))
+        play(stream.streamUrl, stream.kind, mimeHint, startPositionMs, alternatives)
+        // A subtitle the user picked for this channel comes back with it.
+        stream.subtitleUri?.let { raw ->
+            val uri = android.net.Uri.parse(raw)
+            val name = uri.lastPathSegment.orEmpty()
+            addExternalSubtitle(
+                uri,
+                com.iptvplayer.core.common.SubtitleFile.mimeType(name),
+                com.iptvplayer.core.common.SubtitleFile.languageFrom(name),
+            )
+        }
+    }
 
     /**
      * Same as [play] for callers that only hold the pieces: a series episode is
@@ -297,13 +475,28 @@ class IptvPlayer(
         kind: StreamKind,
         mimeHint: String? = null,
         startPositionMs: Long = 0L,
+        alternatives: List<String> = emptyList(),
     ) {
         if (released) return
+        // Episodes and bare URLs follow the global decoder setting.
+        softwareOnly = !settings.useHardwareDecoding
+        mainHandler.removeCallbacks(reconnect)
+        networkRetries = 0
         current = Playable(url, kind)
-        attempts = mimeHint?.let { listOf(it) } ?: attemptsFor(url, kind)
+        attempts = PlaybackLadder.build(
+            primaryUrl = url,
+            primaryHints = mimeHint?.let { listOf(it) } ?: hintsFor(url, kind),
+            alternatives = alternatives,
+        )
         attemptIndex = 0
         this.startPositionMs = startPositionMs.coerceAtLeast(0L)
         prepare(attempts.first())
+    }
+
+    /** Back to the live edge after pausing or rewinding the buffer. */
+    fun seekToLiveEdge() {
+        if (released) return
+        runCatching { activePlayer.seekToDefaultPosition() }
     }
 
     fun togglePlayPause() {
@@ -312,10 +505,124 @@ class IptvPlayer(
         if (player.isPlaying) player.pause() else player.play()
     }
 
+    override fun play() {
+        activePlayer.play()
+    }
+
+    override fun pause() {
+        activePlayer.pause()
+    }
+
+    /** Switches the audio track by language, for this playback. */
+    fun selectAudio(language: String) = updateTrackPreferences { setPreferredAudioLanguage(language) }
+
+    /** Turns subtitles on for [language]. */
+    fun selectText(language: String) = updateTrackPreferences {
+        setPreferredTextLanguage(language)
+        setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+    }
+
+    fun disableSubtitles() = updateTrackPreferences { setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true) }
+
+    /** Selects one concrete audio track, not just its language. */
+    fun selectAudioTrack(choice: TrackChoice) {
+        val group = lastTracks?.groups?.firstOrNull {
+            it.type == C.TRACK_TYPE_AUDIO && it.mediaTrackGroup.id == choice.groupId
+        } ?: return
+        if (choice.trackIndex !in 0 until group.length) return
+        updateTrackPreferences {
+            setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(choice.trackIndex)))
+        }
+    }
+
+    /** Selects one concrete subtitle track, or turns subtitles off with null. */
+    fun selectTextTrack(choice: TrackChoice?) {
+        if (choice == null) {
+            updateTrackPreferences {
+                clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            }
+            return
+        }
+        val group = lastTracks?.groups?.firstOrNull {
+            it.type == C.TRACK_TYPE_TEXT && it.mediaTrackGroup.id == choice.groupId
+        } ?: return
+        if (choice.trackIndex !in 0 until group.length) return
+        updateTrackPreferences {
+            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(choice.trackIndex)))
+        }
+    }
+
+    /**
+     * Adds a subtitle file the user picked to the media item that is playing,
+     * keeping its position. The URI grant lives with the process, so it lasts
+     * for this playback.
+     */
+    fun addExternalSubtitle(uri: android.net.Uri, mimeType: String?, language: String?) {
+        if (released) return
+        val item = exoPlayer.currentMediaItem ?: return
+        val configuration = MediaItem.SubtitleConfiguration.Builder(uri)
+            .setMimeType(mimeType ?: MimeTypes.APPLICATION_SUBRIP)
+            .setLanguage(language)
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+        val existing = item.localConfiguration?.subtitleConfigurations.orEmpty()
+            // Re-picking the same file replaces it instead of adding a twin.
+            .filterNot { it.uri == uri }
+        val updated = item.buildUpon()
+            .setSubtitleConfigurations(existing + configuration)
+            .build()
+        val position = exoPlayer.currentPosition
+        val wasPlaying = exoPlayer.playWhenReady
+        exoPlayer.setMediaItem(updated, position)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = wasPlaying
+        if (language != null) {
+            selectText(language)
+        } else {
+            updateTrackPreferences {
+                setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                setSelectUndeterminedTextLanguage(true)
+            }
+        }
+    }
+
+    private inline fun updateTrackPreferences(block: TrackSelectionParameters.Builder.() -> Unit) {
+        val builder = trackSelector.parameters.buildUpon()
+        builder.block()
+        trackSelector.parameters = builder.build()
+    }
+
     /** Multiview uses 0 for the tiles that are not carrying the audio. */
     fun setVolume(volume: Float) {
         if (released) return
         exoPlayer.volume = volume.coerceIn(0f, 1f)
+    }
+
+    /** Playback speed; the audio processor keeps pitch by default. */
+    fun setSpeed(speed: Float) {
+        if (released) return
+        exoPlayer.setPlaybackSpeed(speed.coerceIn(0.25f, 3f))
+    }
+
+    /**
+     * Lanczos upscaling to the output size. Applied live: it is a GL effect
+     * over the decoded frames, and a no-op when the source is already at the
+     * output resolution.
+     */
+    fun setVideoSharpening(enabled: Boolean) {
+        if (released) return
+        val effects = if (enabled) {
+            val metrics = context.resources.displayMetrics
+            listOf(
+                androidx.media3.effect.LanczosResample.scaleToFit(metrics.widthPixels, metrics.heightPixels),
+                SharpenConvolution(),
+            )
+        } else {
+            emptyList()
+        }
+        runCatching { exoPlayer.setVideoEffects(effects) }
     }
 
     /**
@@ -347,9 +654,11 @@ class IptvPlayer(
         prepare(attempts.getOrNull(attemptIndex))
     }
 
-    fun release() {
+    override fun release() {
         if (released) return
         released = true
+        mainHandler.removeCallbacks(reconnect)
+        mainHandler.removeCallbacks(stallWatchdog)
         exoPlayer.removeListener(playerListener)
         exoPlayer.stop()
         exoPlayer.release()
@@ -357,7 +666,7 @@ class IptvPlayer(
         castPlayer?.release()
     }
 
-    private fun prepare(mimeHint: String?) {
+    private fun prepare(attempt: PlaybackAttempt?) {
         val source = current ?: return
         // The new stream starts with a blank slate: resolution and the live flag
         // belong to the previous channel until the player reports otherwise.
@@ -372,26 +681,46 @@ class IptvPlayer(
                 // The formats of the previous channel say nothing about this
                 // one, so the info starts blank too.
                 info = StreamInfo(),
+                droppedFrames = 0,
+                decoderName = null,
             )
         }
+        val attemptUrl = attempt?.url ?: source.url
         val item = MediaItem.Builder()
-            .setUri(source.url)
-            .apply { if (mimeHint != null) setMimeType(mimeHint) }
+            .setUri(attemptUrl)
+            .apply { attempt?.mimeHint?.let { setMimeType(it) } }
+            .apply {
+                if (source.kind == StreamKind.LIVE && settings.liveTargetOffsetMs > 0) {
+                    // Smaller offset: closer to live, more rebuffer risk;
+                    // larger: more stable. 0 keeps the player's default.
+                    setLiveConfiguration(
+                        MediaItem.LiveConfiguration.Builder()
+                            .setTargetOffsetMs(settings.liveTargetOffsetMs.toLong())
+                            .build(),
+                    )
+                }
+            }
             .build()
         // A retry of a failed source starts from the beginning; only the first
         // prepare of a newly selected movie/episode consumes the resume point.
         val player = activePlayer
+        // No frame belongs to this prepare yet: the watchdog must wait for the
+        // first one instead of reading the previous channel's timestamp.
+        lastFrameRenderMs = 0L
+        watchdogPositionMs = 0L
         player.setMediaItem(item, startPositionMs)
         startPositionMs = 0L
         player.prepare()
         player.playWhenReady = true
+        mainHandler.removeCallbacks(stallWatchdog)
+        mainHandler.postDelayed(stallWatchdog, WATCHDOG_INTERVAL_MS)
     }
 
     /**
      * First guess comes from the URL extension; the rest are the other ways the
      * same stream is commonly served.
      */
-    private fun attemptsFor(url: String, kind: StreamKind): List<String?> {
+    private fun hintsFor(url: String, kind: StreamKind): List<String?> {
         val path = url.substringBefore('?').lowercase()
         val isMovie = kind != StreamKind.LIVE
         return when {
@@ -405,24 +734,41 @@ class IptvPlayer(
     /** What the attempt ladder is currently walking: a URL and what kind it is. */
     private data class Playable(val url: String, val kind: StreamKind)
 
-    private fun buildTrackParameters(): TrackSelectionParameters {
-        val preferredAudio = settings.preferredAudioLanguage
-            .takeIf { it.isNotBlank() }
+    private fun Format.toChoice(groupId: String?, index: Int): TrackChoice = TrackChoice(
+        language = language?.takeIf { it.isNotBlank() } ?: "und",
+        label = label?.toString().orEmpty(),
+        groupId = groupId,
+        trackIndex = index,
+    )
+
+    private fun buildTrackParameters(stream: Stream? = null): TrackSelectionParameters =
+        TrackSelectionParameters.Builder(context).applyTrackPreferences(stream).build()
+
+    /**
+     * Audio/subtitle preferences: the channel's own language wins over the
+     * global one, and subtitles are only enabled when asked for.
+     */
+    private fun TrackSelectionParameters.Builder.applyTrackPreferences(
+        stream: Stream?,
+    ): TrackSelectionParameters.Builder {
+        val preferredAudio = stream?.audioLanguage?.takeIf { it.isNotBlank() }
+            ?: settings.preferredAudioLanguage.takeIf { it.isNotBlank() }
             ?: Locale.getDefault().language
-        return TrackSelectionParameters.Builder(context)
-            .setPreferredAudioLanguage(preferredAudio)
-            .setPreferredTextLanguage(Locale.getDefault().language)
-            // Subtitles stay off unless the stream forces them.
-            .setSelectUndeterminedTextLanguage(false)
-            .build()
+        val preferredText = stream?.subtitleLanguage?.takeIf { it.isNotBlank() }
+        val subtitlesOn = settings.subtitlesEnabled || preferredText != null
+        setPreferredAudioLanguage(preferredAudio)
+        setPreferredTextLanguage(preferredText ?: Locale.getDefault().language)
+        setSelectUndeterminedTextLanguage(subtitlesOn)
+        setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesOn)
+        return this
     }
 
-    private fun loadControl(): DefaultLoadControl {
+    private fun loadControl(): LoadControl {
         // TiViMate-style aggressive buffers for fast zapping, or the user's
         // stable profile. Low latency trades rebuffer resilience for startup
         // speed, which is the right call while zapping through a 20k list.
         val profile = bufferProfile(settings.lowLatencyMode, settings.bufferSizeMs)
-        return DefaultLoadControl.Builder()
+        val delegate = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ profile.minBufferMs,
                 /* maxBufferMs = */ profile.maxBufferMs,
@@ -431,29 +777,42 @@ class IptvPlayer(
             )
             .setBackBuffer(profile.backBufferMs, false)
             .build()
+        return AdaptiveLoadControl(
+            delegate = delegate,
+            playbackMs = profile.playbackMs,
+            rebufferMs = profile.rebufferMs,
+            backBufferUs = profile.backBufferMs * 1_000L,
+        )
     }
 
     private fun renderersFactory(): DefaultRenderersFactory {
-        val factory = DefaultRenderersFactory(context)
-            .setEnableDecoderFallback(true)
-            // The asynchronous queueing of the decoder is what keeps a stream
-            // with few frames per second from dropping them: the decoder
-            // returns the frame before the display asks for it.
-            .forceEnableMediaCodecAsynchronousQueueing()
-        if (!settings.useHardwareDecoding) {
-            factory.setMediaCodecSelector(softwareOnlySelector())
+        // A delay needs its own audio sink; with none the stock path is used.
+        val factory = if (settings.audioDelayMs > 0) {
+            DelayRenderersFactory(context, settings.audioDelayMs)
+        } else {
+            DefaultRenderersFactory(context)
         }
+        factory
+            .setEnableDecoderFallback(true)
+            // The selector reads the per-channel choice, which can change
+            // between channels without rebuilding the player.
+            .setMediaCodecSelector(dynamicSelector())
+            .forceEnableMediaCodecAsynchronousQueueing()
         return factory
     }
 
     /**
-     * Filters out hardware decoders. If a codec has no software decoder at all the
-     * full list is kept, so playback still has a chance.
+     * Hardware decoders first unless this channel asked for software (or the
+     * global setting does). If a codec has no software decoder at all the full
+     * list is kept, so playback still has a chance.
      */
-    private fun softwareOnlySelector(): MediaCodecSelector = MediaCodecSelector { mimeType, secure, tunneling ->
+    private fun dynamicSelector(): MediaCodecSelector = MediaCodecSelector { mimeType, secure, tunneling ->
         val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
-        val software = all.filterNot { info -> isHardwareDecoder(info) }
-        software.ifEmpty { all }
+        if (!softwareOnly) {
+            all
+        } else {
+            all.filterNot { info -> isHardwareDecoder(info) }.ifEmpty { all }
+        }
     }
 
     private fun isHardwareDecoder(info: MediaCodecInfo): Boolean =
@@ -514,6 +873,18 @@ internal fun nextAttemptIndex(ladderSize: Int, currentIndex: Int): Int = when {
     else -> 0
 }
 
+/**
+ * What an HTTP refusal means for an IPTV provider: 401/403 is the connection
+ * limit or bad credentials, 456 a country/ISP block, 458/461 a dead account.
+ */
+internal fun httpFailureHint(responseCode: Int): String? = when (responseCode) {
+    401, 403 -> "The provider refused the stream (HTTP $responseCode). Wrong credentials, an expired account or every connection in use."
+    456 -> "The provider blocks this country or network (HTTP 456)."
+    458, 461 -> "The provider rejected the account (HTTP $responseCode). Refresh the playlist or contact the provider."
+    429 -> "Too many requests at once (HTTP 429). Wait a moment and retry."
+    else -> null
+}
+
 internal fun PlaybackException.toUserMessage(trustsUnknownCertificates: Boolean = false): String =
     playbackErrorMessage(
         errorCode = errorCode,
@@ -538,6 +909,11 @@ internal fun playbackErrorMessage(
     if (!trustsUnknownCertificates && cause?.isUntrustedCertificate() == true) {
         return sslFailureMessage()
     }
+    // Panels refuse with HTTP codes that all look the same in the player. The
+    // number is the only clue, so it is turned into an actionable sentence.
+    val httpCode = (cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
+        ?.responseCode
+    httpCode?.let { code -> httpFailureHint(code)?.let { return it } }
     return when (errorCode) {
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,

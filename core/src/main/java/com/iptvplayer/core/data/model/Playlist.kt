@@ -33,6 +33,8 @@ data class Playlist(
     val mac: String? = null,
     /** XMLTV source. Taken from the M3U header or built from the Xtream API. */
     val epgUrl: String? = null,
+    /** Extra XMLTV sources, newline-separated (an M3U header can declare several). */
+    val epgUrls: String? = null,
     val userAgent: String? = null,
     val enabled: Boolean = true,
     val autoRefresh: Boolean = true,
@@ -45,6 +47,13 @@ data class Playlist(
     /** HTTP validators for the XMLTV guide, used for conditional GET. */
     val epgEtag: String? = null,
     val epgLastModified: String? = null,
+    /** Last account snapshot the provider returned (Xtream only). */
+    val accountStatus: String? = null,
+    val accountExpiresAt: Long? = null,
+    val accountMaxConnections: Int? = null,
+    val accountActiveConnections: Int? = null,
+    @androidx.room.ColumnInfo(defaultValue = "0") val accountTrial: Boolean = false,
+    val accountCheckedAt: Long? = null,
     /** Cached row counts, refreshed after every import. */
     val liveCount: Int = 0,
     val movieCount: Int = 0,
@@ -52,4 +61,11 @@ data class Playlist(
     val epgProgramCount: Int = 0,
 ) {
     val hasCredentials: Boolean get() = !username.isNullOrBlank() && !password.isNullOrBlank()
+
+    /** Every guide source of this playlist, primary first, without duplicates. */
+    fun epgSources(): List<String> =
+        (listOfNotNull(epgUrl) + epgUrls.orEmpty().split('\n', '\r', ','))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
 }

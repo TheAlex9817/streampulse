@@ -155,6 +155,34 @@ class M3uParserTest {
     }
 
     @Test
+    fun `reads catch-up attributes from the extinf`() {
+        val entries = parse(
+            """
+            #EXTM3U
+            #EXTINF:-1 catchup-source="http://host/arc/{channel}/{utc}" catchup-days="7",Archived
+            http://host/live.ts
+            """.trimIndent(),
+        )
+
+        assertEquals("http://host/arc/{channel}/{utc}", entries[0].catchupSource)
+        assertEquals(7, entries[0].catchupDays)
+    }
+
+    @Test
+    fun `a bare catchup type is not taken as a template`() {
+        val entries = parse(
+            """
+            #EXTM3U
+            #EXTINF:-1 catchup="default",Plain
+            http://host/live.ts
+            """.trimIndent(),
+        )
+
+        assertNull(entries[0].catchupSource)
+        assertEquals("default", entries[0].catchupType)
+    }
+
+    @Test
     fun `decodes windows-1252 when the first accent is far into the file`() {
         val content = buildString {
             append("#EXTM3U\n")

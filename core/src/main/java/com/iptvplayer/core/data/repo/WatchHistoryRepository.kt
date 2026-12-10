@@ -3,6 +3,7 @@ package com.iptvplayer.core.data.repo
 import com.iptvplayer.core.data.local.dao.WatchHistoryDao
 import com.iptvplayer.core.data.model.WatchHistory
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -16,24 +17,28 @@ import javax.inject.Singleton
 @Singleton
 class WatchHistoryRepository @Inject constructor(
     private val dao: WatchHistoryDao,
+    private val activeProfile: ActiveProfileProvider,
 ) {
 
-    fun observeRecent(limit: Int = 20): Flow<List<WatchHistory>> = dao.observeRecent(limit)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeRecent(limit: Int = 20): Flow<List<WatchHistory>> =
+        activeProfile.profile().flatMapLatest { dao.observeRecent(it, limit) }
 
     suspend fun position(key: String): Long =
-        dao.byKey(key)?.positionMs?.takeIf { it >= MIN_RESUME_MS } ?: 0L
+        dao.byKey(activeProfile.profileId(), key)?.positionMs?.takeIf { it >= MIN_RESUME_MS } ?: 0L
 
     suspend fun save(entry: WatchHistory) {
+        val profileId = activeProfile.profileId()
         if (entry.isFinished) {
-            dao.delete(entry.key)
+            dao.delete(profileId, entry.key)
             return
         }
         if (entry.positionMs < MIN_RESUME_MS) return
-        val existing = dao.byKey(entry.key)
-        dao.upsert(entry.copy(id = existing?.id ?: 0))
+        val existing = dao.byKey(profileId, entry.key)
+        dao.upsert(entry.copy(profileId = profileId, id = existing?.id ?: 0))
     }
 
-    suspend fun clear(key: String) = dao.delete(key)
+    suspend fun clear(key: String) = dao.delete(activeProfile.profileId(), key)
 
     suspend fun clearAll() = dao.clear()
 

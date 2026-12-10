@@ -24,10 +24,10 @@ jobs:
           java-version: "17"
 
       # `packages` instala lo que compileSdk/buildTools necesitan: sin esto
-      # Gradle falla con "failed to find target with hash string android-35".
+      # Gradle falla con "failed to find target with hash string android-36".
       - uses: android-actions/setup-android@v4
         with:
-          packages: "platforms;android-35 build-tools;35.0.0 platform-tools"
+          packages: "platforms;android-36 build-tools;36.0.0 platform-tools"
 
       # Caché de Gradle: sin esto cada ejecución descarga todo y el build
       # de release con R8 se va a los 20 minutos.

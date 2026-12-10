@@ -47,7 +47,7 @@ class RefreshPlaylistsWorker @AssistedInject constructor(
         }
 
         if (snapshot.epgSyncEnabled || onDemand) {
-            val withGuide = playlists.playlists().filter { !it.epgUrl.isNullOrBlank() }
+            val withGuide = playlists.playlists().filter { it.epgSources().isNotEmpty() }
             val targets = if (targetId > 0L) withGuide.filter { it.id == targetId } else withGuide
             for (playlist in targets) {
                 // Cancelling this worker (or replacing the one-shot refresh)

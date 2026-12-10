@@ -1,6 +1,7 @@
 package com.iptvplayer
 
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
@@ -9,14 +10,19 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,9 +46,13 @@ class MainActivity : ComponentActivity() {
 
     private var pipParams: PictureInPictureParams? = null
 
+    /** Channel requested by a TV home card, consumed by the nav host. */
+    private var pendingStreamId by mutableStateOf<Long?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingStreamId = streamIdFrom(intent)
         val isTv = DeviceType.isTv(this)
 
         // The params are kept fresh while the player reports what it is doing:
@@ -59,14 +69,37 @@ class MainActivity : ComponentActivity() {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val pipState by pipController.state.collectAsStateWithLifecycle()
             IptvTheme(themeMode = settings.themeMode, isTv = isTv) {
-                // The window background is dark: the theme paints its own, or the
-                // light scheme would show a dark window behind the content.
-                Surface(
-                    color = MaterialTheme.colorScheme.background,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    CompositionLocalProvider(LocalIsInPip provides pipState.inPip) {
-                        AppShell()
+                LaunchedEffect(settings.screenBrightness) {
+                    window.attributes = window.attributes.apply {
+                        screenBrightness = com.iptvplayer.core.common.DisplayPreferences
+                            .windowBrightness(settings.screenBrightness)
+                    }
+                }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        CompositionLocalProvider(LocalIsInPip provides pipState.inPip) {
+                            AppShell(
+                                startStreamId = pendingStreamId,
+                                onStartConsumed = { pendingStreamId = null },
+                            )
+                        }
+                    }
+                    // Warm, translucent and non-interactive: it tints without
+                    // stealing touches from the UI below.
+                    if (settings.nightMode && !pipState.inPip) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Color(
+                                        com.iptvplayer.core.common.DisplayPreferences
+                                            .nightOverlayArgb().toInt(),
+                                    ),
+                                ),
+                        )
                     }
                 }
                 // The background work starts once the first frame is on screen:
@@ -78,6 +111,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** A card on the TV home row asks for one channel. */
+    private fun streamIdFrom(intent: Intent?): Long? {
+        val uri = intent?.data ?: return null
+        if (uri.scheme != "iptvplayer" || uri.host != "play") return null
+        return uri.lastPathSegment?.toLongOrNull()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingStreamId = streamIdFrom(intent)
     }
 
     /** Android 11 and below need the explicit call; 12+ uses auto-enter. */

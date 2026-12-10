@@ -9,7 +9,8 @@ import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.parser.M3uEntry
-import com.iptvplayer.core.data.parser.M3uParser
+import com.iptvplayer.core.common.RadioDetector
+import com.iptvplayer.core.data.parser.PlaylistFormat
 import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,7 +35,7 @@ data class ImportResult(
     val live: Int,
     val movies: Int,
     val series: Int,
-    val epgUrl: String?,
+    val epgUrls: List<String>,
     val notModified: Boolean = false,
 ) {
     val total: Int get() = live + movies + series
@@ -52,7 +53,6 @@ class PlaylistImporter @Inject constructor(
     @ApplicationContext private val context: android.content.Context,
     private val db: AppDatabase,
     private val downloads: HttpDownloads,
-    private val m3uParser: M3uParser,
     private val xtreamClient: XtreamClient,
     private val stalkerClient: StalkerClient,
     private val settings: SettingsRepository,
@@ -74,9 +74,13 @@ class PlaylistImporter @Inject constructor(
                 movies = result.movies,
                 series = result.series,
             )
-            val discoveredEpg = result.epgUrl
-            if (discoveredEpg != null && discoveredEpg != playlist.epgUrl) {
-                db.playlistDao().setEpgUrl(playlist.id, discoveredEpg)
+            val discoveredEpg = result.epgUrls
+            if (discoveredEpg.isNotEmpty() && discoveredEpg != playlist.epgSources()) {
+                db.playlistDao().setEpgUrls(
+                    playlist.id,
+                    discoveredEpg.first(),
+                    discoveredEpg.drop(1).joinToString("\n").takeIf { it.isNotEmpty() },
+                )
             }
             result
         } catch (e: Exception) {
@@ -98,6 +102,16 @@ class PlaylistImporter @Inject constructor(
         val endpoint = XtreamUrls.normalise(playlist.url, playlist.username, playlist.password)
             ?: throw IOException("The server address is not valid")
         val account = xtreamClient.authenticate(endpoint)
+        // The account data is the only way to explain a later refusal.
+        db.playlistDao().setAccountSnapshot(
+            id = playlist.id,
+            status = account.status,
+            expiresAt = account.expiresAtEpochSeconds,
+            maxConnections = account.maxConnections,
+            activeConnections = account.activeConnections,
+            trial = account.isTrialAccount,
+            checkedAt = System.currentTimeMillis(),
+        )
         val snapshot = settings.settings.first()
         val extension = if (
             snapshot.outputFormat == OutputFormat.HLS &&
@@ -142,7 +156,7 @@ class PlaylistImporter @Inject constructor(
             live = liveCount,
             movies = movieCount,
             series = seriesCount,
-            epgUrl = playlist.epgUrl ?: XtreamUrls.xmltvUrl(endpoint),
+            epgUrls = playlist.epgSources().ifEmpty { listOf(XtreamUrls.xmltvUrl(endpoint)) },
         )
     }
 
@@ -151,7 +165,7 @@ class PlaylistImporter @Inject constructor(
         val header = if (playlist.url.startsWith("content://", ignoreCase = true)) {
             val uri = android.net.Uri.parse(playlist.url)
             context.contentResolver.openInputStream(uri)?.use { input ->
-                m3uParser.parse(input) { entries += it }
+                PlaylistFormat.parse(input) { entries += it }
             } ?: throw IOException("Could not open the selected file")
         } else {
             when (
@@ -160,7 +174,7 @@ class PlaylistImporter @Inject constructor(
                     etag = playlist.etag,
                     lastModified = playlist.lastModified,
                 ) { input ->
-                    m3uParser.parse(input) { entries += it }
+                    PlaylistFormat.parse(input) { entries += it }
                 }
             ) {
                 is DownloadOutcome.NotModified -> {
@@ -169,7 +183,7 @@ class PlaylistImporter @Inject constructor(
                         live = playlist.liveCount,
                         movies = playlist.movieCount,
                         series = playlist.seriesCount,
-                        epgUrl = playlist.epgUrl,
+                        epgUrls = playlist.epgSources(),
                         notModified = true,
                     )
                 }
@@ -195,7 +209,7 @@ class PlaylistImporter @Inject constructor(
             live = liveCount,
             movies = movieCount,
             series = seriesCount,
-            epgUrl = playlist.epgUrl ?: header.epgUrls.firstOrNull(),
+            epgUrls = playlist.epgSources().ifEmpty { header.epgUrls },
         )
     }
 
@@ -223,7 +237,7 @@ class PlaylistImporter @Inject constructor(
         // previous channels either.
         if (drafts.isEmpty()) throw IOException("The provider returned no channels")
         val liveCount = replaceStreams(playlist.id, StreamKind.LIVE, drafts)
-        return ImportResult(live = liveCount, movies = 0, series = 0, epgUrl = null)
+        return ImportResult(live = liveCount, movies = 0, series = 0, epgUrls = emptyList())
     }
 
     /** Stalker `cmd` values are often prefixed with `ffmpeg ` or `ffrt `. */
@@ -258,6 +272,10 @@ class PlaylistImporter @Inject constructor(
                 channelNumber = entry.channelNumber,
                 categoryRemoteId = null,
                 categoryName = entry.group?.takeIf { it.isNotBlank() } ?: UNCATEGORISED,
+                catchupSource = entry.catchupSource,
+                catchupDays = entry.catchupDays,
+                catchupType = entry.catchupType,
+                isRadio = RadioDetector.isRadio(entry.name, entry.group, entry.url),
             )
         }
         return replaceStreams(playlistId, kind, drafts)
@@ -339,6 +357,23 @@ class PlaylistImporter @Inject constructor(
                     tvgName = draft.tvgName,
                     channelNumber = draft.channelNumber,
                     sortIndex = index,
+                    catchupSource = draft.catchupSource,
+                    catchupDays = draft.catchupDays,
+                    catchupType = draft.catchupType,
+                    isRadio = draft.isRadio,
+                    // A refresh must not wipe what the user chose for this
+                    // channel: the provider owns the stream, not these fields.
+                    hidden = existing?.hidden ?: false,
+                    customName = existing?.customName,
+                    manualNumber = existing?.manualNumber,
+                    tag = existing?.tag,
+                    epgOffsetMinutes = existing?.epgOffsetMinutes ?: 0,
+                    audioLanguage = existing?.audioLanguage,
+                    subtitleLanguage = existing?.subtitleLanguage,
+                    showOnTvHome = existing?.showOnTvHome ?: false,
+                    customLogoPath = existing?.customLogoPath,
+                    forceSoftwareDecoder = existing?.forceSoftwareDecoder ?: false,
+                    subtitleUri = existing?.subtitleUri,
                 )
                 if (existing != null) toUpdate += stream else toInsert += stream
             }
@@ -370,20 +405,31 @@ class PlaylistImporter @Inject constructor(
     private fun XtreamStreamInfo.toDraft(
         endpoint: XtreamEndpoint,
         extension: String,
-    ) = StreamDraft(
-        uid = "live:$id",
-        remoteId = id,
-        name = name,
-        url = XtreamUrls.liveStreamUrl(endpoint, id, extension),
-        logoUrl = sanitizeImageUrl(iconUrl),
-        // Panels that do not declare epg_channel_id use the stream id as the
-        // XMLTV channel id, so this fallback is what makes the guide match.
-        epgKey = epgChannelId?.takeIf { it.isNotBlank() } ?: id,
-        tvgName = null,
-        channelNumber = channelNumber,
-        categoryRemoteId = categoryId,
-        categoryName = null,
-    )
+    ): StreamDraft {
+        val url = XtreamUrls.liveStreamUrl(endpoint, id, extension)
+        return StreamDraft(
+            uid = "live:$id",
+            remoteId = id,
+            name = name,
+            url = url,
+            logoUrl = sanitizeImageUrl(iconUrl),
+            // Panels that do not declare epg_channel_id use the stream id as the
+            // XMLTV channel id, so this fallback is what makes the guide match.
+            epgKey = epgChannelId?.takeIf { it.isNotBlank() } ?: id,
+            tvgName = null,
+            channelNumber = channelNumber,
+            categoryRemoteId = categoryId,
+            categoryName = null,
+            catchupSource = if (supportsArchive) {
+                XtreamUrls.catchupTemplate(endpoint, id, extension)
+            } else {
+                null
+            },
+            catchupDays = if (supportsArchive) archiveDays.coerceAtLeast(1) else 0,
+            catchupType = if (supportsArchive) "default" else null,
+            isRadio = RadioDetector.isRadio(name, null, url),
+        )
+    }
 
     /** A movie plays straight from the movie endpoint of the panel. */
     private fun XtreamStreamInfo.toMovieDraft(endpoint: XtreamEndpoint) = StreamDraft(
@@ -428,6 +474,10 @@ class PlaylistImporter @Inject constructor(
         val channelNumber: Int?,
         val categoryRemoteId: String?,
         val categoryName: String?,
+        val catchupSource: String? = null,
+        val catchupDays: Int = 0,
+        val catchupType: String? = null,
+        val isRadio: Boolean = false,
     )
 
     private companion object {

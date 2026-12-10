@@ -1,7 +1,9 @@
 package com.iptvplayer.core.work
 
 import android.content.Context
+import com.iptvplayer.core.common.RecordingStorage
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.di.PlaybackClient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -12,6 +14,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.Call
@@ -38,6 +42,7 @@ import kotlin.coroutines.cancellation.CancellationException
 class RecordingManager @Inject constructor(
     @ApplicationContext private val context: Context,
     @PlaybackClient private val client: OkHttpClient,
+    settings: SettingsRepository,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -53,9 +58,22 @@ class RecordingManager @Inject constructor(
     /** Observable truth of the download job: the UI follows this, never a hand-written flag. */
     val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
 
+    /** Mirror of the storage setting: read synchronously when a recording starts. */
+    @Volatile
+    private var storage: RecordingStorage = RecordingStorage.INTERNAL
+
+    init {
+        scope.launch {
+            settings.settings
+                .map { it.recordingStorage }
+                .distinctUntilChanged()
+                .collect { storage = it }
+        }
+    }
+
     fun start(stream: Stream): File {
         stop()
-        val dir = File(context.filesDir, "recordings").apply { mkdirs() }
+        val dir = recordingDirectory(context, storage)
         val safe = stream.displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(40)
         val file = File(dir, "${safe}_${System.currentTimeMillis()}.ts")
         // The bytes land on a .part sibling first and are renamed only when the
@@ -136,10 +154,12 @@ class RecordingManager @Inject constructor(
     }
 
     fun recordings(): List<File> =
-        File(context.filesDir, "recordings").listFiles()
-            ?.filter { it.isFile && !it.name.endsWith(".part") }
-            ?.sortedByDescending { it.lastModified() }
-            .orEmpty()
+        // Both folders: switching the storage setting must not hide what was
+        // already recorded in the other one.
+        RecordingStorage.entries
+            .flatMap { recordingDirectory(context, it).listFiles()?.toList().orEmpty() }
+            .filter { it.isFile && !it.name.endsWith(".part") }
+            .sortedByDescending { it.lastModified() }
 
     fun delete(file: File): Boolean = file.delete()
 }

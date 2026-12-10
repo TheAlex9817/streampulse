@@ -11,10 +11,10 @@ plugins {
 
 android {
     namespace = "com.iptvplayer.core"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
-        minSdk = 24
+        minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
     }
@@ -31,6 +31,12 @@ android {
 
     ksp {
         arg("room.schemaLocation", "$projectDir/schemas")
+    }
+    lint {
+        // AGP 8.7's lint crashes on Kotlin 2.1 code inside this detector
+        // (KaCallableMemberCall). It only targets LiveData, which this app does
+        // not use; every other lint check keeps running.
+        disable += "NullSafeMutableLiveData"
     }
 }
 
@@ -82,8 +88,10 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
 
+    implementation(libs.libmpv)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.effect)
     implementation(libs.media3.ui)
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.media3.cast)

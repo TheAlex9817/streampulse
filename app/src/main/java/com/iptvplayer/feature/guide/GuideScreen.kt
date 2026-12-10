@@ -58,11 +58,13 @@ import com.iptvplayer.core.ui.components.appChipColors
 import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.LocalExtraColors
 import com.iptvplayer.feature.live.ChannelLogo
+import com.iptvplayer.core.common.CatchupTemplate
 import kotlin.math.roundToInt
 
 @Composable
 fun GuideScreen(
     onOpenStream: (Stream) -> Unit,
+    onPlayCatchup: (Stream, EpgProgram) -> Unit,
     onAddPlaylist: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: GuideViewModel = hiltViewModel(),
@@ -70,6 +72,7 @@ fun GuideScreen(
     val playlists by viewModel.playlistList.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val guideTextScale by viewModel.guideTextScale.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<Pair<Stream, EpgProgram>?>(null) }
 
     when {
@@ -110,6 +113,7 @@ fun GuideScreen(
                 rows = state.rows,
                 windowStart = state.windowStart,
                 windowEnd = state.windowEnd,
+                scale = guideTextScale,
                 onProgramClick = { stream, program -> selected = stream to program },
                 modifier = Modifier.weight(1f),
             )
@@ -117,22 +121,41 @@ fun GuideScreen(
     }
 
     val reminders by viewModel.reminders.collectAsStateWithLifecycle()
+    val scheduledRecordings by viewModel.scheduledRecordings.collectAsStateWithLifecycle()
     selected?.let { (stream, program) ->
         val isReminded = reminders.any {
             it.playlistId == stream.playlistId && it.uid == stream.uid &&
                 it.xmltvChannelId == stream.epgKey && it.startUtc == program.startUtc
         }
+        val isScheduled = scheduledRecordings.any {
+            it.playlistId == stream.playlistId && it.uid == stream.uid &&
+                it.startUtc == program.startUtc
+        }
         ProgramDialog(
             stream = stream,
             program = program,
             isReminded = isReminded,
+            isScheduled = isScheduled,
             onWatch = {
                 selected = null
                 onOpenStream(stream)
             },
+            onWatchCatchup = if (CatchupTemplate.isAvailable(stream, program, System.currentTimeMillis())) {
+                {
+                    selected = null
+                    onPlayCatchup(stream, program)
+                }
+            } else {
+                null
+            },
             onToggleReminder = {
                 if (isReminded) viewModel.cancelReminder(stream, program)
                 else viewModel.setReminder(stream, program)
+            },
+            onRemindAndSwitch = { viewModel.setReminder(stream, program, autoSwitch = true) },
+            onToggleRecording = {
+                if (isScheduled) viewModel.cancelRecording(stream, program)
+                else viewModel.scheduleRecording(stream, program)
             },
             onDismiss = { selected = null },
         )
@@ -198,16 +221,21 @@ private fun GuideGrid(
     rows: List<GuideRow>,
     windowStart: Long,
     windowEnd: Long,
+    scale: Float,
     onProgramClick: (Stream, EpgProgram) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scroll = rememberScrollState()
     val density = LocalDensity.current
+    // The populated column and the axis grow with the type; the programme
+    // blocks keep their minute width, so the timeline still lines up.
+    val channelWidth = ChannelColumnWidth * scale.coerceIn(1f, 1.4f)
+    val timeAxisHeight = TimeAxisHeight * scale
 
     // Open the guide on the current time instead of midnight.
     LaunchedEffect(windowStart) {
         val minutes = ((System.currentTimeMillis() - windowStart) / 60_000f).coerceAtLeast(0f)
-        val target = with(density) { (MinuteWidth * minutes).toPx() - ChannelColumnWidth.toPx() }
+        val target = with(density) { (MinuteWidth * minutes).toPx() - channelWidth.toPx() }
         scroll.scrollTo(target.roundToInt().coerceIn(0, scroll.maxValue))
     }
 
@@ -215,16 +243,16 @@ private fun GuideGrid(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(TimeAxisHeight),
+                .height(timeAxisHeight),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(modifier = Modifier.width(ChannelColumnWidth))
+            Box(modifier = Modifier.width(channelWidth))
             Row(modifier = Modifier.horizontalScroll(scroll)) {
                 var tick = windowStart
                 while (tick < windowEnd) {
                     Text(
                         text = TimeFormat.time(tick),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.scaled(scale),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         // The label starts where a programme block starts; the
                         // 2 dp matches the block gutter so edges and labels
@@ -244,6 +272,7 @@ private fun GuideGrid(
                 GuideChannelRow(
                     row = row,
                     scroll = scroll,
+                    scale = scale,
                     onProgramClick = onProgramClick,
                 )
             }
@@ -255,23 +284,24 @@ private fun GuideGrid(
 private fun GuideChannelRow(
     row: GuideRow,
     scroll: ScrollState,
+    scale: Float,
     onProgramClick: (Stream, EpgProgram) -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(RowHeight),
+            .height(RowHeight * scale),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier
-                .width(ChannelColumnWidth)
+                .width(ChannelColumnWidth * scale.coerceIn(1f, 1.4f))
                 .fillMaxHeight()
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ChannelLogo(
-                url = row.stream.logoUrl,
+                url = row.stream.effectiveLogoUrl,
                 contentDescription = null,
                 size = 34.dp,
                 name = row.stream.displayName,
@@ -280,7 +310,7 @@ private fun GuideChannelRow(
             Column {
                 Text(
                     text = row.stream.displayName,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.scaled(scale),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -288,7 +318,7 @@ private fun GuideChannelRow(
                 row.stream.channelNumber?.let { number ->
                     Text(
                         text = number.toString(),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.scaled(scale),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -313,6 +343,7 @@ private fun GuideChannelRow(
                     ProgramCell(
                         program = program,
                         width = width,
+                        scale = scale,
                         onClick = { onProgramClick(row.stream, program) },
                     )
                 }
@@ -325,6 +356,7 @@ private fun GuideChannelRow(
 private fun ProgramCell(
     program: EpgProgram,
     width: Dp,
+    scale: Float,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(8.dp)
@@ -358,14 +390,14 @@ private fun ProgramCell(
     ) {
         Text(
             text = program.title,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.scaled(scale),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = TimeFormat.time(program.startUtc),
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.scaled(scale),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (live) {
@@ -386,8 +418,12 @@ private fun ProgramDialog(
     stream: Stream,
     program: EpgProgram,
     isReminded: Boolean,
+    isScheduled: Boolean,
     onWatch: () -> Unit,
+    onWatchCatchup: (() -> Unit)?,
     onToggleReminder: () -> Unit,
+    onRemindAndSwitch: () -> Unit,
+    onToggleRecording: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -418,18 +454,39 @@ private fun ProgramDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onWatch) {
-                Text(stringResource(R.string.guide_watch))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                onWatchCatchup?.let { watchCatchup ->
+                    TextButton(onClick = watchCatchup) {
+                        Text(stringResource(R.string.guide_watch_catchup))
+                    }
+                }
+                TextButton(onClick = onWatch) {
+                    Text(stringResource(R.string.guide_watch))
+                }
             }
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onToggleReminder) {
+                TextButton(onClick = onToggleRecording) {
                     Text(
                         stringResource(
-                            if (isReminded) R.string.reminder_cancel else R.string.reminder_set,
+                            if (isScheduled) R.string.guide_cancel_recording else R.string.guide_record,
                         ),
                     )
+                }
+                if (isReminded) {
+                    TextButton(onClick = onToggleReminder) {
+                        Text(stringResource(R.string.reminder_cancel))
+                    }
+                } else {
+                    TextButton(onClick = onToggleReminder) {
+                        Text(stringResource(R.string.reminder_set))
+                    }
+                    // The second action is the whole point of the pair: it takes
+                    // the viewer to the channel when the programme starts.
+                    TextButton(onClick = onRemindAndSwitch) {
+                        Text(stringResource(R.string.reminder_set_switch))
+                    }
                 }
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.action_close))
@@ -439,9 +496,21 @@ private fun ProgramDialog(
     )
 }
 
-private val ChannelColumnWidth = 168.dp
-private val RowHeight = 72.dp
-private val TimeAxisHeight = 30.dp
+/**
+ * The guide's type at [scale], so 1.5x is really 1.5x in the measured pixels.
+ * A style without a size keeps whatever the theme gives it.
+ */
+private fun androidx.compose.ui.text.TextStyle.scaled(scale: Float): androidx.compose.ui.text.TextStyle {
+    if (scale == 1f) return this
+    val size = if (fontSize.isSp) fontSize * scale else fontSize
+    val line = if (lineHeight.isSp) lineHeight * scale else lineHeight
+    return copy(fontSize = size, lineHeight = line)
+}
+
+private val ChannelColumnWidth = 150.dp
+// A bit denser: more channels visible without shrinking the type.
+private val RowHeight = 64.dp
+private val TimeAxisHeight = 28.dp
 
 /** Horizontal space given to one minute of guide; 60 dp per half hour. */
 private val MinuteWidth = 2.2.dp

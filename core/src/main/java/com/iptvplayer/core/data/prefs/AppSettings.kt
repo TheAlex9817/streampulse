@@ -1,9 +1,20 @@
 package com.iptvplayer.core.data.prefs
 
+import com.iptvplayer.core.common.RecordingStorage
+import com.iptvplayer.core.common.ScreenBrightness
+import com.iptvplayer.core.common.SubtitleColor
+import com.iptvplayer.core.common.SubtitleEdge
+
 enum class ThemeMode { Dark, Light, System }
 
 /** Live stream container asked from an Xtream panel. */
 enum class OutputFormat { TS, HLS }
+
+/** What the arrow keys do while watching with the overlay hidden. */
+enum class ArrowAction { Zap, Seek }
+
+/** Which engine plays the stream. */
+enum class PlaybackEngine { Media3, Mpv, External }
 
 /**
  * Everything the user can configure. Kept as one immutable snapshot so the UI can
@@ -49,6 +60,46 @@ data class AppSettings(
     val multiviewLayout: String = "2x2",
     /** Comma-separated stream ids of the last multiview, in tile order. */
     val multiviewChannels: String = "",
+    /** Show subtitles when the stream carries them. */
+    val subtitlesEnabled: Boolean = false,
+    /** Subtitle text scale: 1 is the normal size. */
+    val subtitleTextScale: Float = 1f,
+    val subtitleColor: SubtitleColor = SubtitleColor.White,
+    val subtitleEdge: SubtitleEdge = SubtitleEdge.Outline,
+    /** Forced screen brightness, or System to leave it alone. */
+    val screenBrightness: ScreenBrightness = ScreenBrightness.System,
+    /** Warm overlay for watching in the dark. */
+    val nightMode: Boolean = false,
+    /** Text scale of the guide grid: 1 is the normal size. */
+    val guideTextScale: Float = 1f,
+    /** Ask for the parental PIN before opening Settings. */
+    val lockSettings: Boolean = false,
+    /** Reopen the last live channel when the app starts. */
+    val resumeLastChannel: Boolean = false,
+    /** Last live channel played, for [resumeLastChannel]. */
+    val lastChannelId: Long? = null,
+    /** Audio delay in milliseconds applied to newly created players (lip-sync). */
+    val audioDelayMs: Int = 0,
+    /** Keep audio playing when the screen turns off (radio, music). */
+    val backgroundAudio: Boolean = false,
+    /** Arrows zap channels or seek, while watching with the overlay hidden. */
+    val arrowAction: ArrowAction = ArrowAction.Zap,
+    /** Media3 is the built-in engine; External hands the stream to another app. */
+    val playbackEngine: PlaybackEngine = PlaybackEngine.Media3,
+    /**
+     * Hand the stream to the hardware tunneled pipeline. Smoother on TV SoCs
+     * and often the only path that deinterlaces, but rigid: SurfaceView only,
+     * and it needs both audio and video.
+     */
+    val tunneledPlayback: Boolean = false,
+    /** Force a display mode switch for refresh matching (may interrupt briefly). */
+    val forceDisplayMode: Boolean = false,
+    /** Lanczos upscaling of SD/HD sources to the output size. */
+    val videoSharpening: Boolean = false,
+    /** Target distance behind the live edge, in ms; 0 keeps the player default. */
+    val liveTargetOffsetMs: Int = 0,
+    /** Where manual and scheduled recordings are stored. */
+    val recordingStorage: RecordingStorage = RecordingStorage.INTERNAL,
     /**
      * Cap floating windows to 480p. Off by default: a Shield decodes several
      * HD windows fine; a weak box can turn it on to save decoders and data.

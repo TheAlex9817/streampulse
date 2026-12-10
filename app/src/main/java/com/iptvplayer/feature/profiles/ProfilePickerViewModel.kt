@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.iptvplayer.core.data.model.Profile
 import com.iptvplayer.core.data.repo.ProfileRepository
+import com.iptvplayer.core.data.prefs.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +15,7 @@ import javax.inject.Inject
 @HiltViewModel
 class ProfilePickerViewModel @Inject constructor(
     private val profileRepo: ProfileRepository,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
 
     val profiles: StateFlow<List<Profile>> = profileRepo.observeAll()
@@ -31,6 +33,11 @@ class ProfilePickerViewModel @Inject constructor(
 
     fun setDefault(id: Long) {
         viewModelScope.launch { profileRepo.setDefault(id) }
+    }
+
+    /** Makes this the profile whose history and settings are used. */
+    fun setActive(id: Long) {
+        viewModelScope.launch { settings.setActiveProfile(id) }
     }
 
     fun setPin(id: Long, pin: String?) {

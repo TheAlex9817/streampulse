@@ -31,7 +31,7 @@ class EpgSyncWorker @AssistedInject constructor(
 
         val targetId = inputData.getLong(KEY_PLAYLIST_ID, NO_PLAYLIST)
         val targets = playlists.playlists()
-            .filter { !it.epgUrl.isNullOrBlank() }
+            .filter { it.epgSources().isNotEmpty() }
             .filter { targetId <= 0L || it.id == targetId }
         if (targets.isEmpty()) return Result.success()
 

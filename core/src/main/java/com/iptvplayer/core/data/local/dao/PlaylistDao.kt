@@ -43,8 +43,8 @@ interface PlaylistDao {
     @Query("UPDATE playlists SET enabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: Long, enabled: Boolean)
 
-    @Query("UPDATE playlists SET epgUrl = :epgUrl WHERE id = :id")
-    suspend fun setEpgUrl(id: Long, epgUrl: String?)
+    @Query("UPDATE playlists SET epgUrl = :epgUrl, epgUrls = :epgUrls WHERE id = :id")
+    suspend fun setEpgUrls(id: Long, epgUrl: String?, epgUrls: String?)
 
     @Query(
         """
@@ -65,6 +65,28 @@ interface PlaylistDao {
 
     @Query("UPDATE playlists SET lastError = :error WHERE id = :id")
     suspend fun setImportError(id: Long, error: String?)
+
+    @Query(
+        """
+        UPDATE playlists SET
+            accountStatus = :status,
+            accountExpiresAt = :expiresAt,
+            accountMaxConnections = :maxConnections,
+            accountActiveConnections = :activeConnections,
+            accountTrial = :trial,
+            accountCheckedAt = :checkedAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun setAccountSnapshot(
+        id: Long,
+        status: String?,
+        expiresAt: Long?,
+        maxConnections: Int?,
+        activeConnections: Int?,
+        trial: Boolean,
+        checkedAt: Long,
+    )
 
     @Query("UPDATE playlists SET epgProgramCount = :count WHERE id = :id")
     suspend fun updateEpgCount(id: Long, count: Int)

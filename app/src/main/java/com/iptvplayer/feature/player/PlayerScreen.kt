@@ -8,10 +8,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,13 +47,17 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Tv
 import androidx.mediarouter.app.MediaRouteButton
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PictureInPicture
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
+import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -59,6 +69,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -70,6 +82,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -86,6 +99,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -109,6 +124,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.PlayerView
 import com.iptvplayer.core.R
 import com.iptvplayer.core.common.TimeFormat
+import com.iptvplayer.core.common.findActivity
 import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
@@ -117,6 +133,9 @@ import com.iptvplayer.core.cast.DlnaController
 import com.iptvplayer.core.cast.DlnaDevice
 import com.iptvplayer.core.cast.DlnaDiscovery
 import com.iptvplayer.core.pip.LocalIsInPip
+import com.iptvplayer.core.player.ExternalPlayer
+import com.iptvplayer.core.player.ChannelNumberInput
+import kotlin.math.roundToInt
 import com.iptvplayer.core.player.StreamInfo
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.components.LoadingBox
@@ -181,9 +200,29 @@ fun PlayerScreen(
     val episode by viewModel.episode.collectAsStateWithLifecycle()
     val episodeList by viewModel.episodeList.collectAsStateWithLifecycle()
     val seriesTitle by viewModel.seriesTitle.collectAsStateWithLifecycle()
+    val subtitleScale by viewModel.subtitleScale.collectAsStateWithLifecycle()
+    val subtitleColor by viewModel.subtitleColor.collectAsStateWithLifecycle()
+    val subtitleEdge by viewModel.subtitleEdge.collectAsStateWithLifecycle()
+    // Picks a local subtitle file for the stream that is playing.
+    val subtitleLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) viewModel.addSubtitle(uri) }
+    val speed by viewModel.speed.collectAsStateWithLifecycle()
+    val sleepMinutes by viewModel.sleepMinutes.collectAsStateWithLifecycle()
+    val audioDelayMs by viewModel.audioDelayMs.collectAsStateWithLifecycle()
+    val hardwareDecoding by viewModel.hardwareDecoding.collectAsStateWithLifecycle()
+    val videoSharpening by viewModel.videoSharpening.collectAsStateWithLifecycle()
+    val forceDisplayMode by viewModel.forceDisplayMode.collectAsStateWithLifecycle()
     val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
     val position by viewModel.position.collectAsStateWithLifecycle()
     val bufferedPosition by viewModel.bufferedPosition.collectAsStateWithLifecycle()
+    // Drag gestures must read the newest position without restarting the
+    // detector on every 500 ms poll (which would cancel a drag in progress).
+    val latestPosition by rememberUpdatedState(position)
+    val latestBuffered by rememberUpdatedState(bufferedPosition)
+    var seekPreview by remember { mutableStateOf<Long?>(null) }
+    var volumePreview by remember { mutableStateOf<Float?>(null) }
+    var volume by remember { mutableStateOf(1f) }
     val floating by viewModel.floating.collectAsStateWithLifecycle()
     val pickerQuery by viewModel.pickerQuery.collectAsStateWithLifecycle()
     val pickerResults by viewModel.pickerResults.collectAsStateWithLifecycle()
@@ -194,9 +233,36 @@ fun PlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var channelListOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
+    // Brief channel banner after a zap, like a television OSD.
+    var zapOsd by remember { mutableStateOf(false) }
+    // Digits typed on the remote, before they resolve to a channel.
+    var channelDigits by remember { mutableStateOf("") }
+    val arrowAction by viewModel.arrowAction.collectAsStateWithLifecycle()
+
+    LaunchedEffect(channelDigits) {
+        if (channelDigits.isEmpty()) return@LaunchedEffect
+        delay(CHANNEL_NUMBER_TIMEOUT_MS)
+        val target = ChannelNumberInput.resolve(channelDigits)
+        channelDigits = ""
+        if (target != null) {
+            viewModel.findByNumber(target)?.let(viewModel::zapTo)
+        }
+    }
+
+    LaunchedEffect(zapOsd, stream?.id) {
+        if (zapOsd) {
+            delay(ZAP_OSD_MS)
+            zapOsd = false
+        }
+    }
+    LaunchedEffect(controlsVisible) {
+        // The full overlay already shows the channel: no banner on top of it.
+        if (controlsVisible) zapOsd = false
+    }
     var interaction by remember { mutableIntStateOf(0) }
 
     val failed = playback.hasError
+    val accountHint by viewModel.accountHint.collectAsStateWithLifecycle()
     val playing = playback.isPlaying
     val focusManager = LocalFocusManager.current
     val playerFocus = remember { FocusRequester() }
@@ -235,8 +301,9 @@ fun PlayerScreen(
                 PickerEntry(
                     id = channel.id,
                     title = channel.displayName,
-                    subtitle = channel.channelNumber?.let { channelNumberFormat.format(it) },
-                    logoUrl = channel.logoUrl,
+                    subtitle = null,
+                    logoUrl = channel.effectiveLogoUrl,
+                    number = channel.channelNumber,
                 )
             }
         }
@@ -260,6 +327,56 @@ fun PlayerScreen(
         if (!controlsVisible) {
             focusManager.clearFocus(force = true)
             runCatching { playerFocus.requestFocus() }
+        }
+    }
+
+    // Closing the picker leaves the focus on a row that no longer exists: put
+    // it back on the transport control so the D-pad keeps working.
+    LaunchedEffect(channelListOpen) {
+        if (!channelListOpen && controlsVisible) {
+            withFrameNanos { }
+            runCatching { mainControlFocus.requestFocus() }
+        }
+    }
+
+    // The safe way to match the refresh rate (what Kodi does on start/stop):
+    // pause video, change the mode, wait for the system to confirm it, resume.
+    // Opt-in, because it blanks the screen for a moment on some TVs.
+    var requestedMode by remember { mutableStateOf(0) }
+    LaunchedEffect(playback.info.frameRate, forceDisplayMode) {
+        if (!forceDisplayMode) return@LaunchedEffect
+        val fps = playback.info.frameRate
+        if (fps <= 0f) return@LaunchedEffect
+        val host = context.findActivity() ?: return@LaunchedEffect
+        @Suppress("DEPRECATION")
+        val display = host.windowManager.defaultDisplay
+        val current = display.mode
+        val modes = display.supportedModes.map {
+            com.iptvplayer.core.common.DisplayMode(
+                id = it.modeId,
+                width = it.physicalWidth,
+                height = it.physicalHeight,
+                refreshRate = it.refreshRate,
+            )
+        }
+        val best = com.iptvplayer.core.common.DisplayModeSelector
+            .best(fps, current.physicalWidth, current.physicalHeight, modes) ?: return@LaunchedEffect
+        if (best.id == requestedMode || best.id == host.window.attributes.preferredDisplayModeId) {
+            return@LaunchedEffect
+        }
+        requestedMode = best.id
+        val wasPlaying = playback.isPlaying
+        if (wasPlaying) viewModel.pause()
+        com.iptvplayer.core.common.switchDisplayMode(host, best.id)
+        // Let the panel settle before the first frame goes back.
+        kotlinx.coroutines.delay(400)
+        if (wasPlaying) viewModel.play()
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            context.findActivity()?.let { host ->
+                host.window.attributes = host.window.attributes.apply { preferredDisplayModeId = 0 }
+            }
         }
     }
 
@@ -288,48 +405,59 @@ fun PlayerScreen(
         }
     }
 
-    val handleKey: (KeyEvent) -> Boolean = { event ->
-        if (event.type != KeyEventType.KeyDown) {
-            false
+    val handleKey: (KeyEvent) -> Boolean = handler@{ event ->
+        if (event.type != KeyEventType.KeyDown) return@handler false
+        interaction++
+        // Digits feed the channel-number OSD unless a dialog owns the input.
+        if (!channelListOpen && !infoOpen) {
+            digitOf(event)?.let { digit ->
+                channelDigits = ChannelNumberInput.append(channelDigits, digit)
+                return@handler true
+            }
+        }
+        // The channel list owns the D-pad while it is open: arrows must move
+        // between channels, not zap.
+        if (channelListOpen || infoOpen) {
+            when (event.key) {
+                Key.MediaNext, Key.ChannelUp -> { viewModel.next(); true }
+                Key.MediaPrevious, Key.ChannelDown -> { viewModel.previous(); true }
+                else -> false
+            }
         } else {
-            interaction++
-            // The channel list owns the D-pad while it is open: arrows must move
-            // between channels, not zap.
-            if (channelListOpen || infoOpen) {
-                when (event.key) {
-                    Key.MediaNext, Key.ChannelUp -> { viewModel.next(); true }
-                    Key.MediaPrevious, Key.ChannelDown -> { viewModel.previous(); true }
-                    else -> false
-                }
-            } else {
-                when (event.key) {
-                    Key.MediaPlayPause -> { viewModel.togglePlayPause(); true }
-                    Key.MediaPlay -> { viewModel.play(); true }
-                    Key.MediaPause -> { viewModel.pause(); true }
-                    Key.MediaNext, Key.ChannelUp -> { viewModel.next(); true }
-                    Key.MediaPrevious, Key.ChannelDown -> { viewModel.previous(); true }
-                    // With the controls on screen the arrows belong to the focus
-                    // system, so the D-pad walks the buttons.
-                    Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> {
-                        if (controlsVisible) {
-                            false
-                        } else {
-                            when (event.key) {
-                                Key.DirectionUp, Key.DirectionLeft -> { viewModel.previous(); true }
-                                else -> { viewModel.next(); true }
+            when (event.key) {
+                Key.MediaPlayPause -> { viewModel.togglePlayPause(); true }
+                Key.MediaPlay -> { viewModel.play(); true }
+                Key.MediaPause -> { viewModel.pause(); true }
+                Key.MediaNext, Key.ChannelUp -> { if (!controlsVisible) zapOsd = true; viewModel.next(); true }
+                Key.MediaPrevious, Key.ChannelDown -> { if (!controlsVisible) zapOsd = true; viewModel.previous(); true }
+                // With the controls on screen the arrows belong to the focus
+                // system, so the D-pad walks the buttons.
+                Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> {
+                    if (controlsVisible) {
+                        false
+                    } else {
+                        val backwards = event.key == Key.DirectionUp || event.key == Key.DirectionLeft
+                        when (arrowAction) {
+                            com.iptvplayer.core.data.prefs.ArrowAction.Zap -> {
+                                zapOsd = true
+                                if (backwards) viewModel.previous() else viewModel.next()
+                            }
+                            com.iptvplayer.core.data.prefs.ArrowAction.Seek -> {
+                                viewModel.seekBy(if (backwards) -SEEK_STEP_MS else SEEK_STEP_MS)
                             }
                         }
+                        true
                     }
-                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                        if (controlsVisible) {
-                            false
-                        } else {
-                            controlsVisible = true
-                            true
-                        }
-                    }
-                    else -> false
                 }
+                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                    if (controlsVisible) {
+                        false
+                    } else {
+                        controlsVisible = true
+                        true
+                    }
+                }
+                else -> false
             }
         }
     }
@@ -339,19 +467,84 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(playerFocus)
+            // An open picker or info panel owns the D-pad: the surface behind
+            // it must not be reachable, or focus escapes to an invisible layer.
+            .focusProperties { canFocus = !channelListOpen && !infoOpen }
             // The video surface holds the focus while the overlay is hidden, so
             // that OK brings the controls back. It is not focused while they
             // are on screen: the overlay asks for the focus itself.
             .focusable()
             .onPreviewKeyEvent(handleKey)
             .pointerInput(Unit) {
-                detectTapGestures(onTap = { controlsVisible = !controlsVisible })
+                detectTapGestures(
+                    onTap = { controlsVisible = !controlsVisible },
+                    // On a phone a double tap is the standard play/pause; on a
+                    // TV there is no touch, and keeping onTap immediate matters
+                    // more than the gesture.
+                    onDoubleTap = if (isTv) null else { _ -> viewModel.togglePlayPause() },
+                )
+            }
+            // Swipe sideways to seek inside the buffer, up/down to change the
+            // volume. Two detectors: each only claims its own direction.
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        // Nothing buffered: there is no range to seek in.
+                        seekPreview = latestPosition.takeIf { latestBuffered > 0 }
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        val current = seekPreview ?: return@detectHorizontalDragGestures
+                        val deltaMs = (dragAmount / density * SEEK_MS_PER_DP).toLong()
+                        seekPreview = (current + deltaMs)
+                            .coerceIn(0L, latestBuffered.coerceAtLeast(0L))
+                    },
+                    onDragEnd = {
+                        seekPreview?.let(viewModel::seekTo)
+                        seekPreview = null
+                    },
+                    onDragCancel = { seekPreview = null },
+                )
+            }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { volumePreview = volume },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        volume = (volume - dragAmount / size.height).coerceIn(0f, 1f)
+                        volumePreview = volume
+                        viewModel.setVolume(volume)
+                    },
+                    onDragEnd = { volumePreview = null },
+                    onDragCancel = { volumePreview = null },
+                )
             },
     ) {
         if (player != null) {
             AndroidView(
                 factory = { context ->
                     PlayerView(context).apply {
+                        // mpv renders into this same surface when it is the
+                        // selected engine; Media3 ignores the bridge.
+                        (videoSurfaceView as? android.view.SurfaceView)?.holder
+                            ?.addCallback(object : android.view.SurfaceHolder.Callback {
+                                override fun surfaceCreated(holder: android.view.SurfaceHolder) {
+                                    viewModel.attachMpvSurface(holder.surface)
+                                }
+
+                                override fun surfaceChanged(
+                                    holder: android.view.SurfaceHolder,
+                                    format: Int,
+                                    width: Int,
+                                    height: Int,
+                                ) {
+                                    viewModel.attachMpvSurface(holder.surface)
+                                }
+
+                                override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
+                                    viewModel.detachMpvSurface()
+                                }
+                            })
                         useController = false
                         keepScreenOn = true
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
@@ -365,28 +558,28 @@ fun PlayerScreen(
                 update = { view ->
                     view.player = player?.activePlayer
                     view.resizeMode = aspectRatio.resizeMode
-                    // Tell the television how many frames per second the
-                    // stream really has. Media3 passes the frame rate the
-                    // container declares, and an MPEG-TS stream declares
-                    // nothing, so the television never hears about it and
-                    // cannot match its refresh to the content.
-                    val frameRate = playback.info.frameRate
-                    if (playback.matchDisplayFrameRate && frameRate > 0f &&
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                    ) {
-                        val surface = (view.videoSurfaceView as? SurfaceView)?.holder?.surface
-                        if (surface != null && surface.isValid) {
-                            // The surface says how many frames per second the
-                            // content really has, and the display answers with
-                            // an output that is a multiple of it: a 25 fps
-                            // stream makes a 50 Hz television switch to 50 Hz
-                            // instead of repeating every frame twice and a
-                            // half at 60 Hz.
-                            surface.setFrameRate(
-                                frameRate,
-                                Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                            )
+                    // Subtitle style follows the viewer's size choice; the
+                    // embedded style is kept for colours and fonts.
+                    view.subtitleView?.apply {
+                        setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18f * subtitleScale)
+                        val edgeType = when (subtitleEdge) {
+                            com.iptvplayer.core.common.SubtitleEdge.Outline ->
+                                androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                            com.iptvplayer.core.common.SubtitleEdge.Shadow ->
+                                androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+                            com.iptvplayer.core.common.SubtitleEdge.None ->
+                                androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE
                         }
+                        setStyle(
+                            androidx.media3.ui.CaptionStyleCompat(
+                                subtitleColor.argb.toInt(),
+                                android.graphics.Color.argb(150, 0, 0, 0),
+                                android.graphics.Color.TRANSPARENT,
+                                edgeType,
+                                android.graphics.Color.BLACK,
+                                null,
+                            ),
+                        )
                     }
                 },
                 // Leaving the composition detaches the player: otherwise the
@@ -417,8 +610,11 @@ fun PlayerScreen(
 
         AnimatedVisibility(
             visible = !inPip && !failed && (controlsVisible || !playing),
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(180)) +
+                androidx.compose.animation.slideInVertically(
+                    animationSpec = androidx.compose.animation.core.tween(220),
+                ) { it / 12 },
+            exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(120)),
         ) {
             PlayerOverlay(
                 stream = stream,
@@ -432,14 +628,35 @@ fun PlayerScreen(
                 canPick = pickerEntries.isNotEmpty(),
                 isRecording = isRecording,
                 onRecord = viewModel::toggleRecording,
+                audioTracks = playback.audioTracks,
+                textTracks = playback.textTracks,
+                onSelectAudio = viewModel::selectAudioTrack,
+                onSelectText = viewModel::selectTextTrack,
+                onAddSubtitle = {
+                    subtitleLauncher.launch(
+                        arrayOf("application/x-subrip", "text/*", "application/octet-stream"),
+                    )
+                },
+                speed = speed,
+                sleepMinutes = sleepMinutes,
+                onSpeed = viewModel::setSpeed,
+                onSleep = viewModel::setSleepTimer,
+                audioDelayMs = audioDelayMs,
+                hardwareDecoding = hardwareDecoding,
+                onAudioDelay = viewModel::setAudioDelay,
+                onHardwareDecoding = viewModel::setHardwareDecoding,
+                videoSharpening = videoSharpening,
+                onVideoSharpening = viewModel::setVideoSharpening,
                 position = position,
                 bufferedPosition = bufferedPosition,
                 onSeek = viewModel::seekTo,
+                isLive = playback.isLive,
+                onGoLive = viewModel::goLive,
                 mainControlFocus = mainControlFocus,
                 onBack = onBack,
-                onPrevious = { keepAlive(); viewModel.previous(); channelListOpen = true },
+                onPrevious = { keepAlive(); viewModel.previous() },
                 onPlayPause = { keepAlive(); viewModel.togglePlayPause() },
-                onNext = { keepAlive(); viewModel.next(); channelListOpen = true },
+                onNext = { keepAlive(); viewModel.next() },
                 onChannels = {
                     keepAlive()
                     channelListOpen = true
@@ -456,11 +673,37 @@ fun PlayerScreen(
             )
         }
 
+        if (channelDigits.isNotEmpty()) {
+            ChannelNumberOsd(
+                number = channelDigits,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 24.dp),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = zapOsd && !inPip && !failed,
+            enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(150)) +
+                androidx.compose.animation.slideInVertically(
+                    animationSpec = androidx.compose.animation.core.tween(200),
+                ) { -it / 3 },
+            exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(300)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(top = 24.dp),
+        ) {
+            ZapOsd(stream = stream, now = now)
+        }
+
         if (failed && !inPip) {
             PlayerErrorOverlay(
                 message = playback.status.let { status ->
                     (status as? com.iptvplayer.core.player.PlaybackStatus.Failed)?.message.orEmpty()
                 },
+                hint = accountHint,
                 onRetry = viewModel::retry,
                 onNextSource = viewModel::retryNextSource,
                 onBack = onBack,
@@ -471,6 +714,8 @@ fun PlayerScreen(
             InfoPanel(
                 info = playback.info,
                 isLive = playback.isLive,
+                decoderName = playback.decoderName,
+                droppedFrames = playback.droppedFrames,
                 onDismiss = { infoOpen = false },
             )
         }
@@ -507,6 +752,15 @@ fun PlayerScreen(
                 onDismiss = { floatingPickerOpen = false },
             )
         }
+
+        if (seekPreview != null || volumePreview != null) {
+            GestureHud(
+                seekPreview = seekPreview,
+                volumePreview = volumePreview,
+                bufferedPosition = bufferedPosition,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
     }
 }
 
@@ -523,9 +777,26 @@ private fun PlayerOverlay(
     canPick: Boolean,
     isRecording: Boolean,
     onRecord: () -> Unit,
+    audioTracks: List<com.iptvplayer.core.player.TrackChoice>,
+    textTracks: List<com.iptvplayer.core.player.TrackChoice>,
+    onSelectAudio: (com.iptvplayer.core.player.TrackChoice) -> Unit,
+    onSelectText: (com.iptvplayer.core.player.TrackChoice?) -> Unit,
+    onAddSubtitle: () -> Unit,
+    speed: Float,
+    sleepMinutes: Int?,
+    onSpeed: (Float) -> Unit,
+    onSleep: (Int?) -> Unit,
+    audioDelayMs: Int,
+    hardwareDecoding: Boolean,
+    onAudioDelay: (Int) -> Unit,
+    onHardwareDecoding: (Boolean) -> Unit,
+    videoSharpening: Boolean,
+    onVideoSharpening: (Boolean) -> Unit,
     position: Long,
     bufferedPosition: Long,
     onSeek: (Long) -> Unit,
+    isLive: Boolean,
+    onGoLive: () -> Unit,
     mainControlFocus: FocusRequester,
     onBack: () -> Unit,
     onPrevious: () -> Unit,
@@ -554,6 +825,10 @@ private fun PlayerOverlay(
     val castRoutes = remember { mutableStateListOf<androidx.mediarouter.media.MediaRouter.RouteInfo>() }
     val dlnaDevices = remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
     var dlnaTarget by remember { mutableStateOf<DlnaDevice?>(null) }
+    var moreOpen by remember { mutableStateOf(false) }
+    // Phones cannot hold every action as its own icon: the secondary ones move
+    // into one menu. A television keeps them visible, one D-pad press away.
+    val compact = !LocalIsTv.current
 
     // One discovery pass shared by the Cast button and the dialog's retry.
     suspend fun discoverTargets() {
@@ -623,7 +898,7 @@ private fun PlayerOverlay(
             when {
                 stream != null -> {
                     ChannelLogo(
-                        url = stream.logoUrl,
+                        url = stream.effectiveLogoUrl,
                         contentDescription = null,
                         size = 36.dp,
                         name = stream.displayName,
@@ -638,10 +913,34 @@ private fun PlayerOverlay(
                             overflow = TextOverflow.Ellipsis,
                         )
                         stream.channelNumber?.let { number ->
-                            Text(
-                                text = stringResource(R.string.player_channel_number, number),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.7f),
+                            Surface(
+                                color = Color.White.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(6.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.player_channel_number, number),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                    }
+                    // Escape hatch for a codec the built-in player cannot read.
+                    if (!compact) {
+                        IconButton(
+                            onClick = {
+                                stream?.let { ExternalPlayer.open(context, it.streamUrl, it.displayName) }
+                            },
+                            modifier = Modifier.tvFocusable(
+                                androidx.compose.foundation.shape.CircleShape,
+                                borderColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                contentDescription = stringResource(R.string.external_player_open),
+                                tint = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
@@ -662,22 +961,24 @@ private fun PlayerOverlay(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Cast,
-                            contentDescription = "Enviar a TV",
+                            contentDescription = stringResource(R.string.cast_send_to_tv),
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                    IconButton(
-                        onClick = onAddFloating,
-                        modifier = Modifier.tvFocusable(
-                            androidx.compose.foundation.shape.CircleShape,
-                            borderColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.PictureInPictureAlt,
-                            contentDescription = stringResource(R.string.player_floating),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
+                    if (!compact) {
+                        IconButton(
+                            onClick = onAddFloating,
+                            modifier = Modifier.tvFocusable(
+                                androidx.compose.foundation.shape.CircleShape,
+                                borderColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PictureInPictureAlt,
+                                contentDescription = stringResource(R.string.player_floating),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                 }
 
@@ -698,6 +999,63 @@ private fun PlayerOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+            if (compact) {
+                Box {
+                    IconButton(
+                        onClick = { moreOpen = true },
+                        modifier = Modifier.tvFocusable(
+                            CircleShape,
+                            borderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = stringResource(R.string.player_more),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = moreOpen,
+                        onDismissRequest = { moreOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.external_player_open)) },
+                            onClick = {
+                                moreOpen = false
+                                stream?.let { ExternalPlayer.open(context, it.streamUrl, it.displayName) }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.player_floating)) },
+                            onClick = {
+                                moreOpen = false
+                                onAddFloating()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(
+                                        R.string.player_aspect_ratio,
+                                        stringResource(aspectRatio.labelRes()),
+                                    ),
+                                )
+                            },
+                            onClick = {
+                                moreOpen = false
+                                onAspectRatio()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.player_info)) },
+                            onClick = {
+                                moreOpen = false
+                                onInfo()
+                            },
+                        )
+                    }
                 }
             }
             if (!LocalIsTv.current) {
@@ -741,6 +1099,30 @@ private fun PlayerOverlay(
                 onSeek = onSeek,
                 modifier = measure,
             )
+            if (isLive) {
+                val behind = bufferedPosition - position > LIVE_EDGE_MS
+                Row(modifier = measure, verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.weight(1f))
+                    TextButton(
+                        onClick = onGoLive,
+                        modifier = Modifier.tvFocusable(
+                            RoundedCornerShape(20.dp),
+                            borderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (behind) R.string.player_go_live else R.string.player_live,
+                            ),
+                            color = if (behind) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color.White.copy(alpha = 0.7f)
+                            },
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(14.dp))
         }
 
@@ -754,10 +1136,10 @@ private fun PlayerOverlay(
             // of the screen: the pill is a light veil with a thin edge, so it
             // reads as a container over any frame.
             color = OVERLAY_PANEL_COLOR,
-            shape = RoundedCornerShape(28.dp),
+            shape = OVERLAY_PANEL_SHAPE,
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
-                .border(1.dp, OVERLAY_PANEL_BORDER, RoundedCornerShape(28.dp)),
+                .border(1.dp, OVERLAY_PANEL_BORDER, OVERLAY_PANEL_SHAPE),
         ) {
             PlayerControls(
                 playing = playing,
@@ -767,12 +1149,28 @@ private fun PlayerOverlay(
                 isRecording = isRecording,
                 mainControlFocus = mainControlFocus,
                 onRecord = onRecord,
+                audioTracks = audioTracks,
+                textTracks = textTracks,
+                onSelectAudio = onSelectAudio,
+                onSelectText = onSelectText,
+                onAddSubtitle = onAddSubtitle,
+                speed = speed,
+                sleepMinutes = sleepMinutes,
+                onSpeed = onSpeed,
+                onSleep = onSleep,
+                audioDelayMs = audioDelayMs,
+                hardwareDecoding = hardwareDecoding,
+                onAudioDelay = onAudioDelay,
+                onHardwareDecoding = onHardwareDecoding,
+                videoSharpening = videoSharpening,
+                onVideoSharpening = onVideoSharpening,
                 onPrevious = onPrevious,
                 onPlayPause = onPlayPause,
                 onNext = onNext,
                 onChannels = onChannels,
                 onAspectRatio = onAspectRatio,
                 onInfo = onInfo,
+                compact = compact,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
@@ -781,12 +1179,12 @@ private fun PlayerOverlay(
     if (tvOpen) {
         AlertDialog(
             onDismissRequest = { tvOpen = false },
-            title = { Text("Enviar a TV") },
+            title = { Text(stringResource(R.string.cast_send_to_tv)) },
             text = {
                 if (discovering) {
-                    Text("Buscando TVs en la red…")
+                    Text(stringResource(R.string.cast_searching))
                 } else if (castRoutes.isEmpty() && dlnaDevices.value.isEmpty()) {
-                    Text("No se encontró ninguna TV. Comprueba que esté encendida y en la misma red.")
+                    Text(stringResource(R.string.cast_none_found))
                 } else {
                     Column {
                         if (castRoutes.isNotEmpty()) {
@@ -830,11 +1228,11 @@ private fun PlayerOverlay(
                         castRoutes.clear()
                         dlnaDevices.value = emptyList()
                         scope.launch { discoverTargets() }
-                    }) { Text("Buscar de nuevo") }
+                    }) { Text(stringResource(R.string.cast_search_again)) }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { tvOpen = false }) { Text("Cerrar") }
+                TextButton(onClick = { tvOpen = false }) { Text(stringResource(R.string.action_close)) }
             },
         )
     }
@@ -854,14 +1252,14 @@ private fun PlayerOverlay(
                     modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("Enviando a ${dev.friendlyName}", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.cast_sending_to, dev.friendlyName), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(12.dp))
                     TextButton(onClick = {
                         scope.launch {
                             DlnaController(okhttp3.OkHttpClient()).stop(dev)
                             dlnaTarget = null
                         }
-                    }) { Text("Detener") }
+                    }) { Text(stringResource(R.string.cast_stop)) }
                 }
             }
         }
@@ -888,8 +1286,8 @@ private fun NowNextCard(
         // The same veil the control pill uses: two containers of the overlay
         // that do not look like each other read as a mistake.
         color = OVERLAY_PANEL_COLOR,
-        shape = RoundedCornerShape(24.dp),
-        modifier = modifier.border(1.dp, OVERLAY_PANEL_BORDER, RoundedCornerShape(24.dp)),
+        shape = OVERLAY_PANEL_SHAPE,
+        modifier = modifier.border(1.dp, OVERLAY_PANEL_BORDER, OVERLAY_PANEL_SHAPE),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -917,6 +1315,7 @@ private fun NowNextCard(
                 LinearProgressIndicator(
                     progress = { now.progressAt(System.currentTimeMillis()) },
                     color = extra.live,
+                    trackColor = Color.White.copy(alpha = 0.2f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp),
@@ -955,18 +1354,49 @@ private fun PlayerControls(
     onChannels: () -> Unit,
     onAspectRatio: () -> Unit,
     onInfo: () -> Unit,
+    audioTracks: List<com.iptvplayer.core.player.TrackChoice>,
+    textTracks: List<com.iptvplayer.core.player.TrackChoice>,
+    onSelectAudio: (com.iptvplayer.core.player.TrackChoice) -> Unit,
+    onSelectText: (com.iptvplayer.core.player.TrackChoice?) -> Unit,
+    onAddSubtitle: () -> Unit,
+    speed: Float,
+    sleepMinutes: Int?,
+    onSpeed: (Float) -> Unit,
+    onSleep: (Int?) -> Unit,
+    audioDelayMs: Int,
+    hardwareDecoding: Boolean,
+    onAudioDelay: (Int) -> Unit,
+    onHardwareDecoding: (Boolean) -> Unit,
+    videoSharpening: Boolean,
+    onVideoSharpening: (Boolean) -> Unit,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    var tracksOpen by remember { mutableStateOf(false) }
+    var optionsOpen by remember { mutableStateOf(false) }
+    var focusedLabel by remember { mutableStateOf<String?>(null) }
+    // A TV viewer cannot hover: the focused control names itself under the pill.
+    val labelFor: (String) -> Modifier = { text ->
+        Modifier.onFocusChanged { state ->
+            when {
+                state.isFocused -> focusedLabel = text
+                focusedLabel == text -> focusedLabel = null
+            }
+        }
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         // A single-item queue has nothing to skip to: the buttons would be dead.
         if (canZap) {
             IconButton(
                 onClick = onPrevious,
-                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_previous_channel))),
             ) {
                 Icon(
                     imageVector = Icons.Filled.SkipPrevious,
@@ -978,7 +1408,7 @@ private fun PlayerControls(
             onClick = onPlayPause,
             modifier = Modifier
                 .size(56.dp)
-                .tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary)
+                .tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_play)))
                 // The requester needs its own focus target: `composed`
                 // (inside tvFocusable) breaks the chain lookup, and the
                 // request is then silently dropped.
@@ -995,7 +1425,7 @@ private fun PlayerControls(
         if (canZap) {
             IconButton(
                 onClick = onNext,
-                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_next_channel))),
             ) {
                 Icon(
                     imageVector = Icons.Filled.SkipNext,
@@ -1003,11 +1433,20 @@ private fun PlayerControls(
                 )
             }
         }
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(8.dp))
+        // Transport and actions are different jobs: a hairline keeps them
+        // apart without adding another container.
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(28.dp)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f)),
+        )
+        Spacer(Modifier.width(8.dp))
         if (canPick) {
             IconButton(
                 onClick = onChannels,
-                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_channel_list))),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.LiveTv,
@@ -1017,7 +1456,7 @@ private fun PlayerControls(
         }
         IconButton(
             onClick = onRecord,
-            modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
+            modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_record))),
         ) {
             Icon(
                 imageVector = if (isRecording) Icons.Filled.Stop else Icons.Filled.FiberManualRecord,
@@ -1027,22 +1466,220 @@ private fun PlayerControls(
                 tint = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
         }
-        IconButton(
-            onClick = onAspectRatio,
-            modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.AspectRatio,
-                contentDescription = stringResource(R.string.player_aspect_ratio, aspectRatioLabel),
-            )
+        // The stream's own tracks, not a guess: the list is what the decoder
+        // negotiated.
+        run {
+            Box {
+                IconButton(
+                    onClick = { tracksOpen = true },
+                    modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_tracks))),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Subtitles,
+                        contentDescription = stringResource(R.string.player_tracks),
+                    )
+                }
+                DropdownMenu(expanded = tracksOpen, onDismissRequest = { tracksOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.player_add_subtitle)) },
+                        onClick = {
+                            tracksOpen = false
+                            onAddSubtitle()
+                        },
+                    )
+                    if (audioTracks.size > 1) {
+                        Text(
+                            text = stringResource(R.string.player_audio_tracks),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                        audioTracks.forEach { track ->
+                            DropdownMenuItem(
+                                text = { Text(track.display) },
+                                onClick = {
+                                    tracksOpen = false
+                                    onSelectAudio(track)
+                                },
+                            )
+                        }
+                    }
+                    if (textTracks.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.player_subtitles),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.player_subtitles_off)) },
+                            onClick = {
+                                tracksOpen = false
+                                onSelectText(null)
+                            },
+                        )
+                        textTracks.forEach { track ->
+                            DropdownMenuItem(
+                                text = { Text(track.display) },
+                                onClick = {
+                                    tracksOpen = false
+                                    onSelectText(track)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
         }
-        IconButton(
-            onClick = onInfo,
-            modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Info,
-                contentDescription = stringResource(R.string.player_info),
+        Box {
+            IconButton(
+                onClick = { optionsOpen = true },
+                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_speed))),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Speed,
+                    contentDescription = stringResource(R.string.player_speed),
+                )
+            }
+            DropdownMenu(expanded = optionsOpen, onDismissRequest = { optionsOpen = false }) {
+                Text(
+                    text = stringResource(R.string.player_speed),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                SPEEDS.forEach { value ->
+                    DropdownMenuItem(
+                        text = { Text((if (value == speed) "• " else "") + "${value}×") },
+                        onClick = {
+                            optionsOpen = false
+                            onSpeed(value)
+                        },
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.player_sleep_timer),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                DropdownMenuItem(
+                    text = { Text((if (sleepMinutes == null) "• " else "") + stringResource(R.string.player_sleep_off)) },
+                    onClick = {
+                        optionsOpen = false
+                        onSleep(null)
+                    },
+                )
+                SLEEP_MINUTES.forEach { minutes ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                (if (minutes == sleepMinutes) "• " else "") +
+                                    stringResource(R.string.player_sleep_minutes, minutes),
+                            )
+                        },
+                        onClick = {
+                            optionsOpen = false
+                            onSleep(minutes)
+                        },
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.player_audio_delay),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                AUDIO_DELAYS.forEach { ms ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                (if (ms == audioDelayMs) "• " else "") +
+                                    if (ms == 0) stringResource(R.string.settings_audio_delay_off) else "$ms ms",
+                            )
+                        },
+                        onClick = {
+                            optionsOpen = false
+                            onAudioDelay(ms)
+                        },
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.player_decoder),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            (if (hardwareDecoding) "• " else "") +
+                                stringResource(R.string.player_decoder_hardware),
+                        )
+                    },
+                    onClick = {
+                        optionsOpen = false
+                        onHardwareDecoding(true)
+                    },
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            (if (!hardwareDecoding) "• " else "") +
+                                stringResource(R.string.player_decoder_software),
+                        )
+                    },
+                    onClick = {
+                        optionsOpen = false
+                        onHardwareDecoding(false)
+                    },
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            (if (videoSharpening) "• " else "") +
+                                stringResource(R.string.player_sharpening),
+                        )
+                    },
+                    onClick = {
+                        optionsOpen = false
+                        onVideoSharpening(!videoSharpening)
+                    },
+                )
+            }
+        }
+        // On a phone these live in the header's overflow menu.
+        if (!compact) {
+            IconButton(
+                onClick = onAspectRatio,
+                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_aspect_ratio_short))),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AspectRatio,
+                    contentDescription = stringResource(R.string.player_aspect_ratio, aspectRatioLabel),
+                )
+            }
+            IconButton(
+                onClick = onInfo,
+                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_info))),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = stringResource(R.string.player_info),
+                )
+            }
+        }
+        }
+        focusedLabel?.let { label ->
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                // Fixed height: the pill must not jump when the label appears.
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .height(16.dp),
             )
         }
     }
@@ -1056,9 +1693,11 @@ private fun PlayerControls(
 private fun InfoPanel(
     info: StreamInfo,
     isLive: Boolean,
+    decoderName: String?,
+    droppedFrames: Int,
     onDismiss: () -> Unit,
 ) {
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.72f))
@@ -1071,10 +1710,14 @@ private fun InfoPanel(
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .padding(24.dp)
+                // Never taller than the screen: the rest scrolls.
+                .heightIn(max = maxHeight * 0.8f)
                 .clickable(enabled = false) {},
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier
+                    .padding(24.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
@@ -1117,6 +1760,18 @@ private fun InfoPanel(
                 InfoRow(
                     label = stringResource(R.string.player_info_container),
                     value = info.container ?: unknown,
+                )
+                InfoRow(
+                    label = stringResource(R.string.player_info_decoder),
+                    value = decoderName ?: unknown,
+                )
+                InfoRow(
+                    label = stringResource(R.string.player_info_dropped),
+                    value = droppedFrames.toString(),
+                )
+                InfoRow(
+                    label = stringResource(R.string.player_info_hdr),
+                    value = info.hdr ?: com.iptvplayer.core.player.HdrFormat.SDR,
                 )
                 val refreshRate = rememberDisplayRefreshRate()
                 InfoRow(
@@ -1211,6 +1866,7 @@ private fun channelLabel(channels: Int): String = when (channels) {
 @Composable
 private fun PlayerErrorOverlay(
     message: String,
+    hint: String?,
     onRetry: () -> Unit,
     onNextSource: () -> Unit,
     onBack: () -> Unit,
@@ -1243,6 +1899,14 @@ private fun PlayerErrorOverlay(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
                 )
+                if (hint != null) {
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
                 Row(
                     modifier = Modifier.padding(top = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1332,7 +1996,7 @@ private fun ChannelOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = title,
+                        text = stringResource(R.string.player_picker_count, title, entries.size),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
@@ -1414,6 +2078,149 @@ private fun PickerRow(
                 )
             }
         }
+        if (highlighted) {
+            Text(
+                text = stringResource(R.string.player_now),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        entry.number?.let { number ->
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(6.dp),
+            ) {
+                Text(
+                    text = number.toString(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+/** The digits typed on the remote, big enough to read from a sofa. */
+@Composable
+private fun ChannelNumberOsd(number: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = OVERLAY_PANEL_COLOR,
+        shape = OVERLAY_PANEL_SHAPE,
+        modifier = modifier.border(1.dp, OVERLAY_PANEL_BORDER, OVERLAY_PANEL_SHAPE),
+    ) {
+        Text(
+            text = number,
+            style = MaterialTheme.typography.displaySmall,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 28.dp, vertical = 10.dp),
+        )
+    }
+}
+
+/** The digit a key press represents, from the main or the numeric keypad. */
+private fun digitOf(event: KeyEvent): Int? {
+    val code = event.nativeKeyEvent.keyCode
+    return when (code) {
+        in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9 ->
+            code - android.view.KeyEvent.KEYCODE_0
+
+        in android.view.KeyEvent.KEYCODE_NUMPAD_0..android.view.KeyEvent.KEYCODE_NUMPAD_9 ->
+            code - android.view.KeyEvent.KEYCODE_NUMPAD_0
+
+        else -> null
+    }
+}
+
+/** The brief channel banner a television shows after a zap. */
+@Composable
+private fun ZapOsd(stream: Stream?, now: EpgProgram?, modifier: Modifier = Modifier) {
+    if (stream == null) return
+    Surface(
+        color = OVERLAY_PANEL_COLOR,
+        shape = OVERLAY_PANEL_SHAPE,
+        modifier = modifier.border(1.dp, OVERLAY_PANEL_BORDER, OVERLAY_PANEL_SHAPE),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            ChannelLogo(
+                url = stream.effectiveLogoUrl,
+                contentDescription = null,
+                size = 40.dp,
+                name = stream.displayName,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    stream.channelNumber?.let { number ->
+                        Surface(
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(6.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.player_channel_number, number),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = stream.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                now?.let { programme ->
+                    Text(
+                        text = "${programme.title}  ·  ${TimeFormat.range(programme.startUtc, programme.endUtc)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Feedback for a drag gesture: the seek target inside the buffer, or the new
+ * volume. It disappears as soon as the finger lifts.
+ */
+@Composable
+private fun GestureHud(
+    seekPreview: Long?,
+    volumePreview: Float?,
+    bufferedPosition: Long,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = OVERLAY_PANEL_COLOR,
+        shape = OVERLAY_PANEL_SHAPE,
+        modifier = modifier.border(1.dp, OVERLAY_PANEL_BORDER, OVERLAY_PANEL_SHAPE),
+    ) {
+        val text = when {
+            seekPreview != null -> "${TimeFormat.clock(seekPreview)} / ${TimeFormat.clock(bufferedPosition)}"
+            volumePreview != null -> stringResource(
+                R.string.player_volume_percent,
+                (volumePreview * 100).roundToInt(),
+            )
+            else -> ""
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+        )
     }
 }
 
@@ -1457,6 +2264,8 @@ private data class PickerEntry(
     val title: String,
     val subtitle: String?,
     val logoUrl: String?,
+    /** Channel number, shown as a trailing badge. */
+    val number: Int? = null,
 )
 
 private fun com.iptvplayer.core.player.AspectRatioMode.labelRes(): Int = when (this) {
@@ -1474,8 +2283,30 @@ private fun com.iptvplayer.core.player.AspectRatioMode.labelRes(): Int = when (t
 private val OVERLAY_PANEL_COLOR = Color.Black.copy(alpha = 0.55f)
 private val OVERLAY_PANEL_BORDER = Color.White.copy(alpha = 0.16f)
 
+/** One radius for every floating panel of the overlay. */
+private val OVERLAY_PANEL_SHAPE = RoundedCornerShape(20.dp)
+
 /** The width of the seek bar, the measure that reads well from a sofa. */
 private val TIMESHIFT_WIDTH = 520.dp
+
+/** How far from the edge counts as "watching behind the live signal". */
+private const val LIVE_EDGE_MS = 10_000L
+
+/** How many milliseconds of playback one dp of a horizontal swipe seeks. */
+private const val SEEK_MS_PER_DP = 200f
+
+/** How long the zap banner stays on screen. */
+private const val ZAP_OSD_MS = 2_500L
+
+/** How long typed digits wait before resolving to a channel. */
+private const val CHANNEL_NUMBER_TIMEOUT_MS = 1_500L
+
+/** How far one arrow press seeks when the arrows are set to Seek. */
+private const val SEEK_STEP_MS = 30_000L
+
+private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+private val SLEEP_MINUTES = listOf(15, 30, 45, 60, 90)
+private val AUDIO_DELAYS = listOf(0, 200, 500, 1000)
 
 private const val CONTROLS_TIMEOUT_MS = 4_500L
 

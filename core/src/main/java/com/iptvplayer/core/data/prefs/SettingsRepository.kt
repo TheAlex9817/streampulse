@@ -4,10 +4,15 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.iptvplayer.core.common.enumOrDefault
+import com.iptvplayer.core.common.RecordingStorage
+import com.iptvplayer.core.common.ScreenBrightness
+import com.iptvplayer.core.common.SubtitleColor
+import com.iptvplayer.core.common.SubtitleEdge
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -40,7 +45,26 @@ class SettingsRepository @Inject constructor(
             parentalPin = prefs[KEY_PARENTAL_PIN]?.takeIf { it.isNotBlank() },
             multiviewLayout = prefs[KEY_MULTIVIEW_LAYOUT] ?: "2x2",
             multiviewChannels = prefs[KEY_MULTIVIEW_CHANNELS].orEmpty(),
+            subtitlesEnabled = prefs[KEY_SUBTITLES] ?: false,
+            subtitleTextScale = (prefs[KEY_SUBTITLE_SCALE] ?: 1f).coerceIn(0.6f, 1.6f),
+            subtitleColor = enumOrDefault(prefs[KEY_SUBTITLE_COLOR], SubtitleColor.White),
+            subtitleEdge = enumOrDefault(prefs[KEY_SUBTITLE_EDGE], SubtitleEdge.Outline),
+            screenBrightness = enumOrDefault(prefs[KEY_SCREEN_BRIGHTNESS], ScreenBrightness.System),
+            nightMode = prefs[KEY_NIGHT_MODE] ?: false,
+            guideTextScale = prefs[KEY_GUIDE_TEXT_SCALE] ?: 1f,
+            lockSettings = prefs[KEY_LOCK_SETTINGS] ?: false,
+            resumeLastChannel = prefs[KEY_RESUME_LAST] ?: false,
+            lastChannelId = prefs[KEY_LAST_CHANNEL]?.takeIf { it > 0 },
+            audioDelayMs = (prefs[KEY_AUDIO_DELAY] ?: 0).coerceIn(0, 2000),
+            backgroundAudio = prefs[KEY_BACKGROUND_AUDIO] ?: false,
+            arrowAction = enumOrDefault(prefs[KEY_ARROW_ACTION], ArrowAction.Zap),
+            playbackEngine = enumOrDefault(prefs[KEY_PLAYBACK_ENGINE], PlaybackEngine.Media3),
+            tunneledPlayback = prefs[KEY_TUNNELED] ?: false,
+            forceDisplayMode = prefs[KEY_FORCE_DISPLAY_MODE] ?: false,
+            videoSharpening = prefs[KEY_SHARPENING] ?: false,
+            liveTargetOffsetMs = (prefs[KEY_LIVE_OFFSET] ?: 0).coerceIn(0, 60_000),
             floatingSdCap = prefs[KEY_FLOATING_SD_CAP] ?: false,
+            recordingStorage = enumOrDefault(prefs[KEY_RECORDING_STORAGE], RecordingStorage.INTERNAL),
         )
     }
 
@@ -84,7 +108,45 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setMultiviewChannels(ids: String) = put(KEY_MULTIVIEW_CHANNELS, ids)
 
+    suspend fun setSubtitlesEnabled(value: Boolean) = put(KEY_SUBTITLES, value)
+
+    suspend fun setSubtitleTextScale(value: Float) = put(KEY_SUBTITLE_SCALE, value.coerceIn(0.6f, 1.6f))
+
+    suspend fun setSubtitleColor(value: SubtitleColor) = put(KEY_SUBTITLE_COLOR, value.name)
+
+    suspend fun setSubtitleEdge(value: SubtitleEdge) = put(KEY_SUBTITLE_EDGE, value.name)
+
+    suspend fun setScreenBrightness(value: ScreenBrightness) = put(KEY_SCREEN_BRIGHTNESS, value.name)
+
+    suspend fun setNightMode(value: Boolean) = put(KEY_NIGHT_MODE, value)
+
+    suspend fun setGuideTextScale(value: Float) = put(KEY_GUIDE_TEXT_SCALE, value.coerceIn(1f, 1.5f))
+
+    suspend fun setLockSettings(value: Boolean) = put(KEY_LOCK_SETTINGS, value)
+
+    suspend fun setResumeLastChannel(value: Boolean) = put(KEY_RESUME_LAST, value)
+
+    suspend fun setLastChannel(id: Long?) = put(KEY_LAST_CHANNEL, id ?: 0L)
+
+    suspend fun setAudioDelay(ms: Int) = put(KEY_AUDIO_DELAY, ms.coerceIn(0, 2000))
+
+    suspend fun setBackgroundAudio(value: Boolean) = put(KEY_BACKGROUND_AUDIO, value)
+
+    suspend fun setArrowAction(value: ArrowAction) = put(KEY_ARROW_ACTION, value.name)
+
+    suspend fun setPlaybackEngine(value: PlaybackEngine) = put(KEY_PLAYBACK_ENGINE, value.name)
+
+    suspend fun setTunneledPlayback(value: Boolean) = put(KEY_TUNNELED, value)
+
+    suspend fun setForceDisplayMode(value: Boolean) = put(KEY_FORCE_DISPLAY_MODE, value)
+
+    suspend fun setVideoSharpening(value: Boolean) = put(KEY_SHARPENING, value)
+
+    suspend fun setLiveTargetOffset(ms: Int) = put(KEY_LIVE_OFFSET, ms.coerceIn(0, 60_000))
+
     suspend fun setFloatingSdCap(value: Boolean) = put(KEY_FLOATING_SD_CAP, value)
+
+    suspend fun setRecordingStorage(value: RecordingStorage) = put(KEY_RECORDING_STORAGE, value.name)
 
     private suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         dataStore.edit { it[key] = value }
@@ -117,6 +179,25 @@ class SettingsRepository @Inject constructor(
         private val KEY_PARENTAL_PIN = stringPreferencesKey("parental_pin")
         private val KEY_MULTIVIEW_LAYOUT = stringPreferencesKey("multiview_layout")
         private val KEY_MULTIVIEW_CHANNELS = stringPreferencesKey("multiview_channels")
+        private val KEY_SUBTITLES = booleanPreferencesKey("subtitles_enabled")
+        private val KEY_SUBTITLE_SCALE = floatPreferencesKey("subtitle_text_scale")
+        private val KEY_SUBTITLE_COLOR = stringPreferencesKey("subtitle_color")
+        private val KEY_SUBTITLE_EDGE = stringPreferencesKey("subtitle_edge")
+        private val KEY_SCREEN_BRIGHTNESS = stringPreferencesKey("screen_brightness")
+        private val KEY_NIGHT_MODE = booleanPreferencesKey("night_mode")
+        private val KEY_GUIDE_TEXT_SCALE = floatPreferencesKey("guide_text_scale")
+        private val KEY_LOCK_SETTINGS = booleanPreferencesKey("lock_settings")
+        private val KEY_RESUME_LAST = booleanPreferencesKey("resume_last_channel")
+        private val KEY_LAST_CHANNEL = longPreferencesKey("last_channel_id")
+        private val KEY_AUDIO_DELAY = intPreferencesKey("audio_delay_ms")
+        private val KEY_BACKGROUND_AUDIO = booleanPreferencesKey("background_audio")
+        private val KEY_ARROW_ACTION = stringPreferencesKey("arrow_action")
+        private val KEY_PLAYBACK_ENGINE = stringPreferencesKey("playback_engine")
+        private val KEY_TUNNELED = booleanPreferencesKey("tunneled_playback")
+        private val KEY_FORCE_DISPLAY_MODE = booleanPreferencesKey("force_display_mode")
+        private val KEY_SHARPENING = booleanPreferencesKey("video_sharpening")
+        private val KEY_LIVE_OFFSET = intPreferencesKey("live_target_offset_ms")
         private val KEY_FLOATING_SD_CAP = booleanPreferencesKey("floating_sd_cap")
+        private val KEY_RECORDING_STORAGE = stringPreferencesKey("recording_storage")
     }
 }

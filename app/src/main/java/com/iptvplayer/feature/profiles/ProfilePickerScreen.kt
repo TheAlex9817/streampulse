@@ -56,6 +56,7 @@ fun ProfilePickerScreen(
             items(profiles, key = { it.id }) { profile ->
                 ProfileRow(
                     profile = profile,
+                    onUse = { viewModel.setActive(profile.id) },
                     onSetDefault = { viewModel.setDefault(profile.id) },
                     onSetPin = { editingPin = profile },
                     onDelete = { viewModel.delete(profile.id) },
@@ -100,6 +101,7 @@ fun ProfilePickerScreen(
 @Composable
 private fun ProfileRow(
     profile: Profile,
+    onUse: () -> Unit,
     onSetDefault: () -> Unit,
     onSetPin: () -> Unit,
     onDelete: () -> Unit,
@@ -130,6 +132,9 @@ private fun ProfileRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        TextButton(onClick = onUse) {
+            Text(stringResource(R.string.profiles_use))
         }
         TextButton(onClick = onSetDefault) {
             Text(stringResource(R.string.profiles_set_default))

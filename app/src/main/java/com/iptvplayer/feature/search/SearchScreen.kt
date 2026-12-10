@@ -240,7 +240,7 @@ private fun StreamResult(
                 .background(MaterialTheme.colorScheme.surfaceContainerLow),
             contentAlignment = Alignment.Center,
         ) {
-            if (stream.logoUrl.isNullOrBlank()) {
+            if (stream.effectiveLogoUrl.isNullOrBlank()) {
                 Icon(
                     imageVector = placeholderIcon,
                     contentDescription = null,
@@ -249,7 +249,7 @@ private fun StreamResult(
                 )
             } else {
                 AsyncImage(
-                    model = stream.logoUrl,
+                    model = stream.effectiveLogoUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

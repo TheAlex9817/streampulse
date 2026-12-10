@@ -92,6 +92,18 @@ object XtreamUrls {
         "${endpoint.baseUrl}/series/${encode(endpoint.username)}/${encode(endpoint.password)}" +
             "/$episodeId.$extension"
 
+    /**
+     * Best-effort Xtream timeshift template for the provider archive.
+     *
+     * Panels agree on `/timeshift/{user}/{pass}/{duration}/{start}/{id}.{ext}`
+     * with the start written as `yyyy-MM-dd:HH-mm`, but not all of them do.
+     * When a panel differs the catch-up action fails to play; the live channel
+     * is untouched.
+     */
+    fun catchupTemplate(endpoint: XtreamEndpoint, streamId: String, extension: String = "ts"): String =
+        "${endpoint.baseUrl}/timeshift/${encode(endpoint.username)}/${encode(endpoint.password)}" +
+            "/{durmin}/{start:yyyy-MM-dd:HH-mm}/$streamId.$extension"
+
     fun xmltvUrl(endpoint: XtreamEndpoint): String =
         "${endpoint.baseUrl}/$XMLTV_API?username=${encode(endpoint.username)}" +
             "&password=${encode(endpoint.password)}"

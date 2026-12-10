@@ -20,8 +20,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -30,7 +33,23 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
+import com.iptvplayer.core.ui.theme.LocalIsTv
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +64,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.launch
@@ -52,13 +72,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iptvplayer.BuildConfig
 import com.iptvplayer.core.R
 import com.iptvplayer.core.common.TimeFormat
+import com.iptvplayer.core.common.RecordingStorage
+import com.iptvplayer.core.data.model.RecordingStatus
 import com.iptvplayer.core.data.model.Reminder
 import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.ThemeMode
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.WindowWidth
 import com.iptvplayer.core.ui.components.appChipColors
+import com.iptvplayer.core.ui.QrImage
 import com.iptvplayer.core.ui.modifier.readableWidth
+import com.iptvplayer.core.ui.modifier.focusHighlight
 
 @Composable
 fun SettingsScreen(
@@ -68,13 +92,69 @@ fun SettingsScreen(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
-
     val scope = rememberCoroutineScope()
+    val settingsUnlocked by viewModel.settingsUnlocked.collectAsStateWithLifecycle()
+    var settingsPinWrong by remember { mutableStateOf(false) }
+    val requiresPin = !settings.parentalPin.isNullOrBlank() && settings.lockSettings && !settingsUnlocked
+    if (requiresPin) {
+        // An inline lock, not a dialog: a dialog that refuses to dismiss also
+        // swallows Back, and a parent without the PIN could not leave Settings.
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = stringResource(R.string.settings_lock_settings),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.settings_lock_settings_summary),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            var lockedPin by remember { mutableStateOf("") }
+            OutlinedTextField(
+                value = lockedPin,
+                onValueChange = { value ->
+                    if (value.length <= 8 && value.all { it.isDigit() }) lockedPin = value
+                },
+                singleLine = true,
+                isError = settingsPinWrong,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                modifier = Modifier.padding(top = 16.dp),
+            )
+            if (settingsPinWrong) {
+                Text(
+                    text = stringResource(R.string.parental_wrong_pin),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Button(
+                onClick = {
+                    scope.launch {
+                        settingsPinWrong = !viewModel.unlockSettings(lockedPin)
+                    }
+                },
+                modifier = Modifier.padding(top = 12.dp),
+            ) {
+                Text(stringResource(R.string.parental_unlock))
+            }
+        }
+        return
+    }
+
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
                 runCatching {
-                    val json = viewModel.exportBackup()
+                    val json = viewModel.exportBackupEncrypted()
                     context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
                 }
             }
@@ -85,10 +165,13 @@ fun SettingsScreen(
             scope.launch {
                 runCatching {
                     val json = context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return@launch
-                    viewModel.importBackup(json)
+                    viewModel.importBackupMaybeEncrypted(json)
                 }
             }
         }
+    }
+    val logoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importLogoPack(uri)
     }
     val reminderPermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -144,6 +227,12 @@ fun SettingsScreen(
             }) {
                 Text(stringResource(R.string.action_save))
             }
+            SwitchRow(
+                title = stringResource(R.string.settings_lock_settings),
+                summary = stringResource(R.string.settings_lock_settings_summary),
+                checked = settings.lockSettings,
+                onCheckedChange = viewModel::setLockSettings,
+            )
         }
 
         SettingsSection(stringResource(R.string.settings_appearance)) {
@@ -157,6 +246,33 @@ fun SettingsScreen(
                 selected = settings.themeMode,
                 onSelect = viewModel::setThemeMode,
             )
+            SwitchRow(
+                title = stringResource(R.string.settings_night_mode),
+                summary = stringResource(R.string.settings_night_mode_summary),
+                checked = settings.nightMode,
+                onCheckedChange = viewModel::setNightMode,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_guide_text),
+                options = listOf(
+                    1f to stringResource(R.string.settings_guide_text_normal),
+                    1.25f to stringResource(R.string.settings_guide_text_large),
+                    1.5f to stringResource(R.string.settings_guide_text_huge),
+                ),
+                selected = settings.guideTextScale,
+                onSelect = viewModel::setGuideTextScale,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_brightness),
+                options = listOf(
+                    com.iptvplayer.core.common.ScreenBrightness.System to stringResource(R.string.settings_brightness_system),
+                    com.iptvplayer.core.common.ScreenBrightness.Low to stringResource(R.string.settings_brightness_low),
+                    com.iptvplayer.core.common.ScreenBrightness.Medium to stringResource(R.string.settings_brightness_medium),
+                    com.iptvplayer.core.common.ScreenBrightness.High to stringResource(R.string.settings_brightness_high),
+                ),
+                selected = settings.screenBrightness,
+                onSelect = viewModel::setScreenBrightness,
+            )
         }
 
         SettingsSection(stringResource(R.string.settings_playback)) {
@@ -165,6 +281,12 @@ fun SettingsScreen(
                 summary = stringResource(R.string.settings_hardware_decoding_summary),
                 checked = settings.useHardwareDecoding,
                 onCheckedChange = viewModel::setHardwareDecoding,
+            )
+            SwitchRow(
+                title = stringResource(R.string.settings_tunneled),
+                summary = stringResource(R.string.settings_tunneled_summary),
+                checked = settings.tunneledPlayback,
+                onCheckedChange = viewModel::setTunneledPlayback,
             )
             SwitchRow(
                 title = stringResource(R.string.settings_low_latency),
@@ -183,6 +305,121 @@ fun SettingsScreen(
                 summary = stringResource(R.string.settings_match_frame_rate_summary),
                 checked = settings.matchDisplayFrameRate,
                 onCheckedChange = viewModel::setMatchDisplayFrameRate,
+            )
+            SwitchRow(
+                title = stringResource(R.string.settings_force_display_mode),
+                summary = stringResource(R.string.settings_force_display_mode_summary),
+                checked = settings.forceDisplayMode,
+                onCheckedChange = viewModel::setForceDisplayMode,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_subtitle_size),
+                options = listOf(
+                    0.8f to stringResource(R.string.settings_subtitle_size_small),
+                    1f to stringResource(R.string.settings_subtitle_size_normal),
+                    1.3f to stringResource(R.string.settings_subtitle_size_large),
+                ),
+                selected = settings.subtitleTextScale,
+                onSelect = viewModel::setSubtitleTextScale,
+            )
+            SwitchRow(
+                title = stringResource(R.string.settings_subtitles),
+                summary = stringResource(R.string.settings_subtitles_summary),
+                checked = settings.subtitlesEnabled,
+                onCheckedChange = viewModel::setSubtitlesEnabled,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_subtitle_color),
+                options = listOf(
+                    com.iptvplayer.core.common.SubtitleColor.White to stringResource(R.string.settings_subtitle_color_white),
+                    com.iptvplayer.core.common.SubtitleColor.Yellow to stringResource(R.string.settings_subtitle_color_yellow),
+                    com.iptvplayer.core.common.SubtitleColor.Cyan to stringResource(R.string.settings_subtitle_color_cyan),
+                    com.iptvplayer.core.common.SubtitleColor.Green to stringResource(R.string.settings_subtitle_color_green),
+                ),
+                selected = settings.subtitleColor,
+                onSelect = viewModel::setSubtitleColor,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_subtitle_edge),
+                options = listOf(
+                    com.iptvplayer.core.common.SubtitleEdge.Outline to stringResource(R.string.settings_subtitle_edge_outline),
+                    com.iptvplayer.core.common.SubtitleEdge.Shadow to stringResource(R.string.settings_subtitle_edge_shadow),
+                    com.iptvplayer.core.common.SubtitleEdge.None to stringResource(R.string.settings_subtitle_edge_none),
+                ),
+                selected = settings.subtitleEdge,
+                onSelect = viewModel::setSubtitleEdge,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_audio_delay),
+                summary = stringResource(R.string.settings_audio_delay_summary),
+                options = listOf(
+                    0 to stringResource(R.string.settings_audio_delay_off),
+                    200 to "200 ms",
+                    500 to "500 ms",
+                    1000 to "1 s",
+                ),
+                selected = settings.audioDelayMs,
+                onSelect = viewModel::setAudioDelay,
+            )
+            SwitchRow(
+                title = stringResource(R.string.settings_resume_last_channel),
+                summary = stringResource(R.string.settings_resume_last_channel_summary),
+                checked = settings.resumeLastChannel,
+                onCheckedChange = viewModel::setResumeLastChannel,
+            )
+            SwitchRow(
+                title = stringResource(R.string.settings_background_audio),
+                summary = stringResource(R.string.settings_background_audio_summary),
+                checked = settings.backgroundAudio,
+                onCheckedChange = viewModel::setBackgroundAudio,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_arrow_action),
+                options = listOf(
+                    com.iptvplayer.core.data.prefs.ArrowAction.Zap to stringResource(R.string.settings_arrow_zap),
+                    com.iptvplayer.core.data.prefs.ArrowAction.Seek to stringResource(R.string.settings_arrow_seek),
+                ),
+                selected = settings.arrowAction,
+                onSelect = viewModel::setArrowAction,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_playback_engine),
+                summary = stringResource(R.string.settings_playback_engine_summary),
+                options = listOf(
+                    com.iptvplayer.core.data.prefs.PlaybackEngine.Media3 to stringResource(R.string.settings_engine_media3),
+                    com.iptvplayer.core.data.prefs.PlaybackEngine.Mpv to stringResource(R.string.settings_engine_mpv),
+                    com.iptvplayer.core.data.prefs.PlaybackEngine.External to stringResource(R.string.settings_engine_external),
+                ),
+                selected = settings.playbackEngine,
+                onSelect = viewModel::setPlaybackEngine,
+            )
+            SwitchRow(
+                title = stringResource(R.string.settings_sharpening),
+                summary = stringResource(R.string.settings_sharpening_summary),
+                checked = settings.videoSharpening,
+                onCheckedChange = viewModel::setVideoSharpening,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_live_offset),
+                summary = stringResource(R.string.settings_live_offset_summary),
+                options = listOf(
+                    0 to stringResource(R.string.settings_live_offset_auto),
+                    6000 to "6 s",
+                    12000 to "12 s",
+                    24000 to "24 s",
+                ),
+                selected = settings.liveTargetOffsetMs,
+                onSelect = viewModel::setLiveTargetOffset,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_recording_storage),
+                summary = stringResource(R.string.settings_recording_storage_summary),
+                options = listOf(
+                    RecordingStorage.INTERNAL to stringResource(R.string.settings_recording_storage_internal),
+                    RecordingStorage.EXTERNAL to stringResource(R.string.settings_recording_storage_external),
+                ),
+                selected = settings.recordingStorage,
+                onSelect = viewModel::setRecordingStorage,
             )
             val bufferValue = displayedBufferSeconds(bufferSeconds, settings.bufferSizeMs)
             SliderRow(
@@ -334,6 +571,47 @@ fun SettingsScreen(
         }
 
         SettingsSection(stringResource(R.string.settings_recordings)) {
+            val scheduled by viewModel.scheduledRecordings.collectAsStateWithLifecycle()
+            if (scheduled.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_scheduled_recordings),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    scheduled.forEach { item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${item.channelName} · ${TimeFormat.range(item.startUtc, item.endUtc)} · " +
+                                        recordingStatusLabel(item.status),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (
+                                item.status == RecordingStatus.PENDING ||
+                                item.status == RecordingStatus.RECORDING
+                            ) {
+                                TextButton(onClick = { viewModel.cancelScheduledRecording(item.id) }) {
+                                    Text(stringResource(R.string.recording_cancel))
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             val recordings by viewModel.recordings.collectAsStateWithLifecycle()
             if (recordings.isEmpty()) {
                 Text(
@@ -371,7 +649,68 @@ fun SettingsScreen(
             }
         }
 
+        SettingsSection(stringResource(R.string.settings_channels)) {
+            val folded by viewModel.folded.collectAsStateWithLifecycle()
+            var editorOpen by remember { mutableStateOf(false) }
+            val editorUrl by viewModel.channelEditorUrl.collectAsStateWithLifecycle()
+            TextButton(onClick = {
+                editorOpen = true
+                viewModel.startChannelEditor()
+            }) {
+                Text(stringResource(R.string.settings_channel_editor))
+            }
+            if (editorOpen) {
+                // Leaving the screen must not leave a server listening: the
+                // dialog owns it, so its disposal stops it.
+                DisposableEffect(Unit) { onDispose { viewModel.stopChannelEditor() } }
+                ChannelEditorDialog(
+                    url = editorUrl,
+                    onDismiss = {
+                        viewModel.stopChannelEditor()
+                        editorOpen = false
+                    },
+                )
+            }
+            val logoResult by viewModel.logoResult.collectAsStateWithLifecycle()
+            TextButton(onClick = viewModel::foldSdHdDuplicates) {
+                Text(stringResource(R.string.settings_fold_sd_hd))
+            }
+            folded?.let { count ->
+                Text(
+                    text = stringResource(R.string.settings_fold_sd_hd_done, count),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = { logoLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }) {
+                Text(stringResource(R.string.settings_logo_pack))
+            }
+            logoResult?.let { result ->
+                Text(
+                    text = stringResource(R.string.settings_logo_pack_done, result.matched, result.files),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
         SettingsSection(stringResource(R.string.settings_backup)) {
+            val backupPassword by viewModel.backupPassword.collectAsStateWithLifecycle()
+            val backupError by viewModel.backupError.collectAsStateWithLifecycle()
+            SettingTextField(
+                value = backupPassword,
+                onValueChange = viewModel::setBackupPassword,
+                label = stringResource(R.string.settings_backup_password),
+                modifier = Modifier.fillMaxWidth(),
+                visualTransformation = PasswordVisualTransformation(),
+            )
+            backupError?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { backupLauncher.launch("iptv-backup.json") }) {
                     Text(stringResource(R.string.settings_backup_export))
@@ -379,6 +718,51 @@ fun SettingsScreen(
                 Button(onClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) }) {
                     Text(stringResource(R.string.settings_backup_import))
                 }
+            }
+            val syncUrl by viewModel.syncUrl.collectAsStateWithLifecycle()
+            val syncError by viewModel.syncError.collectAsStateWithLifecycle()
+            val syncDone by viewModel.syncDone.collectAsStateWithLifecycle()
+            var syncInput by remember { mutableStateOf("") }
+            TextButton(onClick = viewModel::startSyncHost) {
+                Text(stringResource(R.string.settings_sync_send))
+            }
+            syncUrl?.let { url ->
+                Text(
+                    text = url,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = viewModel::stopSyncHost) {
+                    Text(stringResource(R.string.settings_sync_stop))
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SettingTextField(
+                    value = syncInput,
+                    onValueChange = { syncInput = it },
+                    label = stringResource(R.string.settings_sync_url),
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = { viewModel.receiveSync(syncInput) }) {
+                    Text(stringResource(R.string.settings_sync_receive))
+                }
+            }
+            if (syncDone) {
+                Text(
+                    text = stringResource(R.string.settings_sync_done),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            syncError?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
 
@@ -424,6 +808,18 @@ fun SettingsScreen(
  */
 internal fun displayedSetting(edited: String?, stored: String?): String =
     edited ?: stored.orEmpty()
+
+@Composable
+private fun recordingStatusLabel(status: RecordingStatus): String = stringResource(
+    when (status) {
+        RecordingStatus.PENDING -> R.string.recording_status_pending
+        RecordingStatus.RECORDING -> R.string.recording_status_recording
+        RecordingStatus.COMPLETED -> R.string.recording_status_completed
+        RecordingStatus.MISSED -> R.string.recording_status_missed
+        RecordingStatus.INTERRUPTED -> R.string.recording_status_interrupted
+        RecordingStatus.CANCELLED -> R.string.recording_status_cancelled
+    },
+)
 
 /**
  * Seconds shown by the buffer slider: a user edit wins, otherwise the stored
@@ -471,10 +867,17 @@ private fun SettingTextField(
     supportingText: String? = null,
     visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
+    // A television should not pop the keyboard just because the D-pad landed
+    // on a field: the viewer confirms first (OK). Phones keep the normal flow.
+    val isTv = LocalIsTv.current
+    var editing by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(editing) { if (editing) keyboard?.show() else keyboard?.hide() }
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         singleLine = true,
+        readOnly = isTv && !editing,
         textStyle = MaterialTheme.typography.bodyLarge,
         visualTransformation = visualTransformation,
         label = { Text(text = label, style = MaterialTheme.typography.bodyMedium) },
@@ -482,7 +885,28 @@ private fun SettingTextField(
             { Text(text = text, style = MaterialTheme.typography.bodySmall) }
         },
         // A supporting line rides below the input, so it reserves one more row.
-        modifier = modifier.height(if (supportingText == null) 64.dp else 88.dp),
+        modifier = modifier
+            .height(if (supportingText == null) 64.dp else 88.dp)
+            .onFocusChanged { state ->
+                if (!state.isFocused) editing = false else if (!editing) keyboard?.hide()
+            }
+            .then(
+                if (!isTv) {
+                    Modifier
+                } else {
+                    Modifier.onPreviewKeyEvent { event ->
+                        val confirm = event.type == KeyEventType.KeyUp &&
+                            (event.key == Key.Enter || event.key == Key.DirectionCenter ||
+                                event.key == Key.NumPadEnter)
+                        if (confirm && !editing) {
+                            editing = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                },
+            ),
     )
 }
 
@@ -491,25 +915,45 @@ private fun SettingsSection(
     title: String,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // Each section is a category header the D-pad can open: the screen reads
+    // as an index instead of one long wall of unrelated controls.
+    var expanded by rememberSaveable { mutableStateOf(false) }
     Column(modifier = Modifier.readableWidth()) {
-        Text(
-            text = title,
-            // A small muted label, not a primary-coloured headline: the section
-            // heading is a signpost, the accent belongs to the controls.
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
-        )
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth(),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .focusHighlight()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 8.dp, vertical = 8.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                content = content,
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
             )
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    content = content,
+                )
+            }
         }
     }
 }
@@ -523,7 +967,11 @@ private fun SwitchRow(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            // Lights the whole row while any control inside has D-pad focus.
+            .focusHighlight()
+            .padding(horizontal = 6.dp, vertical = 4.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -556,7 +1004,7 @@ private fun <T> OptionRow(
         // control does not chase the label down the scroll.
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(top = 8.dp),
+            modifier = Modifier.padding(top = 8.dp).focusHighlight(),
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -581,7 +1029,7 @@ private fun <T> OptionRow(
         }
     } else {
         // A phone is too narrow for label and chips side by side.
-        Column(modifier = Modifier.padding(top = 8.dp)) {
+        Column(modifier = Modifier.padding(top = 8.dp).focusHighlight()) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
@@ -659,5 +1107,56 @@ private fun SliderRow(
             steps = 18,
             modifier = Modifier.fillMaxWidth(),
         )
+    }
+}
+
+
+/**
+ * The phone editor: a QR big enough to scan from the sofa and the same URL in
+ * text for anyone typing it. Closing the dialog stops the server.
+ */
+@Composable
+private fun ChannelEditorDialog(url: String?, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = stringResource(R.string.channel_editor_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.channel_editor_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                if (url == null) {
+                    Text(
+                        text = stringResource(R.string.channel_editor_failed),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
+                } else {
+                    QrImage(text = url, modifier = Modifier.padding(top = 16.dp))
+                    Text(
+                        text = url,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.padding(top = 8.dp)) {
+                    Text(stringResource(R.string.action_close))
+                }
+            }
+        }
     }
 }

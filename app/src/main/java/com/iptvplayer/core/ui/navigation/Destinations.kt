@@ -70,6 +70,9 @@ data class MultiviewRoute(
 data class PlayerRoute(
     val streamId: Long,
     val categoryId: Long? = null,
+    /** When set, play the provider archive of this programme instead of the live stream. */
+    val catchupStartUtc: Long? = null,
+    val catchupEndUtc: Long? = null,
 )
 
 /**

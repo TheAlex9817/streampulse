@@ -117,6 +117,7 @@ class XtreamClient @Inject constructor(
                 channelNumber = obj.int("num"),
                 containerExtension = obj.string("container_extension"),
                 supportsArchive = obj.bool("tv_archive"),
+                archiveDays = obj.int("tv_archive_duration") ?: 0,
                 directSource = obj.string("direct_source"),
             )
         }

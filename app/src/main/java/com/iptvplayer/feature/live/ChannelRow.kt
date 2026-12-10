@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -32,6 +33,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
@@ -77,10 +84,16 @@ fun ChannelRow(
     onMapEpg: ((Stream) -> Unit)? = null,
     isFavourite: Boolean = false,
     onToggleFavourite: (() -> Unit)? = null,
+    onManage: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
+    quality: String? = null,
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    onFocused: (() -> Unit)? = null,
 ) = ChannelRow(
-    name = stream.displayName,
-    logoUrl = stream.logoUrl,
-    channelNumber = stream.channelNumber,
+    // What the user chose wins over what the provider shipped.
+    name = stream.customName?.takeIf { it.isNotBlank() } ?: stream.displayName,
+    logoUrl = stream.effectiveLogoUrl,
+    channelNumber = stream.manualNumber ?: stream.channelNumber,
     program = program,
     onClick = onClick,
     modifier = modifier,
@@ -89,6 +102,11 @@ fun ChannelRow(
     onMapEpg = onMapEpg?.let { cb -> { cb(stream) } },
     isFavourite = isFavourite,
     onToggleFavourite = onToggleFavourite,
+    onManage = onManage,
+    onLongPress = onLongPress,
+    quality = quality,
+    focusRequester = focusRequester,
+    onFocused = onFocused,
 )
 
 /**
@@ -108,6 +126,11 @@ fun ChannelRow(
     onMapEpg: (() -> Unit)? = null,
     isFavourite: Boolean = false,
     onToggleFavourite: (() -> Unit)? = null,
+    onManage: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
+    quality: String? = null,
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    onFocused: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(12.dp)
     val now = System.currentTimeMillis()
@@ -146,8 +169,36 @@ fun ChannelRow(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .onFocusChanged { contentFocused = it.isFocused }
+                    .then(
+                        if (focusRequester != null) {
+                            Modifier.focusRequester(focusRequester)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .onFocusChanged {
+                        contentFocused = it.isFocused
+                        if (it.isFocused) onFocused?.invoke()
+                    }
                     .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
+                    // D-pad long press: a held OK repeats the key event.
+                    .onKeyEvent { event ->
+                        val center = event.key == Key.DirectionCenter ||
+                            event.key == Key.Enter || event.key == Key.NumPadEnter
+                        // A held remote repeats the key; some remotes instead
+                        // flag a single event as a long press, so both count.
+                        val held = event.nativeKeyEvent.repeatCount >= 1 ||
+                            event.nativeKeyEvent.flags and
+                            android.view.KeyEvent.FLAG_LONG_PRESS != 0
+                        if (onLongPress != null && center &&
+                            event.type == KeyEventType.KeyDown && held
+                        ) {
+                            onLongPress()
+                            true
+                        } else {
+                            false
+                        }
+                    }
                     .clickable(onClick = onClick),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -188,6 +239,15 @@ fun ChannelRow(
                     }
                 }
             }
+            if (quality != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = quality,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
             if (onToggleFavourite != null) {
                 Spacer(Modifier.width(8.dp))
                 IconButton(
@@ -216,6 +276,22 @@ fun ChannelRow(
                     Icon(
                         imageVector = Icons.Outlined.Edit,
                         contentDescription = stringResource(R.string.epg_map_title),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (onManage != null) {
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = onManage,
+                    modifier = Modifier.tvFocusable(
+                        RoundedCornerShape(8.dp),
+                        borderColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = stringResource(R.string.manage_channel_open),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

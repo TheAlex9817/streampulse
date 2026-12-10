@@ -1,7 +1,10 @@
 package com.iptvplayer.core.ui.modifier
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +51,30 @@ fun Modifier.tvFocusable(
                     color = if (focused) borderColor else Color.Transparent,
                     shape = shape,
                 )
+            },
+        )
+}
+
+/**
+ * A clear D-pad focus ring for a whole row: the container lights up when any
+ * control inside it has focus, so the viewer can see where they are from the
+ * sofa. Unlike [tvFocusable] it does not scale, which suits full-width rows.
+ */
+fun Modifier.focusHighlight(
+    shape: Shape = RoundedCornerShape(12.dp),
+    color: Color = Color.Unspecified,
+): Modifier = composed {
+    var hasFocus by remember { mutableStateOf(false) }
+    val accent = if (color == Color.Unspecified) MaterialTheme.colorScheme.primary else color
+    this
+        .onFocusChanged { hasFocus = it.hasFocus }
+        .then(
+            if (hasFocus) {
+                Modifier
+                    .border(2.dp, accent, shape)
+                    .background(accent.copy(alpha = 0.14f), shape)
+            } else {
+                Modifier
             },
         )
 }

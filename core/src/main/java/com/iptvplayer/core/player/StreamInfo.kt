@@ -18,6 +18,8 @@ data class StreamInfo(
     val audioLanguage: String? = null,
     val audioBitrate: Int = 0,
     val container: String? = null,
+    /** Declared dynamic range: SDR, HDR10 or HLG. */
+    val hdr: String? = null,
     /** The measured throughput of the stream, in bits per second. */
     val bitrate: Long = 0,
     /** The frame rate measured while playing, in frames per second. */

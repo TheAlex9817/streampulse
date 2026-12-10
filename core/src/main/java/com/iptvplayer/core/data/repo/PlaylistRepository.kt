@@ -29,6 +29,8 @@ data class PlaylistDraft(
     val username: String? = null,
     val password: String? = null,
     val epgUrl: String? = null,
+    /** Extra guide sources, newline separated. */
+    val epgUrls: String? = null,
     val userAgent: String? = null,
     val autoRefresh: Boolean = true,
 )
@@ -95,9 +97,23 @@ class PlaylistRepository @Inject constructor(
 
     suspend fun update(playlist: Playlist) = db.playlistDao().update(playlist)
 
+    /** Persists the provider's answer about the account (Xtream only). */
+    suspend fun setAccountSnapshot(playlistId: Long, account: com.iptvplayer.core.data.remote.XtreamAccount) {
+        db.playlistDao().setAccountSnapshot(
+            id = playlistId,
+            status = account.status,
+            expiresAt = account.expiresAtEpochSeconds,
+            maxConnections = account.maxConnections,
+            activeConnections = account.activeConnections,
+            trial = account.isTrialAccount,
+            checkedAt = System.currentTimeMillis(),
+        )
+    }
+
     suspend fun setEnabled(id: Long, enabled: Boolean) = db.playlistDao().setEnabled(id, enabled)
 
-    suspend fun setEpgUrl(id: Long, epgUrl: String?) = db.playlistDao().setEpgUrl(id, epgUrl)
+    suspend fun setEpgUrls(id: Long, epgUrl: String?, epgUrls: String?) =
+        db.playlistDao().setEpgUrls(id, epgUrl, epgUrls)
 
     suspend fun delete(id: Long) = db.playlistDao().deleteById(id)
 
@@ -118,6 +134,7 @@ class PlaylistRepository @Inject constructor(
             username = draft.username?.trim()?.takeIf { it.isNotEmpty() } ?: detected?.username,
             password = draft.password?.takeIf { it.isNotEmpty() } ?: detected?.password,
             epgUrl = draft.epgUrl?.trim()?.takeIf { it.isNotEmpty() },
+            epgUrls = draft.epgUrls?.trim()?.takeIf { it.isNotEmpty() },
             userAgent = draft.userAgent?.trim()?.takeIf { it.isNotEmpty() },
             autoRefresh = draft.autoRefresh,
         )

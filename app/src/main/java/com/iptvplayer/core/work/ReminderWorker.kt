@@ -16,7 +16,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.iptvplayer.MainActivity
 import com.iptvplayer.core.R
+import com.iptvplayer.core.common.ReminderSwitch
 import com.iptvplayer.core.data.repo.ReminderRepository
+import com.iptvplayer.core.reminders.ReminderSwitcher
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.util.concurrent.TimeUnit
@@ -32,6 +34,7 @@ class ReminderWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters,
     private val reminders: ReminderRepository,
+    private val switcher: ReminderSwitcher,
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
@@ -43,6 +46,12 @@ class ReminderWorker @AssistedInject constructor(
         val now = System.currentTimeMillis()
         val due = reminders.due(now)
         for (reminder in due) {
+            // A player that is already open takes the channel over; with no
+            // player listening the same request is dropped and the
+            // notification is the way in.
+            if (ReminderSwitch.shouldSwitch(reminder.autoSwitch, reminder.streamId)) {
+                switcher.request(reminder.streamId)
+            }
             postNotification(applicationContext, reminder)
             reminders.markNotified(reminder.id)
         }
@@ -50,16 +59,22 @@ class ReminderWorker @AssistedInject constructor(
     }
 
     private fun postNotification(context: Context, reminder: com.iptvplayer.core.data.model.Reminder) {
-        val intent = Intent(applicationContext, MainActivity::class.java).apply {
+        // The same deep link a TV home card uses: tapping opens the channel
+        // straight in the player instead of dropping the viewer on the shell.
+        val target = if (reminder.streamId > 0L) {
+            Intent(Intent.ACTION_VIEW, playUri(reminder.streamId), applicationContext, MainActivity::class.java)
+        } else {
+            Intent(applicationContext, MainActivity::class.java)
+        }.apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pending = PendingIntent.getActivity(
             context,
             reminder.id.toInt(),
-            intent,
+            target,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(reminder.title)
             .setContentText(context.getString(R.string.reminder_fires, reminder.title))
@@ -67,9 +82,13 @@ class ReminderWorker @AssistedInject constructor(
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(pending)
             .setAutoCancel(true)
-            .build()
-        NotificationManagerCompat.from(context).notify(reminder.id.toInt(), notification)
+        if (reminder.streamId > 0L) {
+            builder.addAction(R.drawable.ic_notification, context.getString(R.string.reminder_watch), pending)
+        }
+        NotificationManagerCompat.from(context).notify(reminder.id.toInt(), builder.build())
     }
+
+    private fun playUri(streamId: Long) = android.net.Uri.parse("iptvplayer://play/$streamId")
 
     companion object {
         const val CHANNEL_ID = "reminders"

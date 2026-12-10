@@ -14,12 +14,15 @@ import androidx.room.PrimaryKey
 @Entity(
     tableName = "watch_history",
     indices = [
-        Index(value = ["key"], unique = true),
+        // One resume point per profile and item.
+        Index(value = ["profileId", "key"], unique = true),
         Index("updatedAt"),
     ],
 )
 data class WatchHistory(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** Profile that watched it; 0 means "no profile" (legacy rows). */
+    val profileId: Long = 0,
     val key: String,
     val playlistId: Long,
     val streamId: Long? = null,

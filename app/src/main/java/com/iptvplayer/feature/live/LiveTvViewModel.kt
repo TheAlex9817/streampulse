@@ -14,6 +14,7 @@ import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.data.repo.EpgRepository
 import com.iptvplayer.core.data.repo.FavouriteRepository
 import com.iptvplayer.core.data.repo.PlaylistRepository
+import com.iptvplayer.core.tvhome.TvHomePublisher
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -35,6 +37,12 @@ data class LiveFilters(
     val playlistId: Long? = null,
     val categoryId: Long? = null,
     val favouritesOnly: Boolean = false,
+    /** Only channels the user tagged with this value. */
+    val tag: String? = null,
+    /** Only audio-only (radio) channels. */
+    val radioOnly: Boolean = false,
+    /** Best picture first: measured channels, then the name's own tag, rest last. */
+    val sortByQuality: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -44,7 +52,11 @@ class LiveTvViewModel @Inject constructor(
     private val playlists: PlaylistRepository,
     private val epg: EpgRepository,
     private val favourites: FavouriteRepository,
-    settings: SettingsRepository,
+    private val streamSources: com.iptvplayer.core.data.repo.StreamSourceRepository,
+    private val streamStats: com.iptvplayer.core.data.repo.StreamStatsRepository,
+    private val parentalGate: com.iptvplayer.core.security.ParentalGate,
+    private val tvHome: TvHomePublisher,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
 
     val playlistList: StateFlow<List<Playlist>> = playlists.observePlaylists()
@@ -53,20 +65,84 @@ class LiveTvViewModel @Inject constructor(
     private val _filters = MutableStateFlow(LiveFilters())
     val filters: StateFlow<LiveFilters> = _filters.asStateFlow()
 
+    // True until the real check lands: a locked group is never shown for a frame.
+    private val _hasPin = MutableStateFlow(true)
+    val hasPin: StateFlow<Boolean> = _hasPin
+
+    init {
+        viewModelScope.launch { _hasPin.value = parentalGate.hasPin() }
+    }
+
     val categories: StateFlow<List<Category>> = _filters
         .map { it.playlistId }
         .distinctUntilChanged()
         .flatMapLatest { catalog.observeCategories(StreamKind.LIVE, it) }
+        .combine(parentalGate.categoriesUnlocked) { list, unlocked -> list to unlocked }
+        .combine(_hasPin) { (list, unlocked), pin ->
+            if (!pin || unlocked) list else list.filter { !it.locked }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyList())
 
+    /** Reveals the locked groups for this session; false means a wrong PIN. */
+    suspend fun unlockCategories(pin: String): Boolean {
+        if (!parentalGate.verify(pin)) return false
+        parentalGate.revealCategories()
+        return true
+    }
+
+    fun setCategoryLocked(category: Category, locked: Boolean) = viewModelScope.launch {
+        catalog.setCategoryLocked(category.id, locked)
+    }
+
+    /** Every category, hidden ones included, for the group manager. */
+    val allCategories: StateFlow<List<Category>> = _filters
+        .map { it.playlistId }
+        .distinctUntilChanged()
+        .flatMapLatest { catalog.allCategories(StreamKind.LIVE, it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyList())
+
+    /** Locked groups waiting behind the PIN, for the unlock chip. */
+    val lockedCategories: StateFlow<Int> = allCategories
+        .map { list -> list.count { it.locked } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), 0)
+
     val channels: Flow<PagingData<Stream>> = _filters
-        .flatMapLatest { catalog.channels(StreamKind.LIVE, it.playlistId, it.categoryId, favouritesOnly = it.favouritesOnly) }
+        .combine(parentalGate.categoriesUnlocked) { filters, unlocked -> filters to unlocked }
+        .combine(_hasPin) { (filters, unlocked), pin -> Triple(filters, unlocked, pin) }
+        .flatMapLatest { (it, unlocked, pin) ->
+            catalog.channels(
+                StreamKind.LIVE,
+                it.playlistId,
+                it.categoryId,
+                favouritesOnly = it.favouritesOnly,
+                tag = it.tag,
+                radioOnly = it.radioOnly,
+                sortByQuality = it.sortByQuality,
+                hideLocked = pin && !unlocked,
+            )
+        }
         .cachedIn(viewModelScope)
 
     /** Null while the first query is still running, so the UI can tell empty apart from loading. */
     val channelCount: StateFlow<Int?> = _filters
-        .map { catalog.count(StreamKind.LIVE, it.playlistId, it.categoryId, favouritesOnly = it.favouritesOnly) }
+        .combine(parentalGate.categoriesUnlocked) { filters, unlocked -> filters to unlocked }
+        .combine(_hasPin) { (filters, unlocked), pin -> Triple(filters, unlocked, pin) }
+        .map { (it, unlocked, pin) ->
+            catalog.count(
+                StreamKind.LIVE,
+                it.playlistId,
+                it.categoryId,
+                favouritesOnly = it.favouritesOnly,
+                tag = it.tag,
+                radioOnly = it.radioOnly,
+                hideLocked = pin && !unlocked,
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), null)
+
+    /** Tags the user attached to channels, for the filter chips. */
+    val tags: StateFlow<List<String>> = catalog.observeTags()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyList())
 
     /** Current programme of every channel, keyed by [EpgProgram.mapKey]. */
     val nowPlaying: StateFlow<Map<String, EpgProgram>> = epg.observeNowPlaying()
@@ -74,13 +150,39 @@ class LiveTvViewModel @Inject constructor(
 
     /** Favourite keys of the selected playlist, or of every playlist. */
     val favouriteUids: StateFlow<Set<String>> = _filters
-        .map { it.playlistId }
+        .map { it.playlistId to it.favouritesOnly }
         .distinctUntilChanged()
-        .flatMapLatest { pid ->
-            if (pid == null) favourites.observeAllKeys(StreamKind.LIVE)
+        .flatMapLatest { (pid, favouritesOnly) ->
+            if (pid == null || favouritesOnly) favourites.observeAllKeys(StreamKind.LIVE)
             else favourites.observeKeys(pid, StreamKind.LIVE)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptySet())
+
+    private var resumeChecked = false
+
+    /** The channel to reopen on launch, once, when the setting is on. */
+    suspend fun streamToResume(): Stream? {
+        if (resumeChecked) return null
+        resumeChecked = true
+        val snapshot = settings.settings.first()
+        if (!snapshot.resumeLastChannel) return null
+        return snapshot.lastChannelId?.let { catalog.channel(it) }
+    }
+
+    private var resumeHandled = false
+
+    /**
+     * The channel to reopen when the app starts, if the viewer opted in. Only
+     * answered once per ViewModel, so coming back from the player does not
+     * reopen it in a loop.
+     */
+    suspend fun channelToResume(): Stream? {
+        if (resumeHandled) return null
+        resumeHandled = true
+        val snapshot = settings.settings.first()
+        if (!snapshot.resumeLastChannel) return null
+        return snapshot.lastChannelId?.let { catalog.channel(it) }
+    }
 
     init {
         // Reopen where the user was watching last time, when the playlist still exists.
@@ -101,6 +203,99 @@ class LiveTvViewModel @Inject constructor(
     fun toggleFavouritesOnly() {
         _filters.update { it.copy(favouritesOnly = !it.favouritesOnly) }
     }
+
+    fun selectTag(tag: String?) {
+        _filters.update { it.copy(tag = if (it.tag == tag) null else tag) }
+    }
+
+    fun toggleQualitySort() {
+        _filters.update { it.copy(sortByQuality = !it.sortByQuality) }
+    }
+
+    fun toggleRadioOnly() {
+        _filters.update { it.copy(radioOnly = !it.radioOnly) }
+    }
+
+    fun hideChannel(stream: Stream) = viewModelScope.launch {
+        catalog.setStreamPreferences(stream, hidden = true)
+    }
+
+    fun saveChannelPreferences(stream: Stream, edit: ChannelEdit) = viewModelScope.launch {
+        // One write for the whole dialog instead of one per field.
+        catalog.setStreamPreferences(
+            stream,
+            customName = edit.name.trim().takeIf { it.isNotEmpty() },
+            manualNumber = edit.number,
+            tag = edit.tag.trim().takeIf { it.isNotEmpty() },
+            epgOffsetMinutes = edit.offsetMinutes,
+            audioLanguage = edit.audioLanguage.trim().takeIf { it.isNotEmpty() },
+            subtitleLanguage = edit.subtitleLanguage.trim().takeIf { it.isNotEmpty() },
+            showOnTvHome = edit.showOnTvHome,
+            forceSoftwareDecoder = edit.forceSoftwareDecoder,
+        )
+        // Keep the Android TV home row in sync with the choice.
+        tvHome.publish()
+    }
+
+    /** Adds or removes a channel from the Android TV home row. */
+    fun toggleTvHome(stream: Stream) = viewModelScope.launch {
+        catalog.setStreamPreferences(stream, showOnTvHome = !stream.showOnTvHome)
+        tvHome.publish()
+    }
+
+    fun toggleCategoryHidden(category: Category) = viewModelScope.launch {
+        catalog.setCategoryPreferences(category, hidden = !category.hidden)
+    }
+
+    fun renameCategory(category: Category, name: String) = viewModelScope.launch {
+        catalog.setCategoryPreferences(category, customName = name.trim().takeIf { it.isNotEmpty() })
+    }
+
+    /** Moves a category one slot up or down by swapping its display order. */
+    fun moveCategory(category: Category, delta: Int) = viewModelScope.launch {
+        // The full list: hidden groups still occupy an order slot.
+        val list = allCategories.value
+        val index = list.indexOfFirst { it.id == category.id }
+        val target = index + delta
+        if (index < 0 || target !in list.indices) return@launch
+        val other = list[target]
+        // Write the target positions directly: swapping the two stored values
+        // is a no-op when both categories share the same sortIndex.
+        catalog.setCategorySortIndex(category.id, target)
+        catalog.setCategorySortIndex(other.id, index)
+    }
+
+    /** Where the viewer was in the list, so coming back does not start at the top. */
+    data class ChannelPosition(val index: Int, val id: Long)
+
+    private val _lastPosition = MutableStateFlow<ChannelPosition?>(null)
+    val lastPosition: StateFlow<ChannelPosition?> = _lastPosition
+
+    fun onChannelFocused(index: Int, id: Long) {
+        if (_lastPosition.value?.id == id) return
+        _lastPosition.value = ChannelPosition(index.coerceAtLeast(0), id)
+    }
+
+    /** Quality badge per channel id: "1080p · 8.2 Mbps", once it has played. */
+    val qualityLabels: StateFlow<Map<Long, String>> = streamStats.observeAll()
+        .map { rows ->
+            rows.mapNotNull { row ->
+                com.iptvplayer.core.player.ChannelQuality
+                    .label(row.width, row.height, row.bitrateBps)
+                    ?.let { row.streamId to it }
+            }.toMap()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyMap())
+
+    /** Alternative URLs of one channel, in failover order. */
+    fun sources(streamId: Long): kotlinx.coroutines.flow.Flow<List<com.iptvplayer.core.data.model.StreamSource>> =
+        streamSources.observe(streamId)
+
+    /** Returns false when the URL is blank, duplicated or the playlist one. */
+    suspend fun addSource(stream: Stream, url: String): Boolean =
+        streamSources.add(stream.id, url, stream.streamUrl)
+
+    fun removeSource(id: Long) = viewModelScope.launch { streamSources.remove(id) }
 
     fun toggleFavourite(stream: Stream) {
         viewModelScope.launch { favourites.toggle(stream) }

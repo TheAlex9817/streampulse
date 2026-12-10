@@ -33,6 +33,12 @@ data class M3uEntry(
     val channelNumber: Int? = null,
     val userAgent: String? = null,
     val referrer: String? = null,
+    /** Catch-up URL template (`catchup-source`), when the provider ships one. */
+    val catchupSource: String? = null,
+    /** Days of archive the provider keeps; 0 means unknown or none. */
+    val catchupDays: Int = 0,
+    /** Archive type (`catchup-type` or a non-URL `catchup`). */
+    val catchupType: String? = null,
 )
 
 private data class PendingEntry(
@@ -44,6 +50,9 @@ private data class PendingEntry(
     val channelNumber: Int? = null,
     val userAgent: String? = null,
     val referrer: String? = null,
+    val catchupSource: String? = null,
+    val catchupDays: Int = 0,
+    val catchupType: String? = null,
 )
 
 /**
@@ -144,6 +153,14 @@ class M3uParser @Inject constructor() {
             logoUrl = attrs["tvg-logo"] ?: attrs["logo"],
             channelNumber = (attrs["tvg-chno"] ?: attrs["channel-number"])?.trim()?.toIntOrNull()
                 ?: attrs["channel-id"]?.trim()?.toIntOrNull(),
+            // `catchup-source` is the explicit template; a bare `catchup` is
+            // sometimes a URL too, but also often a type name ("default",
+            // "append"), so it only counts when it looks like an address.
+            catchupSource = attrs["catchup-source"]
+                ?: attrs["catchup"]?.takeIf { it.contains("://") },
+            catchupDays = attrs["catchup-days"]?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+            catchupType = attrs["catchup-type"]
+                ?: attrs["catchup"]?.takeIf { !it.contains("://") },
         )
     }
 
@@ -161,6 +178,9 @@ class M3uParser @Inject constructor() {
             channelNumber = pending?.channelNumber,
             userAgent = pending?.userAgent,
             referrer = pending?.referrer,
+            catchupSource = pending?.catchupSource,
+            catchupDays = pending?.catchupDays ?: 0,
+            catchupType = pending?.catchupType,
         )
     }
 
@@ -199,10 +219,7 @@ class M3uParser @Inject constructor() {
         return NameAndAttributes(attributes.trim(), name)
     }
 
-    private fun guessNameFromUrl(url: String): String {
-        val tail = url.substringBefore('?').trimEnd('/').substringAfterLast('/')
-        return tail.substringBeforeLast('.').ifBlank { url }
-    }
+    private fun guessNameFromUrl(url: String): String = nameFromStreamUrl(url)
 
     private fun detectCharset(input: InputStream): Pair<InputStream, Charset> {
         val buffered = if (input is BufferedInputStream) input else BufferedInputStream(input, BUFFER_SIZE)

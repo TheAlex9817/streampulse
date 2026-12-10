@@ -220,6 +220,7 @@ private fun PlaylistCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    PlaylistAccountLine(playlist)
                     if (playlist.epgProgramCount > 0) {
                         Text(
                             text = stringResource(
@@ -311,4 +312,56 @@ private fun PlaylistType.labelRes(): Int = when (this) {
     PlaylistType.M3U -> R.string.playlist_type_m3u
     PlaylistType.XTREAM -> R.string.playlist_type_xtream
     PlaylistType.STALKER -> R.string.playlist_type_stalker
+}
+
+
+/**
+ * One line about the provider account, when the panel told us anything.
+ *
+ * Expiry and connection usage are the two things every support thread asks
+ * about, and the playlist card is where the viewer looks when a channel dies.
+ */
+@Composable
+private fun PlaylistAccountLine(playlist: Playlist) {
+    val snapshot = com.iptvplayer.core.account.AccountSnapshot(
+        status = playlist.accountStatus,
+        expiresAtEpochSeconds = playlist.accountExpiresAt,
+        maxConnections = playlist.accountMaxConnections,
+        activeConnections = playlist.accountActiveConnections,
+        trial = playlist.accountTrial,
+    )
+    val nowSeconds = remember(playlist.accountCheckedAt) { System.currentTimeMillis() / 1000 }
+    val state = com.iptvplayer.core.account.AccountHealth.state(snapshot, nowSeconds)
+    val days = com.iptvplayer.core.account.AccountHealth.daysLeft(
+        playlist.accountExpiresAt,
+        nowSeconds,
+    )
+    val connections = com.iptvplayer.core.account.AccountHealth.connections(
+        playlist.accountActiveConnections,
+        playlist.accountMaxConnections,
+    )
+    val text = when (state) {
+        com.iptvplayer.core.account.AccountState.Unknown -> null
+        com.iptvplayer.core.account.AccountState.Expired ->
+            stringResource(R.string.account_expired)
+        com.iptvplayer.core.account.AccountState.Suspended ->
+            stringResource(R.string.account_suspended)
+        com.iptvplayer.core.account.AccountState.ExpiringSoon ->
+            stringResource(R.string.account_expires_in, days ?: 0)
+        com.iptvplayer.core.account.AccountState.Trial ->
+            stringResource(R.string.account_trial)
+        com.iptvplayer.core.account.AccountState.TrialExpiring ->
+            stringResource(R.string.account_trial_ends, days ?: 0)
+        com.iptvplayer.core.account.AccountState.Active ->
+            connections?.let { stringResource(R.string.account_connections, it) }
+    }
+    if (text != null) {
+        val bad = state == com.iptvplayer.core.account.AccountState.Expired ||
+            state == com.iptvplayer.core.account.AccountState.Suspended
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }

@@ -41,6 +41,12 @@ data class Category(
     val name: String,
     val kind: StreamKind,
     val sortIndex: Int = 0,
+    /** Hidden by the user from the category rail and chips. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val hidden: Boolean = false,
+    /** Renamed by the user; the provider name stays in [name]. */
+    val customName: String? = null,
+    /** Needs the parental PIN to be shown. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val locked: Boolean = false,
 )
 
 /**
@@ -80,6 +86,8 @@ data class Category(
         // The guide search joins a programme to its channel on
         // (playlistId, epgKey); without this the join scanned every stream.
         Index(value = ["playlistId", "epgKey"]),
+        // User tags filter the channel list by equality.
+        Index("tag"),
     ],
 )
 data class Stream(
@@ -98,8 +106,44 @@ data class Stream(
     val channelNumber: Int? = null,
     /** Position in the playlist order. Keeps list order and zapping consistent. */
     val sortIndex: Int = 0,
+    /** Catch-up URL template from the provider; null when it has no archive. */
+    val catchupSource: String? = null,
+    /** Days of catch-up the provider keeps (0 = unknown or none). */
+    @androidx.room.ColumnInfo(defaultValue = "0") val catchupDays: Int = 0,
+    /** Hidden by the user from the channel list. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val hidden: Boolean = false,
+    /** Renamed by the user; the provider name stays in [name]. */
+    val customName: String? = null,
+    /** Channel number the user typed, used for display and order. */
+    val manualNumber: Int? = null,
+    /** Free tag the user attached, used as a filter. */
+    val tag: String? = null,
+    /** Minutes to add to this channel's guide times when the provider's clock is off. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val epgOffsetMinutes: Int = 0,
+    /** Audio-only channel (radio): it has no picture worth keeping awake for. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val isRadio: Boolean = false,
+    /** Publish this channel to the Android TV home row. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val showOnTvHome: Boolean = false,
+    /** Preferred audio language for this channel; null follows the global setting. */
+    val audioLanguage: String? = null,
+    /** Preferred subtitle language for this channel; null follows the global setting. */
+    val subtitleLanguage: String? = null,
+    /** Local `file://` URI of a logo from the user's pack; wins over [logoUrl]. */
+    val customLogoPath: String? = null,
+    /** Force the software video decoder for this channel (a broken hardware one). */
+    @androidx.room.ColumnInfo(defaultValue = "0") val forceSoftwareDecoder: Boolean = false,
+    /** Archive type declared by the provider (`shift`, `flussonic`, `xc`, ...). */
+    val catchupType: String? = null,
+    /** Persisted SAF URI of a subtitle file the user picked for this channel. */
+    val subtitleUri: String? = null,
 ) {
-    val displayName: String get() = name.ifBlank { channelNumber?.toString() ?: uid }
+    val displayName: String
+        get() = customName?.takeIf { it.isNotBlank() }
+            ?: name.ifBlank { channelNumber?.toString() ?: uid }
+
+    /** The logo to show: the user's pack first, the provider's second. */
+    val effectiveLogoUrl: String?
+        get() = customLogoPath ?: logoUrl
 
     /**
      * Identity of the favourite of this item.

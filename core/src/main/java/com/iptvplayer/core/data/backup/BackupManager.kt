@@ -3,12 +3,17 @@ package com.iptvplayer.core.data.backup
 import androidx.room.withTransaction
 import com.iptvplayer.core.common.enumOrDefault
 import com.iptvplayer.core.data.local.AppDatabase
+import com.iptvplayer.core.common.RecordingStorage
+import com.iptvplayer.core.common.ScreenBrightness
+import com.iptvplayer.core.common.SubtitleColor
+import com.iptvplayer.core.common.SubtitleEdge
 import com.iptvplayer.core.data.model.Favourite
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.data.model.Profile
 import com.iptvplayer.core.data.model.Reminder
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.data.prefs.ArrowAction
 import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.prefs.ThemeMode
@@ -37,6 +42,8 @@ data class BackupPlaylist(
     // extra field has a default, so older exported files still decode.
     val mac: String? = null,
     val epgUrl: String? = null,
+    /** Extra guide sources, newline separated. */
+    val epgUrls: String? = null,
     val userAgent: String? = null,
     val autoRefresh: Boolean = true,
     // Keeps a disabled playlist disabled after the restore; the default keeps
@@ -83,6 +90,18 @@ data class BackupSettings(
     // Added later, with a default so a backup from an older build still loads.
     val matchDisplayFrameRate: Boolean = true,
     val trustUnknownCertificates: Boolean = false,
+    // Added later, all with defaults so an older backup still loads.
+    val subtitlesEnabled: Boolean = false,
+    val subtitleTextScale: Float = 1f,
+    val subtitleColor: String = "White",
+    val subtitleEdge: String = "Outline",
+    val audioDelayMs: Int = 0,
+    val backgroundAudio: Boolean = false,
+    val arrowAction: String = "Zap",
+    val screenBrightness: String = "System",
+    val nightMode: Boolean = false,
+    val videoSharpening: Boolean = false,
+    val recordingStorage: String = "INTERNAL",
 )
 
 @Serializable
@@ -115,6 +134,7 @@ internal fun backupPlaylistToDraft(bp: BackupPlaylist): PlaylistDraft = Playlist
     username = bp.username?.takeIf { it.isNotBlank() } ?: bp.mac,
     password = bp.password,
     epgUrl = bp.epgUrl,
+    epgUrls = bp.epgUrls,
     userAgent = bp.userAgent,
     autoRefresh = bp.autoRefresh,
 )
@@ -148,6 +168,7 @@ class BackupManager @Inject constructor(
                 password = p.password,
                 mac = mac,
                 epgUrl = p.epgUrl,
+                epgUrls = p.epgUrls,
                 userAgent = p.userAgent,
                 autoRefresh = p.autoRefresh,
                 enabled = p.enabled,
@@ -192,6 +213,17 @@ class BackupManager @Inject constructor(
             parentalPin = settingsSnapshot.parentalPin,
             matchDisplayFrameRate = settingsSnapshot.matchDisplayFrameRate,
             trustUnknownCertificates = settingsSnapshot.trustUnknownCertificates,
+            subtitlesEnabled = settingsSnapshot.subtitlesEnabled,
+            subtitleTextScale = settingsSnapshot.subtitleTextScale,
+            subtitleColor = settingsSnapshot.subtitleColor.name,
+            subtitleEdge = settingsSnapshot.subtitleEdge.name,
+            audioDelayMs = settingsSnapshot.audioDelayMs,
+            backgroundAudio = settingsSnapshot.backgroundAudio,
+            arrowAction = settingsSnapshot.arrowAction.name,
+            screenBrightness = settingsSnapshot.screenBrightness.name,
+            nightMode = settingsSnapshot.nightMode,
+            videoSharpening = settingsSnapshot.videoSharpening,
+            recordingStorage = settingsSnapshot.recordingStorage.name,
         )
 
         val profileList = profiles.observeAll().first()
@@ -315,6 +347,17 @@ class BackupManager @Inject constructor(
             settings.setParentalPin(s.parentalPin)
             settings.setMatchDisplayFrameRate(s.matchDisplayFrameRate)
             settings.setTrustUnknownCertificates(s.trustUnknownCertificates)
+            settings.setSubtitlesEnabled(s.subtitlesEnabled)
+            settings.setSubtitleTextScale(s.subtitleTextScale)
+            settings.setSubtitleColor(enumOrDefault(s.subtitleColor, SubtitleColor.White))
+            settings.setSubtitleEdge(enumOrDefault(s.subtitleEdge, SubtitleEdge.Outline))
+            settings.setAudioDelay(s.audioDelayMs)
+            settings.setBackgroundAudio(s.backgroundAudio)
+            settings.setArrowAction(enumOrDefault(s.arrowAction, ArrowAction.Zap))
+            settings.setScreenBrightness(enumOrDefault(s.screenBrightness, ScreenBrightness.System))
+            settings.setNightMode(s.nightMode)
+            settings.setVideoSharpening(s.videoSharpening)
+            settings.setRecordingStorage(enumOrDefault(s.recordingStorage, RecordingStorage.INTERNAL))
         }
 
         if (failures.isNotEmpty()) {

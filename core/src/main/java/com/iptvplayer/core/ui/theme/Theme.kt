@@ -3,8 +3,11 @@ package com.iptvplayer.core.ui.theme
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
@@ -91,6 +94,15 @@ private val LightScheme = lightColorScheme(
     surfaceContainerHighest = Palette.PaperSlate,
 )
 
+/** One radius scale for the whole app: cards, sheets and chips share it. */
+private val AppShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
+
 @Composable
 fun IptvTheme(
     themeMode: ThemeMode = ThemeMode.Dark,
@@ -121,6 +133,7 @@ fun IptvTheme(
         MaterialTheme(
             colorScheme = if (dark) DarkScheme else LightScheme,
             typography = if (isTv) TvTypography else PhoneTypography,
+            shapes = AppShapes,
         ) {
             // The width class is published here so every screen reads the same
             // answer instead of measuring the window on its own.
