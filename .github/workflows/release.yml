@@ -32,7 +32,7 @@ jobs:
       # Caché gestionada por Gradle: home, wrapper, caché de build y de
       # configuración, con claves que entienden los cambios del proyecto.
       # Sustituye al cache manual, que no restauraba la caché de tareas.
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
       # La firma se lee de IPTV_KEYSTORE (base64 del keystore) y sus claves.
       # El workflow FALLA si no están: un APK sin firmar o firmado con otra
