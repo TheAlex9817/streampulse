@@ -49,7 +49,8 @@ data class AppSettings(
      */
     val liveRewindMb: Int = 64,
     /** Client-side timeshift: keep what has been received so a live channel can be rewound. */
-    val timeshiftEnabled: Boolean = false,
+    /** On by default: it is what makes a live channel rewindable at all. */
+    val timeshiftEnabled: Boolean = true,
     /** Disk survives a channel change; RAM is faster and disappears with it. */
     val timeshiftStorage: TimeshiftStorage = TimeshiftStorage.Disk,
     /** Budget of the ring, in megabytes. */

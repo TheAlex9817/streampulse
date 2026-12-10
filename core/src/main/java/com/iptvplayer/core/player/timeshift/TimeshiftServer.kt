@@ -4,26 +4,35 @@ import java.io.BufferedOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
 /**
- * A loopback HTTP server for the RAM ring.
+ * The loopback end of the proxy: the player reads *this*, never the provider.
  *
- * The player can read a file or an HTTP URL, never a `ByteArray`, so a ring kept
- * in memory has to be served. It listens only on 127.0.0.1 and answers two
- * routes: the playlist and the segments by name.
+ * Two routes, `/index.m3u8` and `/seg_N.ts`. The playlist is generated from the
+ * ring on every request, so a viewer who rewinds sees a window that keeps
+ * sliding. While the upstream has not produced a segment yet the request waits —
+ * zapping should look like a slow start, not like a failure — and if the upstream
+ * refused outright the player is redirected to the real stream, which is the one
+ * live connection this app is allowed.
  */
-class TimeshiftServer(private val ring: TimeshiftRing) {
-    private val segments = ConcurrentHashMap<String, ByteArray>()
+class TimeshiftServer(
+    private val ring: TimeshiftRing,
+    private val store: SegmentStore,
+    private val upstreamUrl: String,
+    private val firstSegmentWaitMs: Long = 6_000L,
+) {
     private var socket: ServerSocket? = null
     private var port = 0
 
+    @Volatile
+    var upstreamFailed: Boolean = false
+
     fun start() {
-        val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         socket = server
         port = server.localPort
-        thread(isDaemon = true, name = "timeshift-http") {
+        thread(isDaemon = true, name = "timeshift-proxy") {
             while (!server.isClosed) {
                 val client = runCatching { server.accept() }.getOrNull() ?: break
                 thread(isDaemon = true) { serve(client) }
@@ -34,13 +43,6 @@ class TimeshiftServer(private val ring: TimeshiftRing) {
     fun stop() {
         runCatching { socket?.close() }
         socket = null
-        segments.clear()
-    }
-
-    fun put(name: String, bytes: ByteArray) {
-        val alive = ring.all().mapTo(HashSet()) { it.name }
-        segments.keys.retainAll(alive)
-        if (name in alive) segments[name] = bytes
     }
 
     fun playlistUrl(): String = "http://127.0.0.1:$port/index.m3u8"
@@ -49,30 +51,62 @@ class TimeshiftServer(private val ring: TimeshiftRing) {
         client.use { connection ->
             val input = connection.getInputStream().bufferedReader()
             val requestLine = input.readLine().orEmpty()
-            // Drain the headers; the server ignores them.
             while (true) {
                 val line = input.readLine() ?: break
                 if (line.isEmpty()) break
             }
             val path = requestLine.split(' ').getOrNull(1)?.substringBefore('?')?.trimStart('/').orEmpty()
-            val body: ByteArray? = when {
-                path == "index.m3u8" -> if (ring.size > 0) ring.playlist().toByteArray() else null
-                path.startsWith("seg_") -> segments[path]
-                else -> null
-            }
             val out = BufferedOutputStream(connection.getOutputStream())
-            if (body == null) {
-                out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
-            } else {
-                val type = if (path.endsWith(".m3u8")) "application/vnd.apple.mpegurl" else "video/mp2t"
-                out.write(
-                    ("HTTP/1.1 200 OK\r\nContent-Type: $type\r\n" +
-                        "Content-Length: ${body.size}\r\nCache-Control: no-store\r\n" +
-                        "Connection: close\r\n\r\n").toByteArray(),
-                )
-                out.write(body)
+            when {
+                path == "index.m3u8" -> servePlaylist(out)
+                path.startsWith("seg_") -> serveSegment(out, path)
+                else -> notFound(out)
             }
             out.flush()
         }
+    }
+
+    private fun servePlaylist(out: BufferedOutputStream) {
+        val deadline = System.currentTimeMillis() + firstSegmentWaitMs
+        while (ring.size == 0 && !upstreamFailed && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50)
+        }
+        if (ring.size == 0) {
+            // Nothing to serve: hand the player the real stream rather than a
+            // broken window. One connection either way.
+            if (upstreamFailed) {
+                out.write(
+                    ("HTTP/1.1 302 Found\r\nLocation: $upstreamUrl\r\n" +
+                        "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray(),
+                )
+            } else {
+                out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n".toByteArray())
+            }
+            return
+        }
+        val body = ring.playlist().toByteArray()
+        head(out, body.size, "application/vnd.apple.mpegurl")
+        out.write(body)
+    }
+
+    private fun serveSegment(out: BufferedOutputStream, path: String) {
+        val body = store.get(path)
+        if (body == null) {
+            notFound(out)
+            return
+        }
+        head(out, body.size, "video/mp2t")
+        out.write(body)
+    }
+
+    private fun head(out: BufferedOutputStream, length: Int, type: String) {
+        out.write(
+            ("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: $length\r\n" +
+                "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray(),
+        )
+    }
+
+    private fun notFound(out: BufferedOutputStream) {
+        out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray())
     }
 }

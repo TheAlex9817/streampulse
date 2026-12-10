@@ -489,23 +489,17 @@ class IptvPlayer(
         timeshift = null
         timeshiftUri = null
         if (kind == StreamKind.LIVE && settings.timeshiftEnabled) {
-            val recorder = com.iptvplayer.core.player.timeshift.TimeshiftRecorder(
+            // The player reads the loopback playlist from the first frame: the
+            // upstream connection belongs to the proxy, which is what makes a
+            // panel with a single connection work.
+            val proxy = com.iptvplayer.core.player.timeshift.TimeshiftProxy(
                 client = httpClient,
                 storage = settings.timeshiftStorage,
                 budgetBytes = settings.timeshiftMb.toLong() * 1024L * 1024L,
                 directory = java.io.File(context.cacheDir, "timeshift"),
             )
-            timeshift = recorder
-            recorder.start(url) { playlistUri ->
-                mainHandler.post {
-                    // A channel change may have replaced the ring meanwhile.
-                    if (timeshift !== recorder || released) return@post
-                    timeshiftUri = playlistUri
-                    // The local window starts at the live edge of the ring.
-                    this@IptvPlayer.startPositionMs = 0L
-                    prepare(null)
-                }
-            }
+            timeshift = proxy
+            timeshiftUri = runCatching { proxy.start(url) }.getOrNull()
         }
         current = Playable(url, kind)
         attempts = PlaybackLadder.build(
@@ -518,7 +512,7 @@ class IptvPlayer(
         prepare(attempts.first())
     }
 
-    private var timeshift: com.iptvplayer.core.player.timeshift.TimeshiftRecorder? = null
+    private var timeshift: com.iptvplayer.core.player.timeshift.TimeshiftProxy? = null
     private var timeshiftUri: String? = null
 
     /** Back to the live edge after pausing or rewinding the buffer. */
