@@ -1,28 +1,25 @@
 package com.iptvplayer.feature.live
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,14 +30,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,27 +48,24 @@ import com.iptvplayer.core.common.sanitizeImageUrl
 import com.iptvplayer.core.data.logo.PublicLogoIndex
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
-import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.components.GeneratedLogo
-import com.iptvplayer.core.ui.components.MarqueeText
+import com.iptvplayer.core.ui.components.MonoLabel
+import com.iptvplayer.core.ui.modifier.focusRing
 import com.iptvplayer.core.ui.modifier.tvFocusable
+import com.iptvplayer.core.ui.theme.AppRadius
+import com.iptvplayer.core.ui.theme.AppSpacing
 
 /**
- * One row of the channel list: number, logo, name and what is on air right now.
+ * One channel card of the two-column grid: number, logo, name, what is on air,
+ * the progress of the programme and the measured picture quality.
  *
- * The row is deliberately dense — a playlist can hold thousands of channels and
- * the user needs to scan them fast. On a television the list can be 1 400 dp
- * wide, so the content is capped and the star and EPG-map buttons follow the
- * content instead of floating 700 dp away at the far end of the row.
+ * The card is one focusable surface that plays the channel; the star and the EPG
+ * mapping are small buttons inside it, reachable with the D-pad but never in the
+ * way of the pointer. The focus state is a 2 dp emerald ring and a tonal step,
+ * not a growth: a scaling card would cover its neighbour in the grid.
  *
- * On TV the main content (logo + name + programme) is one focusable element that
- * plays the channel, while the star and EPG-map buttons are separate focusable
- * elements so D-pad navigation can reach them. On touch the whole row still
- * behaves as a single tappable surface.
- *
- * The type roles keep the two lines apart at TV's larger type scale: the name
- * is [MaterialTheme.typography.titleMedium] and the on-air line the smaller
- * [MaterialTheme.typography.bodySmall], so the eye can tell which is which.
+ * [ChannelRow] keeps its name because search reuses it as a full-width row; the
+ * layout is a card, so both call sites get the same visual contract.
  */
 @Composable
 fun ChannelRow(
@@ -110,7 +104,7 @@ fun ChannelRow(
 )
 
 /**
- * The same row for callers that only hold the pieces: search results come from a
+ * The same card for callers that only hold the pieces: search results come from a
  * SQL join, so there is no full [Stream] to pass around.
  */
 @Composable
@@ -132,187 +126,183 @@ fun ChannelRow(
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onFocused: (() -> Unit)? = null,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(AppRadius.Lg)
     val now = System.currentTimeMillis()
+    var contentFocused by remember { mutableStateOf(false) }
+    // Shared between the key-down and key-up halves of one press.
+    var longPressFired by remember { mutableStateOf(false) }
+    val progress = if (showProgress && program != null) program.progressAt(now) else 0f
 
-    Column(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .heightIn(min = 80.dp)
             .clip(shape)
             .background(
-                when {
-                    highlighted -> MaterialTheme.colorScheme.primaryContainer
-                    else -> MaterialTheme.colorScheme.surfaceContainerLow
+                if (highlighted) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
                 },
             )
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (channelNumber != null) {
-                Text(
-                    text = channelNumber.toString(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(32.dp),
-                )
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .focusRing(shape)
+            .then(
+                if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier,
+            )
+            .onFocusChanged {
+                contentFocused = it.isFocused
+                if (it.isFocused) onFocused?.invoke()
             }
-            // Main content: focusable + clickable for playing the channel.
-            //
-            // On a television the content takes only what it needs, so the row
-            // buttons stay next to the channel instead of drifting to the far
-            // edge of a 1 900 dp screen. On a phone it fills the row, because
-            // there is no room for anything else.
-            // The content takes the room the row has, so a long channel name
-            // uses the space instead of being cut next to an empty screen.
-            var contentFocused by remember { mutableStateOf(false) }
-            // Shared between the key-down and key-up halves of one press.
-            var longPressFired by remember { mutableStateOf(false) }
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .then(
-                        if (focusRequester != null) {
-                            Modifier.focusRequester(focusRequester)
+            // The pointer path (phones) and, innermost, the key path. The key
+            // handler must see the event before clickable: otherwise clickable
+            // runs its own press, and the key-up after a long press plays the
+            // channel over the menu.
+            .clickable(onClick = onClick)
+            .onKeyEvent { event ->
+                val center = event.key == Key.DirectionCenter ||
+                    event.key == Key.Enter || event.key == Key.NumPadEnter
+                if (!center) return@onKeyEvent false
+                when (event.type) {
+                    KeyEventType.KeyDown -> {
+                        // A held remote repeats the key; some remotes flag a
+                        // single event as a long press instead.
+                        val held = event.nativeKeyEvent.repeatCount >= 1 ||
+                            event.nativeKeyEvent.flags and
+                            android.view.KeyEvent.FLAG_LONG_PRESS != 0
+                        if (!held) {
+                            longPressFired = false
+                        } else if (onLongPress != null && !longPressFired) {
+                            longPressFired = true
+                            onLongPress()
+                        }
+                        true
+                    }
+                    KeyEventType.KeyUp -> {
+                        val wasLong = longPressFired
+                        longPressFired = false
+                        if (!wasLong) onClick()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .padding(horizontal = AppSpacing.Md, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // The channel number is a mono column: digits never shift while zapping.
+        Text(
+            text = channelNumber?.toString() ?: "—",
+            style = com.iptvplayer.core.ui.theme.monoStyle(small = true),
+            color = if (contentFocused) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            modifier = Modifier.width(28.dp),
+        )
+        Spacer(Modifier.width(AppSpacing.Sm))
+        ChannelLogo(
+            url = logoUrl,
+            contentDescription = name,
+            name = name,
+            width = 48.dp,
+            size = 48.dp,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (quality != null) {
+                    Spacer(Modifier.width(AppSpacing.Sm))
+                    MonoLabel(
+                        text = quality,
+                        color = if (contentFocused) {
+                            MaterialTheme.colorScheme.primary
                         } else {
-                            Modifier
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     )
-                    .onFocusChanged {
-                        contentFocused = it.isFocused
-                        if (it.isFocused) onFocused?.invoke()
-                    }
-                    .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
-                    // The pointer path (phones) and, innermost, the key path.
-                    // The key handler must see the event before clickable:
-                    // otherwise clickable runs its own press, and the key-up
-                    // after a long press plays the channel over the menu.
-                    .clickable(onClick = onClick)
-                    .onKeyEvent { event ->
-                        val center = event.key == Key.DirectionCenter ||
-                            event.key == Key.Enter || event.key == Key.NumPadEnter
-                        if (!center) return@onKeyEvent false
-                        when (event.type) {
-                            KeyEventType.KeyDown -> {
-                                // A held remote repeats the key; some remotes
-                                // flag a single event as a long press instead.
-                                val held = event.nativeKeyEvent.repeatCount >= 1 ||
-                                    event.nativeKeyEvent.flags and
-                                    android.view.KeyEvent.FLAG_LONG_PRESS != 0
-                                if (!held) {
-                                    longPressFired = false
-                                } else if (onLongPress != null && !longPressFired) {
-                                    longPressFired = true
-                                    onLongPress()
-                                }
-                                true
-                            }
-                            KeyEventType.KeyUp -> {
-                                val wasLong = longPressFired
-                                longPressFired = false
-                                if (!wasLong) onClick()
-                                true
-                            }
-                            else -> false
-                        }
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ChannelLogo(
-                    url = logoUrl,
-                    contentDescription = name,
-                    name = name,
-                    width = 60.dp,
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = program?.let {
+                    "${it.title}  ·  ${TimeFormat.range(it.startUtc, it.endUtc)}"
+                } ?: stringResource(R.string.live_no_guide),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (progress > 0f) {
+                Spacer(Modifier.height(AppSpacing.Xs))
+                LinearProgressIndicator(
+                    progress = { progress },
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
                 )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    MarqueeText(
-                        text = name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        focused = contentFocused,
-                    )
-                    MarqueeText(
-                        text = program?.let { "${it.title}  ·  ${TimeFormat.range(it.startUtc, it.endUtc)}" }
-                            ?: stringResource(R.string.live_no_guide),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        focused = contentFocused,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                    // The progress bar belongs to the programme line: it sits
-                    // under the text and spans only the text column, not the
-                    // whole row.
-                    val progress = if (showProgress && program != null) program.progressAt(now) else 0f
-                    if (progress > 0f) {
-                        Spacer(Modifier.height(4.dp))
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.dp),
-                        )
-                    }
-                }
-            }
-            if (quality != null) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = quality,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-            if (onToggleFavourite != null) {
-                Spacer(Modifier.width(8.dp))
-                IconButton(
-                    onClick = onToggleFavourite,
-                    modifier = Modifier.tvFocusable(
-                        RoundedCornerShape(8.dp),
-                        borderColor = MaterialTheme.colorScheme.primary,
-                    ),
-                ) {
-                    Icon(
-                        imageVector = if (isFavourite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                        contentDescription = stringResource(R.string.favourite_toggle),
-                        tint = if (isFavourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (onMapEpg != null) {
-                Spacer(Modifier.width(8.dp))
-                IconButton(
-                    onClick = onMapEpg,
-                    modifier = Modifier.tvFocusable(
-                        RoundedCornerShape(8.dp),
-                        borderColor = MaterialTheme.colorScheme.primary,
-                    ),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = stringResource(R.string.epg_map_title),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (onManage != null) {
-                Spacer(Modifier.width(8.dp))
-                IconButton(
-                    onClick = onManage,
-                    modifier = Modifier.tvFocusable(
-                        RoundedCornerShape(8.dp),
-                        borderColor = MaterialTheme.colorScheme.primary,
-                    ),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = stringResource(R.string.manage_channel_open),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         }
+        if (onToggleFavourite != null) {
+            Spacer(Modifier.width(AppSpacing.Xs))
+            CardAction(
+                icon = if (isFavourite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                description = stringResource(R.string.favourite_toggle),
+                tint = if (isFavourite) {
+                    MaterialTheme.colorScheme.secondary
+                } else {
+                    MaterialTheme.colorScheme.outline
+                },
+                onClick = onToggleFavourite,
+            )
+        }
+        if (onMapEpg != null) {
+            CardAction(
+                icon = Icons.Outlined.Edit,
+                description = stringResource(R.string.epg_map_title),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = onMapEpg,
+            )
+        }
+    }
+}
+
+/** A 40 dp target inside a card: present for the D-pad, quiet for the eye. */
+@Composable
+private fun CardAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    tint: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(AppRadius.MdShape)
+            .tvFocusable(AppRadius.MdShape, borderColor = MaterialTheme.colorScheme.primary)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
@@ -325,12 +315,13 @@ fun ChannelLogo(
     width: androidx.compose.ui.unit.Dp = size,
     name: String? = null,
 ) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(AppRadius.Md)
     Box(
         modifier = modifier
             .size(width = width, height = size)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
         contentAlignment = Alignment.Center,
     ) {
         val providerUrl = remember(url) { sanitizeImageUrl(url) }
