@@ -35,6 +35,9 @@ class SettingsRepository @Inject constructor(
             trustUnknownCertificates = prefs[KEY_TRUST_CERTS] ?: false,
             bufferSizeMs = (prefs[KEY_BUFFER_SIZE] ?: DEFAULT_BUFFER_MS).coerceIn(500, 10_000),
             liveRewindMb = (prefs[KEY_LIVE_REWIND_MB] ?: DEFAULT_LIVE_REWIND_MB).coerceIn(0, 512),
+            timeshiftEnabled = prefs[KEY_TIMESHIFT] ?: false,
+            timeshiftStorage = prefs[KEY_TIMESHIFT_STORAGE].toTimeshiftStorage(),
+            timeshiftMb = (prefs[KEY_TIMESHIFT_MB] ?: DEFAULT_TIMESHIFT_MB).coerceIn(32, 4_096),
             userAgent = prefs[KEY_USER_AGENT].orEmpty(),
             outputFormat = prefs[KEY_OUTPUT_FORMAT].toOutputFormat(),
             autoRefreshEnabled = prefs[KEY_AUTO_REFRESH] ?: true,
@@ -91,6 +94,16 @@ class SettingsRepository @Inject constructor(
     suspend fun setBufferSize(ms: Int) = put(KEY_BUFFER_SIZE, ms.coerceIn(500, 10_000))
 
     suspend fun setLiveRewind(mb: Int) = put(KEY_LIVE_REWIND_MB, mb.coerceIn(0, 512))
+
+    suspend fun setTimeshiftEnabled(enabled: Boolean) = put(KEY_TIMESHIFT, enabled)
+
+    suspend fun setTimeshiftStorage(storage: TimeshiftStorage) =
+        put(KEY_TIMESHIFT_STORAGE, storage.name)
+
+    suspend fun setTimeshiftMb(mb: Int) = put(KEY_TIMESHIFT_MB, mb.coerceIn(32, 4_096))
+
+    private fun String?.toTimeshiftStorage(): TimeshiftStorage =
+        TimeshiftStorage.entries.firstOrNull { it.name == this } ?: TimeshiftStorage.Disk
 
     suspend fun setUserAgent(value: String) = put(KEY_USER_AGENT, value.trim())
 
@@ -171,6 +184,7 @@ class SettingsRepository @Inject constructor(
     companion object {
         const val DEFAULT_BUFFER_MS = 1500
         const val DEFAULT_LIVE_REWIND_MB = 64
+        const val DEFAULT_TIMESHIFT_MB = 256
 
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_TMDB_KEY = stringPreferencesKey("tmdb_api_key")
@@ -182,6 +196,9 @@ class SettingsRepository @Inject constructor(
         private val KEY_TRUST_CERTS = booleanPreferencesKey("trust_unknown_certificates")
         private val KEY_BUFFER_SIZE = intPreferencesKey("buffer_size_ms")
         private val KEY_LIVE_REWIND_MB = intPreferencesKey("live_rewind_mb")
+        private val KEY_TIMESHIFT = booleanPreferencesKey("timeshift_enabled")
+        private val KEY_TIMESHIFT_STORAGE = stringPreferencesKey("timeshift_storage")
+        private val KEY_TIMESHIFT_MB = intPreferencesKey("timeshift_mb")
         private val KEY_USER_AGENT = stringPreferencesKey("user_agent")
         private val KEY_OUTPUT_FORMAT = stringPreferencesKey("output_format")
         private val KEY_AUTO_REFRESH = booleanPreferencesKey("auto_refresh")

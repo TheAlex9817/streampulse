@@ -483,6 +483,30 @@ class IptvPlayer(
         softwareOnly = !settings.useHardwareDecoding
         mainHandler.removeCallbacks(reconnect)
         networkRetries = 0
+        // A new stream gets a new ring. The old one is dropped: its segments
+        // belong to the channel that is gone.
+        timeshift?.stop()
+        timeshift = null
+        timeshiftUri = null
+        if (kind == StreamKind.LIVE && settings.timeshiftEnabled) {
+            val recorder = com.iptvplayer.core.player.timeshift.TimeshiftRecorder(
+                client = httpClient,
+                storage = settings.timeshiftStorage,
+                budgetBytes = settings.timeshiftMb.toLong() * 1024L * 1024L,
+                directory = java.io.File(context.cacheDir, "timeshift"),
+            )
+            timeshift = recorder
+            recorder.start(url) { playlistUri ->
+                mainHandler.post {
+                    // A channel change may have replaced the ring meanwhile.
+                    if (timeshift !== recorder || released) return@post
+                    timeshiftUri = playlistUri
+                    // The local window starts at the live edge of the ring.
+                    this@IptvPlayer.startPositionMs = 0L
+                    prepare(null)
+                }
+            }
+        }
         current = Playable(url, kind)
         attempts = PlaybackLadder.build(
             primaryUrl = url,
@@ -493,6 +517,9 @@ class IptvPlayer(
         this.startPositionMs = startPositionMs.coerceAtLeast(0L)
         prepare(attempts.first())
     }
+
+    private var timeshift: com.iptvplayer.core.player.timeshift.TimeshiftRecorder? = null
+    private var timeshiftUri: String? = null
 
     /** Back to the live edge after pausing or rewinding the buffer. */
     fun seekToLiveEdge() {
@@ -658,6 +685,9 @@ class IptvPlayer(
     override fun release() {
         if (released) return
         released = true
+        timeshift?.stop()
+        timeshift = null
+        timeshiftUri = null
         mainHandler.removeCallbacks(reconnect)
         mainHandler.removeCallbacks(stallWatchdog)
         exoPlayer.removeListener(playerListener)
@@ -686,7 +716,7 @@ class IptvPlayer(
                 decoderName = null,
             )
         }
-        val attemptUrl = attempt?.url ?: source.url
+        val attemptUrl = timeshiftUri ?: attempt?.url ?: source.url
         val item = MediaItem.Builder()
             .setUri(attemptUrl)
             .apply { attempt?.mimeHint?.let { setMimeType(it) } }

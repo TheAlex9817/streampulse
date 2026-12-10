@@ -381,6 +381,14 @@
     <string name="settings_buffer">Buffer</string>
     <string name="settings_buffer_summary">Higher is more stable, lower starts faster.</string>
     <string name="settings_buffer_value">%1$s s</string>
+    <string name="settings_timeshift">Timeshift</string>
+    <string name="settings_timeshift_summary">Keeps the live channel in a local ring so it can be rewound and paused. It uses a second connection to the provider.</string>
+    <string name="settings_timeshift_storage">Where the ring lives</string>
+    <string name="settings_timeshift_storage_summary">Disk survives a channel change; RAM is faster and disappears with the channel.</string>
+    <string name="settings_timeshift_disk">Disk</string>
+    <string name="settings_timeshift_ram">RAM</string>
+    <string name="settings_timeshift_size">Timeshift size</string>
+    <string name="settings_timeshift_size_summary">Minutes kept depend on the channel bitrate: 256 MB is about eight minutes at 4 Mbps.</string>
     <string name="settings_live_rewind">Live rewind buffer</string>
     <string name="settings_live_rewind_summary">Memory set aside to jump back in a live channel. About two minutes per 64 MB at 4 Mbps; it applies from the next channel you open.</string>
     <string name="settings_live_rewind_off">Off</string>

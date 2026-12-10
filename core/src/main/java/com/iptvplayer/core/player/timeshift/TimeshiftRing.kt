@@ -1,0 +1,79 @@
+package com.iptvplayer.core.player.timeshift
+
+import kotlin.math.ceil
+
+/** One chunk of what has already been received from a live channel. */
+data class TimeshiftSegment(
+    /** Monotonic sequence number; also the media sequence of the playlist. */
+    val sequence: Long,
+    val name: String,
+    val bytes: Long,
+    val seconds: Double,
+)
+
+/**
+ * The sliding window of a client-side timeshift.
+ *
+ * The live stream is tee-ed into segments as it arrives; this class decides what
+ * the player can still reach. It is deliberately pure — no files, no player — so
+ * the eviction and the playlist it renders can be tested without a device.
+ */
+class TimeshiftRing(
+    private val budgetBytes: Long,
+    private val segmentSeconds: Double,
+) {
+    private val segments = ArrayDeque<TimeshiftSegment>()
+
+    val size: Int get() = segments.size
+
+    val totalBytes: Long get() = segments.sumOf { it.bytes }
+
+    /** Seconds of live that can be rewound right now. */
+    val windowSeconds: Double get() = segments.sumOf { it.seconds }
+
+    /** True once there is enough for a player to open the playlist. */
+    val ready: Boolean get() = segments.size >= MIN_SEGMENTS
+
+    fun add(segment: TimeshiftSegment) {
+        if (segments.any { it.sequence == segment.sequence }) return
+        segments.addLast(segment)
+        evict()
+    }
+
+    /**
+     * Drops the oldest segments until the ring fits its budget.
+     *
+     * Two are always kept: a playlist with a single segment leaves the player
+     * nothing to seek within, and dropping everything on a big stream would
+     * make the window flicker to nothing.
+     */
+    fun evict() {
+        while (totalBytes > budgetBytes && segments.size > 2) {
+            segments.removeFirst()
+        }
+    }
+
+    fun oldest(): TimeshiftSegment? = segments.firstOrNull()
+
+    fun all(): List<TimeshiftSegment> = segments.toList()
+
+    /** The HLS playlist a player reads, as a live window without an end list. */
+    fun playlist(): String {
+        val first = segments.first()
+        return buildString {
+            appendLine("#EXTM3U")
+            appendLine("#EXT-X-VERSION:3")
+            appendLine("#EXT-X-TARGETDURATION:${ceil(segmentSeconds).toInt()}")
+            appendLine("#EXT-X-MEDIA-SEQUENCE:${first.sequence}")
+            segments.forEach { segment ->
+                appendLine("#EXTINF:${"%.3f".format(java.util.Locale.US, segment.seconds)},")
+                appendLine(segment.name)
+            }
+        }
+    }
+
+    companion object {
+        /** Below this a player would open a window it cannot move in. */
+        const val MIN_SEGMENTS = 3
+    }
+}

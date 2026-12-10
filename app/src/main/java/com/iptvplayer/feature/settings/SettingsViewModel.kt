@@ -211,6 +211,15 @@ class SettingsViewModel @Inject constructor(
     fun setLiveRewind(mb: Int) =
         update { settingsRepository.setLiveRewind(mb) }
 
+    fun setTimeshiftEnabled(enabled: Boolean) =
+        update { settingsRepository.setTimeshiftEnabled(enabled) }
+
+    fun setTimeshiftStorage(storage: com.iptvplayer.core.data.prefs.TimeshiftStorage) =
+        update { settingsRepository.setTimeshiftStorage(storage) }
+
+    fun setTimeshiftMb(mb: Int) =
+        update { settingsRepository.setTimeshiftMb(mb) }
+
     fun setPreferredAudioLanguage(value: String) =
         update { settingsRepository.setPreferredAudioLanguage(value) }
 
