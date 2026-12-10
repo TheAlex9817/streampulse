@@ -303,3 +303,20 @@ Media3's allocator and did not retain from keyframes, so the request had nothing
 The caveat is the important part: a live MPEG-TS stream is not seekable in Media3, so the
 budget only buys anything on a source with a window (HLS with DVR). Switching the playlist
 output to HLS is the lever. Not verified on a device: the Shield was offline.
+
+### L13 (2026-12-10) The shield moved to 192.168.1.13, and the rewind test
+
+L13.1 verbatim: "La .84 es la ip de ahora en shield. Mpeg-ts no será navegable para volver al
+pasado pero si guardamos x mb al reproducir si que podremos volver atras".
+
+Tested on the device with a live LaLiga TS channel:
+
+- The OSD reports no scrub bar and no "Go live", which means `isCurrentMediaItemSeekable`
+  is false for this stream: Media3 refuses to move a live progressive stream in time.
+- A forced leftward drag (the app's own seek gesture, 900 px) did not rewind the feed: the
+  broadcast clock went from 92:21 to 93:09, i.e. it kept running forward. The back buffer
+  cannot override the window flag.
+
+So the megabytes are necessary but not sufficient: they only buy something where the source
+exposes a window (HLS with DVR). The test to confirm it is switching the playlist output to
+HLS and watching `seekable` become true.
