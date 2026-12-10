@@ -341,3 +341,22 @@ The three honest routes to "homemade rewind", cheapest first:
    to it (or play from it with a delay). Feasible but it is a media-pipeline project, not a
    settings row: disk I/O on the box, a second source, and the position bookkeeping
    between the live edge and the file.
+
+### L15 (2026-12-11) Timeshift: what the provider allows
+
+L15.1 verbatim: "Disco por defecto y ram seleccionable. Todo configurable".
+
+Built in 6801cc7, off by default:
+
+- `TimeshiftRing` (sliding window: eviction by byte budget, minimum of two segments, HLS
+  live playlist) with tests; `TimeshiftRecorder` (tee a live stream into segments + local
+  playlist); `TimeshiftServer` (loopback HTTP for the RAM variant); settings for on/off,
+  disk or RAM, and 128/256/512/1024 MB; the player switches to the local window when ready.
+
+Measured on the Shield: the ring stops after its first megabyte and never becomes ready.
+A second direct request to the same stream is refused outright. The provider does not
+serve two concurrent streams, so a ring with its own connection cannot grow.
+
+The architecture that fits this provider is a local proxy: one upstream connection, fanned
+out to the player and the ring, with the playlist served from loopback. That is the next
+slice; it also removes the "second connection" cost from the setting.
