@@ -46,15 +46,15 @@ plus `./gradlew :core:testDebugUnitTest :app:testDebugUnitTest`.
 
 | ID | Spec | Route | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| T1 | S1 | inline | pending | theme/Color.kt, Theme.kt, Type.kt, AccentColors.kt, Dimens.kt, res/font |
-| T2 | S1, S3 | inline | pending | modifier/Focus.kt, components/Pills.kt |
-| T3 | S2 | inline | pending | navigation/AppShell.kt, Destinations.kt |
-| T4 | S4a | inline | pending | feature/live/LiveTvScreen.kt, ChannelRow.kt |
-| T5 | S4b | inline | pending | feature/player/PlayerScreen.kt |
-| T6 | S4c | inline | pending | feature/multiview/MultiviewScreen.kt |
-| T7 | S4d | inline | pending | feature/guide/GuideScreen.kt |
-| T8 | S4e | inline | pending | core/ui/catalog/CatalogGridScreen.kt, HeroBanner.kt, PosterCard.kt |
-| T9 | S5 | inline | pending | assembleDebug + unit tests |
+| T1 | S1 | inline | done | 5d08efe — theme/Color.kt, Theme.kt, Type.kt, AccentColors.kt, Dimens.kt, res/font |
+| T2 | S1, S3 | inline | done | 5d08efe — modifier/Focus.kt, components/Primitives.kt |
+| T3 | S2 | inline | done | 5d08efe — navigation/AppShell.kt, Destinations.kt |
+| T4 | S4a | inline | done | 8c76d74 — feature/live/LiveTvScreen.kt, ChannelRow.kt |
+| T5 | S4b | inline | done | 25ae04e — feature/player/PlayerScreen.kt |
+| T6 | S4c | inline | done | 1683ecf — feature/multiview/MultiviewScreen.kt |
+| T7 | S4d | inline | done | 4d47db9 — feature/guide/GuideScreen.kt |
+| T8 | S4e | inline | done | 812ca12 — core/ui/catalog/CatalogGridScreen.kt, HeroBanner.kt, PosterCard.kt |
+| T9 | S5 | inline | done | :core + :app unit tests green, :app:assembleDebug 32 MB |
 
 ## Log
 
@@ -108,3 +108,23 @@ The app already lets the viewer pick an accent (`AccentColor`). The design's eme
 added as a new value and becomes the default for fresh installs; a stored preference still
 wins, so nobody's chosen colour is silently replaced. `AccentColor` stays in the prefs
 file untouched otherwise (adding an entry does not change a data model).
+
+### L4 Verification evidence
+
+- `./gradlew :core:compileDebugKotlin` and `:app:compileDebugKotlin`: no errors, no
+  compiler warnings.
+- `./gradlew :core:testDebugUnitTest :app:testDebugUnitTest`: BUILD SUCCESSFUL
+  (includes AccentColorsTest, which pins one colour per accent and readable text).
+- `./gradlew :app:assembleDebug`: BUILD SUCCESSFUL, 32 MB APK.
+- Not verified on a device: the Shield (192.168.1.12) had the debug build in the
+  foreground, so installing over it would have interrupted the viewer. The APK is
+  ready at app/build/outputs/apk/debug/app-debug.apk.
+
+### L5 Known constraints of the pass
+
+- The design's spotlight uses a broadcast still; a channel has none, so the panel
+  is a tonal gradient with the real logo on it.
+- The per-channel bitrate only exists for channels the player has measured; the
+  rest show the estimate from the name (`≈ 1080p`), never an invented Mbps.
+- Series detail, playlists, settings and search inherit the new tokens but keep
+  their old layouts: they were not in the five reference screens.
