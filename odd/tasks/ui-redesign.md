@@ -320,3 +320,24 @@ Tested on the device with a live LaLiga TS channel:
 So the megabytes are necessary but not sufficient: they only buy something where the source
 exposes a window (HLS with DVR). The test to confirm it is switching the playlist output to
 HLS and watching `seekable` become true.
+
+### L14 (2026-12-10) HLS test, and what "homemade rewind" would take
+
+L14.1 verbatim: "Si" (go ahead with the HLS test) and "si no lo tiene no hay forma de hacerlo
+casero? Aunque estemos viéndolo en directo no podemos ir guardando lo ya visto para
+retroceder?".
+
+Forced `outputFormat = HLS` (default flipped, built, installed, played) and opened Stream
+info: the container still reads **MPEG-TS**, so this provider ignores the .m3u8 request (or
+the ladder fell back). No HLS window, no DVR, `seekable` stays false. Reverted the default.
+
+The three honest routes to "homemade rewind", cheapest first:
+
+1. Provider catchup: if the channel publishes an archive, the guide's "Watch from start"
+   already plays it. Nothing to build.
+2. Record while watching: the app already records a channel to disk (the red button) and
+   the recording scrubs. That is a timeshift, just not a transparent one.
+3. Transparent DVR: tee the incoming TS into a ring file while playing and switch playback
+   to it (or play from it with a delay). Feasible but it is a media-pipeline project, not a
+   settings row: disk I/O on the box, a second source, and the position bookkeeping
+   between the live edge and the file.
