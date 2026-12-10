@@ -249,3 +249,36 @@ Found and NOT fixed, because the fix is a focus-design change and not a style on
   reachable either) and moving the focus target to the tile's name bar (the initial focus
   was then lost). The actions still work with a pointer and the tile still activates,
   changes channel and full-screens with the remote.
+
+### L11 (2026-12-10) Player: duplicated channel, unreachable error, no network
+
+L11.1 verbatim, three reports: "Las acciones de cuando falla un canal no son accesibles
+desde el mando y parecen antiguas con los botones azules"; "Queda raro el número de
+canales donde está ahora mismo cortando una categoría"; "Al pasar de categorias el
+selector se ve solo al pasar y no se queda bordeando en verde sobre el que estas".
+
+L11.2 verbatim: "No hay ninguna comprobación de que tengas Internet, eso habría que
+checkearlo al darle a reproducir piensa que hay fallo y es que no hay conexion".
+
+L11.3 verbatim: "Al cambiar de canal sale arriba el canal y luego por encima otro mas con
+el canal, esa info esta duplicada, me gusta la que es centrada y negrita, la que esta
+cerca de la flecha de retroceso la quitaba".
+
+Fixed in 497d236 and b2019a5:
+
+- A live channel is named once: the zap banner keeps it, the header keeps the back arrow
+  and the quick actions, and the channel number plus the picture move to the programme
+  panel, into the slot the times leave empty when there is no guide. Films and episodes
+  keep their title, which nothing else would show.
+- The failed-playback overlay was unreachable because the player's preview key handler
+  swallowed OK before it reached the buttons: the overlay now owns the keys, lands on
+  Retry and uses the design's pills.
+- `Connectivity.isOnline` (validated network) gives the overlay a "No internet connection"
+  face and hides "Try another source", which is what sent viewers looking for a broken
+  stream that was a dead network.
+- The channel count moved out of the filter row; a selected chip rings in the surface
+  colour, because an emerald ring on an emerald chip was invisible.
+- The programme panel shows the time left, not the total length, and "Next" has a gap.
+
+NOT verified on screen: the Shield dropped off the network (connection refused) after
+the first three fixes, so the last batch is compile and tests only.
