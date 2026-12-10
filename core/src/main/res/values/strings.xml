@@ -101,6 +101,7 @@
     <!-- Player -->
     <string name="player_now">Now</string>
     <string name="player_next_programme">Next %1$s · %2$s</string>
+    <string name="player_remaining">%1$s left</string>
     <string name="player_no_guide">No programme information</string>
     <string name="player_channel_number">Channel %1$d</string>
     <string name="player_play">Play</string>
