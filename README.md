@@ -11,7 +11,7 @@ playlist management, live TV, XMLTV EPG, background sync, VOD and series.
 ## Quick path
 
 ```bash
-# Requirements: JDK 21 and Android SDK 35 (compileSdk). Everything else is in the wrapper.
+# Requirements: JDK 17+ and Android SDK 36 (compileSdk). Everything else is in the wrapper.
 export JAVA_HOME=/path/to/jdk-21
 
 ./gradlew :app:installDebug          # build and install on the connected device
