@@ -187,3 +187,26 @@ What the reference cannot give the app, and is not a defect:
   from the name.
 - The design canvas is 1440x1024; a television is 960x540 dp, so one poster row plus its
   title is the maximum under the hero.
+
+### L8 (2026-12-10) Focus and card names, from the viewer
+
+L8.1 verbatim: "El focus sobre lo seleccionado muestra un rectángulo mas oscuro algo
+feo, fijate en tus capturas y busca errores" and "Hay que hacer que los nombres de los
+canales se vean completos, como en el diseño, si hay que poner la fuente mas pequeña se
+hace".
+
+Ampliated the captures to 3x and found the artifact was not the ring: `graphicsLayer`'s
+`shadowElevation` without a shape casts a *rectangular* shadow, visible as a slab inside a
+pill or a card. Removed from `tvFocusable` and `focusRing`.
+
+The ring itself moved outside the tab (2 dp gap, `onSurface` colour): emerald on emerald
+vanishes, and a dark green ring on the selected tab read as a box.
+
+The Material ripple paints its state layer inside the clickable bounds — another rectangle
+over a rounded shape. On a television `LocalIndication` is a no-op node; phones keep it.
+First attempt crashed ("Cannot delegate to an already delegated node") because the factory
+returned a singleton node: `create()` must return a new instance per clickable.
+
+Channel cards: the name owns its line at `bodySmall` semibold and the telemetry moved
+beside the programme, so `[ES] (En Pruebas) M+ LaLiga HDR` is no longer cut. The EPG pencil
+left the card (mapping stays in the long-press menu), matching the reference's single star.
