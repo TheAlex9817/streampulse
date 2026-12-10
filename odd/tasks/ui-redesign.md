@@ -225,3 +225,27 @@ Left alone on purpose, all pre-existing and outside the presentation layer:
 - The Recordings section prints "No recordings yet" under a header that lists a scheduled
   one: the label belongs to the finished list, not the scheduled one.
 - After cancelling the last reminder, focus leaves the section and lands on the shell tab.
+
+### L10 (2026-12-10) Account expiry and the player / multiview pass
+
+L10.1 verbatim: "Falta la fecha de expiration de las listas de iptv, no lo mostramos en
+ningun lado" and "Haz la pasada a conciencia que dijiste".
+
+Done in 93cfa12:
+
+- The playlist card shows the expiry date (updated / connections / guide / expires, as in
+  the reference), in amber, red once passed, "—" when the panel never sent one.
+- The account sentence keeps only expired, suspended and trial.
+- Numbers and dates no longer follow the device locale: on a Spanish Shield the cards read
+  "15.296" and "feb." inside an English screen, and the info panel "0,79 Mbps".
+- Player: the timeshift bar was still white; the record dot is coral until it records.
+
+Found and NOT fixed, because the fix is a focus-design change and not a style one:
+
+- In Multiview the four quick actions of a tile cannot be reached with the D-pad. The tile
+  is a focus target (it must be, for the initial focus and the whole-tile activation), and
+  Compose's directional search leaves it for the header instead of entering its children.
+  Tried and reverted: moving the actions to a bar above the grid (the bar was not
+  reachable either) and moving the focus target to the tile's name bar (the initial focus
+  was then lost). The actions still work with a pointer and the tile still activates,
+  changes channel and full-screens with the remote.
