@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,14 +24,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,11 +58,20 @@ import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.ui.components.AppPill
 import com.iptvplayer.core.ui.components.EmptyState
+import com.iptvplayer.core.ui.components.IconPill
+import com.iptvplayer.core.ui.components.LiveBadge
 import com.iptvplayer.core.ui.components.LoadingBox
-import com.iptvplayer.core.ui.components.appChipColors
+import com.iptvplayer.core.ui.components.MonoLabel
+import com.iptvplayer.core.ui.components.PillButton
+import com.iptvplayer.core.ui.components.PillTone
+import com.iptvplayer.core.ui.modifier.focusRing
+import com.iptvplayer.core.ui.modifier.minTouchTarget
 import com.iptvplayer.core.ui.modifier.tvFocusable
-import com.iptvplayer.core.ui.theme.LocalExtraColors
+import com.iptvplayer.core.ui.theme.AppRadius
+import com.iptvplayer.core.ui.theme.AppSpacing
+import com.iptvplayer.core.ui.theme.LocalIsTv
 import com.iptvplayer.feature.live.ChannelLogo
 import com.iptvplayer.core.common.CatchupTemplate
 import kotlin.math.roundToInt
@@ -73,6 +88,8 @@ fun GuideScreen(
     val filters by viewModel.filters.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val guideTextScale by viewModel.guideTextScale.collectAsStateWithLifecycle()
+    val reminders by viewModel.reminders.collectAsStateWithLifecycle()
+    val scheduledRecordings by viewModel.scheduledRecordings.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<Pair<Stream, EpgProgram>?>(null) }
 
     when {
@@ -117,49 +134,62 @@ fun GuideScreen(
                 onProgramClick = { stream, program -> selected = stream to program },
                 modifier = Modifier.weight(1f),
             )
+            selected?.let { (stream, program) ->
+                ProgramInspector(
+                    stream = stream,
+                    program = program,
+                    isReminded = reminders.any {
+                        it.playlistId == stream.playlistId && it.uid == stream.uid &&
+                            it.xmltvChannelId == stream.epgKey && it.startUtc == program.startUtc
+                    },
+                    isScheduled = scheduledRecordings.any {
+                        it.playlistId == stream.playlistId && it.uid == stream.uid &&
+                            it.startUtc == program.startUtc
+                    },
+                    onWatch = {
+                        selected = null
+                        onOpenStream(stream)
+                    },
+                    onWatchCatchup = if (
+                        CatchupTemplate.isAvailable(stream, program, System.currentTimeMillis())
+                    ) {
+                        {
+                            selected = null
+                            onPlayCatchup(stream, program)
+                        }
+                    } else {
+                        null
+                    },
+                    onToggleReminder = {
+                        if (reminders.any {
+                                it.playlistId == stream.playlistId && it.uid == stream.uid &&
+                                    it.xmltvChannelId == stream.epgKey &&
+                                    it.startUtc == program.startUtc
+                            }
+                        ) {
+                            viewModel.cancelReminder(stream, program)
+                        } else {
+                            viewModel.setReminder(stream, program)
+                        }
+                    },
+                    onRemindAndSwitch = { viewModel.setReminder(stream, program, autoSwitch = true) },
+                    onToggleRecording = {
+                        if (scheduledRecordings.any {
+                                it.playlistId == stream.playlistId && it.uid == stream.uid &&
+                                    it.startUtc == program.startUtc
+                            }
+                        ) {
+                            viewModel.cancelRecording(stream, program)
+                        } else {
+                            viewModel.scheduleRecording(stream, program)
+                        }
+                    },
+                    onDismiss = { selected = null },
+                )
+            }
         }
     }
 
-    val reminders by viewModel.reminders.collectAsStateWithLifecycle()
-    val scheduledRecordings by viewModel.scheduledRecordings.collectAsStateWithLifecycle()
-    selected?.let { (stream, program) ->
-        val isReminded = reminders.any {
-            it.playlistId == stream.playlistId && it.uid == stream.uid &&
-                it.xmltvChannelId == stream.epgKey && it.startUtc == program.startUtc
-        }
-        val isScheduled = scheduledRecordings.any {
-            it.playlistId == stream.playlistId && it.uid == stream.uid &&
-                it.startUtc == program.startUtc
-        }
-        ProgramDialog(
-            stream = stream,
-            program = program,
-            isReminded = isReminded,
-            isScheduled = isScheduled,
-            onWatch = {
-                selected = null
-                onOpenStream(stream)
-            },
-            onWatchCatchup = if (CatchupTemplate.isAvailable(stream, program, System.currentTimeMillis())) {
-                {
-                    selected = null
-                    onPlayCatchup(stream, program)
-                }
-            } else {
-                null
-            },
-            onToggleReminder = {
-                if (isReminded) viewModel.cancelReminder(stream, program)
-                else viewModel.setReminder(stream, program)
-            },
-            onRemindAndSwitch = { viewModel.setReminder(stream, program, autoSwitch = true) },
-            onToggleRecording = {
-                if (isScheduled) viewModel.cancelRecording(stream, program)
-                else viewModel.scheduleRecording(stream, program)
-            },
-            onDismiss = { selected = null },
-        )
-    }
 }
 
 @Composable
@@ -174,41 +204,81 @@ private fun GuideToolbar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = if (LocalIsTv.current) 0.dp else 12.dp, vertical = AppSpacing.Sm),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Md),
     ) {
         LazyRow(
             modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.Md),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(listOf(0 to R.string.guide_today, 1 to R.string.guide_tomorrow)) { (offset, label) ->
-                FilterChip(
-                    selected = filters.dayOffset == offset,
-                    onClick = { onSelectDay(offset) },
-                    label = { Text(stringResource(label)) },
-                    colors = appChipColors(),
+            // The day switch is one pill, like the grid switcher of Multiview.
+            item(key = "days") {
+                AppPill {
+                    listOf(0 to R.string.guide_today, 1 to R.string.guide_tomorrow).forEach {
+                            (offset, label) ->
+                        GuidePill(
+                            label = stringResource(label),
+                            selected = filters.dayOffset == offset,
+                            onClick = { onSelectDay(offset) },
+                        )
+                    }
+                }
+            }
+            item(key = "now") {
+                // The clock the grid is anchored to, in the same mono the guide
+                // uses for every other time.
+                MonoLabel(
+                    text = stringResource(
+                        R.string.guide_now_indicator,
+                        TimeFormat.time(System.currentTimeMillis()),
+                    ),
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
             if (playlists.size > 1) {
                 items(playlists, key = { it.id }) { playlist ->
-                    FilterChip(
+                    GuidePill(
+                        label = playlist.name,
                         selected = playlist.id == filters.playlistId,
                         onClick = { onSelectPlaylist(playlist.id) },
-                        label = {
-                            Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        colors = appChipColors(),
                     )
                 }
             }
         }
-        TextButton(onClick = onSync, enabled = !syncing) {
-            Text(
-                stringResource(if (syncing) R.string.guide_syncing else R.string.guide_sync),
-            )
-        }
+        PillButton(
+            label = stringResource(if (syncing) R.string.guide_syncing else R.string.guide_sync),
+            icon = Icons.Outlined.Sync,
+            enabled = !syncing,
+            onClick = onSync,
+        )
     }
+}
+
+/** A pill of the guide bar: tonal, emerald when it is the current choice. */
+@Composable
+private fun GuidePill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        color = if (selected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .minTouchTarget()
+            .clip(AppRadius.PillShape)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+            )
+            .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+            .clickable(onClick = onClick)
+            .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
+    )
 }
 
 /**
@@ -246,14 +316,27 @@ private fun GuideGrid(
                 .height(timeAxisHeight),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(modifier = Modifier.width(channelWidth))
+            Text(
+                text = stringResource(R.string.guide_channel_column),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(channelWidth).padding(start = 8.dp),
+            )
             Row(modifier = Modifier.horizontalScroll(scroll)) {
                 var tick = windowStart
+                val now = System.currentTimeMillis()
                 while (tick < windowEnd) {
+                    // The hour we are in is emerald: it is the anchor of the whole
+                    // grid, and the only red-free way to mark "now" on a ruler.
+                    val current = now >= tick && now < tick + 3_600_000L
                     Text(
                         text = TimeFormat.time(tick),
                         style = MaterialTheme.typography.labelMedium.scaled(scale),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (current) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         // The label starts where a programme block starts; the
                         // 2 dp matches the block gutter so edges and labels
                         // share the same origin.
@@ -265,15 +348,34 @@ private fun GuideGrid(
                 }
             }
         }
-        HorizontalDivider()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(rows, key = { it.stream.id }) { row ->
-                GuideChannelRow(
-                    row = row,
-                    scroll = scroll,
-                    scale = scale,
-                    onProgramClick = onProgramClick,
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(rows, key = { it.stream.id }) { row ->
+                    GuideChannelRow(
+                        row = row,
+                        scroll = scroll,
+                        scale = scale,
+                        onProgramClick = onProgramClick,
+                    )
+                }
+            }
+            // The "now" bar: one emerald line across every row, moving with the
+            // shared horizontal scroll, so the viewer can see how far into the
+            // hour every programme is.
+            val nowMinutes = (System.currentTimeMillis() - windowStart) / 60_000f
+            val windowMinutes = (windowEnd - windowStart) / 60_000f
+            if (nowMinutes in 0f..windowMinutes) {
+                Box(
+                    modifier = Modifier
+                        .offset(
+                            x = channelWidth + MinuteWidth * nowMinutes -
+                                with(density) { scroll.value.toDp() },
+                        )
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.primary),
                 )
             }
         }
@@ -293,38 +395,35 @@ private fun GuideChannelRow(
             .height(RowHeight * scale),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // The channel column stays put while the timeline scrolls under it.
         Row(
             modifier = Modifier
                 .width(ChannelColumnWidth * scale.coerceIn(1f, 1.4f))
                 .fillMaxHeight()
-                .padding(horizontal = 8.dp),
+                .padding(start = 8.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ChannelLogo(
                 url = row.stream.effectiveLogoUrl,
                 contentDescription = null,
-                size = 34.dp,
+                size = 36.dp,
                 name = row.stream.displayName,
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(AppSpacing.Sm))
             Column {
                 Text(
                     text = row.stream.displayName,
-                    style = MaterialTheme.typography.bodySmall.scaled(scale),
+                    style = MaterialTheme.typography.titleSmall.scaled(scale),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 row.stream.channelNumber?.let { number ->
-                    Text(
-                        text = number.toString(),
-                        style = MaterialTheme.typography.labelSmall.scaled(scale),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    MonoLabel(text = number.toString())
                 }
             }
         }
-        VerticalDivider()
+        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(
             modifier = Modifier
                 .fillMaxHeight()
@@ -359,8 +458,7 @@ private fun ProgramCell(
     scale: Float,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(8.dp)
-    val extra = LocalExtraColors.current
+    val shape = RoundedCornerShape(AppRadius.Lg)
     val now = System.currentTimeMillis()
     val live = now >= program.startUtc && now < program.endUtc
 
@@ -369,52 +467,66 @@ private fun ProgramCell(
             .width(width)
             .padding(2.dp)
             .fillMaxHeight()
-            .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
-            .clip(shape)
+            // A guide block must not grow: it would cover the next programme.
+            .focusRing(shape = shape)
             .background(
                 if (live) {
-                    MaterialTheme.colorScheme.surfaceContainerHighest
+                    MaterialTheme.colorScheme.surfaceContainerHigh
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
+                    MaterialTheme.colorScheme.surfaceContainer
                 },
             )
-            // The accent marks the on-air block with a thin border instead of a
-            // saturated slab, so the timeline stays readable.
             .border(
-                width = if (live) 1.dp else 0.dp,
-                color = MaterialTheme.colorScheme.primary,
+                width = 1.dp,
+                color = if (live) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
                 shape = shape,
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = AppSpacing.Sm, vertical = 6.dp),
     ) {
         Text(
             text = program.title,
-            style = MaterialTheme.typography.bodySmall.scaled(scale),
+            style = MaterialTheme.typography.titleSmall.scaled(scale),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            text = TimeFormat.time(program.startUtc),
-            style = MaterialTheme.typography.labelSmall.scaled(scale),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        MonoLabel(
+            text = "${TimeFormat.time(program.startUtc)} – ${TimeFormat.time(program.endUtc)}",
+            color = if (live) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
         )
         if (live) {
             Spacer(Modifier.weight(1f))
             LinearProgressIndicator(
                 progress = { program.progressAt(now) },
-                color = extra.live,
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp),
+                    .height(3.dp)
+                    .clip(AppRadius.PillShape),
             )
         }
     }
 }
 
+/**
+ * The inspector at the bottom of the screen: the programme the viewer selected,
+ * with the actions that belong to it. It replaces the modal dialog, so the grid
+ * stays visible and the times keep their context.
+ */
 @Composable
-private fun ProgramDialog(
+private fun ProgramInspector(
     stream: Stream,
     program: EpgProgram,
     isReminded: Boolean,
@@ -426,74 +538,105 @@ private fun ProgramDialog(
     onToggleRecording: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(program.title) },
-        text = {
-            Column {
-                Text(
+    val now = System.currentTimeMillis()
+    val live = now >= program.startUtc && now < program.endUtc
+    val shape = RoundedCornerShape(AppRadius.Xxl)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = AppSpacing.Sm)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .padding(horizontal = AppSpacing.Lg, vertical = AppSpacing.Md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+            ) {
+                if (live) {
+                    LiveBadge(label = stringResource(R.string.guide_on_air))
+                }
+                MonoLabel(
                     text = "${TimeFormat.dayLabel(program.startUtc)} · " +
                         "${TimeFormat.range(program.startUtc, program.endUtc)} · " +
-                        TimeFormat.duration(program.startUtc, program.endUtc),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        "${TimeFormat.duration(program.startUtc, program.endUtc)} · " +
+                        stream.displayName,
+                    color = MaterialTheme.colorScheme.primary,
                 )
+            }
+            Text(
+                text = program.title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            program.description?.takeIf { it.isNotBlank() }?.let { description ->
                 Text(
-                    text = stream.displayName,
-                    style = MaterialTheme.typography.labelMedium,
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                program.description?.takeIf { it.isNotBlank() }?.let { description ->
-                    Text(
-                        text = description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                }
             }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                onWatchCatchup?.let { watchCatchup ->
-                    TextButton(onClick = watchCatchup) {
-                        Text(stringResource(R.string.guide_watch_catchup))
-                    }
-                }
-                TextButton(onClick = onWatch) {
-                    Text(stringResource(R.string.guide_watch))
-                }
+        }
+        Spacer(Modifier.width(AppSpacing.Lg))
+        // A narrow phone cannot hold five actions on one row: they scroll
+        // instead of shrinking below a comfortable touch target.
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+        ) {
+            PillButton(
+                label = stringResource(R.string.guide_watch),
+                icon = Icons.Filled.PlayArrow,
+                tone = PillTone.Primary,
+                onClick = onWatch,
+            )
+            onWatchCatchup?.let { catchup ->
+                PillButton(
+                    label = stringResource(R.string.guide_watch_catchup),
+                    icon = Icons.Outlined.History,
+                    onClick = catchup,
+                )
             }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onToggleRecording) {
-                    Text(
-                        stringResource(
-                            if (isScheduled) R.string.guide_cancel_recording else R.string.guide_record,
-                        ),
-                    )
-                }
-                if (isReminded) {
-                    TextButton(onClick = onToggleReminder) {
-                        Text(stringResource(R.string.reminder_cancel))
-                    }
-                } else {
-                    TextButton(onClick = onToggleReminder) {
-                        Text(stringResource(R.string.reminder_set))
-                    }
-                    // The second action is the whole point of the pair: it takes
-                    // the viewer to the channel when the programme starts.
-                    TextButton(onClick = onRemindAndSwitch) {
-                        Text(stringResource(R.string.reminder_set_switch))
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.action_close))
-                }
+            PillButton(
+                label = stringResource(
+                    if (isScheduled) R.string.guide_cancel_recording else R.string.guide_record,
+                ),
+                icon = Icons.Filled.FiberManualRecord,
+                onClick = onToggleRecording,
+            )
+            PillButton(
+                label = stringResource(
+                    if (isReminded) R.string.reminder_cancel else R.string.reminder_set,
+                ),
+                icon = Icons.Outlined.Notifications,
+                onClick = onToggleReminder,
+            )
+            if (!isReminded) {
+                // The second action is the whole point of the pair: it takes the
+                // viewer to the channel when the programme starts.
+                PillButton(
+                    label = stringResource(R.string.reminder_set_switch),
+                    onClick = onRemindAndSwitch,
+                )
             }
-        },
-    )
+            IconPill(
+                icon = Icons.Outlined.Close,
+                contentDescription = stringResource(R.string.action_close),
+                onClick = onDismiss,
+            )
+        }
+    }
 }
 
 /**
