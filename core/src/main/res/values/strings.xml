@@ -88,6 +88,8 @@
     <string name="series_not_found">This series is no longer in the playlist.</string>
     <string name="series_episodes_count">%1$d episodes</string>
     <string name="series_season">Season %1$d</string>
+    <string name="series_episodes_title">Episodes</string>
+    <string name="series_play_first">Play first episode</string>
     <string name="series_episode_number">E%1$d</string>
     <string name="series_episode_label">S%1$d E%2$d</string>
     <string name="series_minutes">%1$d min</string>
@@ -244,6 +246,9 @@
     <string name="search_kind_channel">Channel</string>
     <string name="search_kind_movie">Movie</string>
     <string name="search_kind_series">Series</string>
+    <string name="search_kind_programme">EPG</string>
+    <string name="search_filter_all">All (%1$d)</string>
+    <string name="search_filter_media">Movies and series</string>
 
     <!-- Relative time labels, resolved by core/common/TimeFormat -->
     <string name="time_today">Today</string>
@@ -259,6 +264,10 @@
     <string name="playlist_delete_title">Remove playlist?</string>
     <string name="playlist_delete_body">The channels and guide data of “%1$s” will be removed from this device.</string>
     <string name="playlist_counts">%1$d live · %2$d movies · %3$d series</string>
+    <string name="playlist_updated">Updated</string>
+    <string name="playlist_live">Live</string>
+    <string name="playlist_catalogue">Catalogue</string>
+    <string name="playlist_epg">EPG</string>
     <string name="playlist_epg_count">%1$d programmes in the guide</string>
     <string name="playlist_last_refresh">Updated %1$s</string>
     <string name="playlist_never_refreshed">Never updated</string>
