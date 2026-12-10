@@ -210,3 +210,18 @@ returned a singleton node: `create()` must return a new instance per clickable.
 Channel cards: the name owns its line at `bodySmall` semibold and the telemetry moved
 beside the programme, so `[ES] (En Pruebas) M+ LaLiga HDR` is no longer cut. The EPG pencil
 left the card (mapping stays in the long-press menu), matching the reference's single star.
+
+### L9 (2026-12-10) Second hunt for defects
+
+L9.1 verbatim: "Busca mas fallos". Walked the guide, search and settings again with the
+remote and at full resolution. Six fixed in 879a17e (guide overscan, guide density,
+a ticking clock, mono ellipsis, two-line channel names, keyed search sections, and Down
+escaping the search field).
+
+Left alone on purpose, all pre-existing and outside the presentation layer:
+
+- A recording whose window has passed shows as "Missed" forever with no delete action
+  (only pending or running ones offer Cancel).
+- The Recordings section prints "No recordings yet" under a header that lists a scheduled
+  one: the label belongs to the finished list, not the scheduled one.
+- After cancelling the last reminder, focus leaves the section and lands on the shell tab.
