@@ -166,6 +166,8 @@ fun ChannelRow(
             // The content takes the room the row has, so a long channel name
             // uses the space instead of being cut next to an empty screen.
             var contentFocused by remember { mutableStateOf(false) }
+            // Shared between the key-down and key-up halves of one press.
+            var longPressFired by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -181,25 +183,39 @@ fun ChannelRow(
                         if (it.isFocused) onFocused?.invoke()
                     }
                     .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
-                    // D-pad long press: a held OK repeats the key event.
+                    // The pointer path (phones) and, innermost, the key path.
+                    // The key handler must see the event before clickable:
+                    // otherwise clickable runs its own press, and the key-up
+                    // after a long press plays the channel over the menu.
+                    .clickable(onClick = onClick)
                     .onKeyEvent { event ->
                         val center = event.key == Key.DirectionCenter ||
                             event.key == Key.Enter || event.key == Key.NumPadEnter
-                        // A held remote repeats the key; some remotes instead
-                        // flag a single event as a long press, so both count.
-                        val held = event.nativeKeyEvent.repeatCount >= 1 ||
-                            event.nativeKeyEvent.flags and
-                            android.view.KeyEvent.FLAG_LONG_PRESS != 0
-                        if (onLongPress != null && center &&
-                            event.type == KeyEventType.KeyDown && held
-                        ) {
-                            onLongPress()
-                            true
-                        } else {
-                            false
+                        if (!center) return@onKeyEvent false
+                        when (event.type) {
+                            KeyEventType.KeyDown -> {
+                                // A held remote repeats the key; some remotes
+                                // flag a single event as a long press instead.
+                                val held = event.nativeKeyEvent.repeatCount >= 1 ||
+                                    event.nativeKeyEvent.flags and
+                                    android.view.KeyEvent.FLAG_LONG_PRESS != 0
+                                if (!held) {
+                                    longPressFired = false
+                                } else if (onLongPress != null && !longPressFired) {
+                                    longPressFired = true
+                                    onLongPress()
+                                }
+                                true
+                            }
+                            KeyEventType.KeyUp -> {
+                                val wasLong = longPressFired
+                                longPressFired = false
+                                if (!wasLong) onClick()
+                                true
+                            }
+                            else -> false
                         }
-                    }
-                    .clickable(onClick = onClick),
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ChannelLogo(
