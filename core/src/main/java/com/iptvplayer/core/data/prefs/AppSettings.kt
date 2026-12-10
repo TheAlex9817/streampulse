@@ -14,7 +14,7 @@ enum class OutputFormat { TS, HLS }
 enum class ArrowAction { Zap, Seek }
 
 /** Which engine plays the stream. */
-enum class PlaybackEngine { Media3, Mpv, External }
+enum class PlaybackEngine { Media3, External }
 
 /**
  * Everything the user can configure. Kept as one immutable snapshot so the UI can

@@ -387,7 +387,6 @@ fun SettingsScreen(
                 summary = stringResource(R.string.settings_playback_engine_summary),
                 options = listOf(
                     com.iptvplayer.core.data.prefs.PlaybackEngine.Media3 to stringResource(R.string.settings_engine_media3),
-                    com.iptvplayer.core.data.prefs.PlaybackEngine.Mpv to stringResource(R.string.settings_engine_mpv),
                     com.iptvplayer.core.data.prefs.PlaybackEngine.External to stringResource(R.string.settings_engine_external),
                 ),
                 selected = settings.playbackEngine,

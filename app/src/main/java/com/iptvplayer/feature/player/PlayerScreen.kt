@@ -524,27 +524,6 @@ fun PlayerScreen(
             AndroidView(
                 factory = { context ->
                     PlayerView(context).apply {
-                        // mpv renders into this same surface when it is the
-                        // selected engine; Media3 ignores the bridge.
-                        (videoSurfaceView as? android.view.SurfaceView)?.holder
-                            ?.addCallback(object : android.view.SurfaceHolder.Callback {
-                                override fun surfaceCreated(holder: android.view.SurfaceHolder) {
-                                    viewModel.attachMpvSurface(holder.surface)
-                                }
-
-                                override fun surfaceChanged(
-                                    holder: android.view.SurfaceHolder,
-                                    format: Int,
-                                    width: Int,
-                                    height: Int,
-                                ) {
-                                    viewModel.attachMpvSurface(holder.surface)
-                                }
-
-                                override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
-                                    viewModel.detachMpvSurface()
-                                }
-                            })
                         useController = false
                         keepScreenOn = true
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)

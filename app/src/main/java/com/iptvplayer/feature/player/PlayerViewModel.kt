@@ -91,9 +91,6 @@ class PlayerViewModel @Inject constructor(
     private val episodeRoute: PlayerEpisodeRoute? =
         runCatching { savedStateHandle.toRoute<PlayerEpisodeRoute>() }.getOrNull()
 
-    /** Only alive while the mpv engine is selected. */
-    private var mpvEngine: com.iptvplayer.core.player.MpvEngine? = null
-
     private val _stream = MutableStateFlow<Stream?>(null)
     val stream: StateFlow<Stream?> = _stream.asStateFlow()
 
@@ -524,15 +521,6 @@ class PlayerViewModel @Inject constructor(
         _floating.value = current
     }
 
-    /** The screen's SurfaceView is ready: mpv renders into it. */
-    fun attachMpvSurface(surface: android.view.Surface) {
-        mpvEngine?.attachSurface(surface)
-    }
-
-    fun detachMpvSurface() {
-        mpvEngine?.detachSurface()
-    }
-
     fun setVolume(value: Float) {
         _player.value?.setVolume(value.coerceIn(0f, 1f))
     }
@@ -706,8 +694,6 @@ class PlayerViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        mpvEngine?.release()
-        mpvEngine = null
         stopBackgroundPlayback()
         pipController.clearPlayback()
         _floating.value.forEach { it.player.release() }
@@ -753,21 +739,6 @@ class PlayerViewModel @Inject constructor(
             return@withLock
         }
 
-        if (settings.settings.first().playbackEngine == com.iptvplayer.core.data.prefs.PlaybackEngine.Mpv) {
-            // The screen attaches its SurfaceView to this engine; Media3 must
-            // let go of the surface first.
-            _player.value?.release()
-            _player.value = null
-            val mpv = mpvEngine ?: com.iptvplayer.core.player.MpvEngine(context).also { mpvEngine = it }
-            _stream.value = target
-        if (target.kind == StreamKind.LIVE) settings.setLastChannel(target.id)
-        if (target.kind == StreamKind.LIVE) settings.setLastChannel(target.id)
-            mpv.play(target)
-            return@withLock
-        }
-        // Back on Media3: the mpv instance must release the surface.
-        mpvEngine?.release()
-        mpvEngine = null
         // Save the previous movie/episode before the key changes.
         persistProgress()
         // A recording is tied to one channel: zapping stops it instead of

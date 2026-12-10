@@ -23,7 +23,6 @@ coil = "2.7.0"
 zxing = "3.5.3"
 tvMaterial = "1.0.0"
 tvprovider = "1.1.0"
-mpv = "1.0.0"
 junit = "4.13.2"
 androidxTestJunit = "1.2.1"
 espresso = "3.6.1"
@@ -47,7 +46,6 @@ compose-material-icons = { module = "androidx.compose.material:material-icons-ex
 compose-material3-adaptive-nav = { module = "androidx.compose.material3:material3-adaptive-navigation-suite", version.ref = "material3Adaptive" }
 tv-material = { module = "androidx.tv:tv-material", version.ref = "tvMaterial" }
 androidx-tvprovider = { module = "androidx.tvprovider:tvprovider", version.ref = "tvprovider" }
-libmpv = { module = "dev.jdtech.mpv:libmpv", version.ref = "mpv" }
 
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }

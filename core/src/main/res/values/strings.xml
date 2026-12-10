@@ -393,7 +393,6 @@
     <string name="settings_playback_engine_summary">External hands the stream to another player app (VLC, MX Player).</string>
     <string name="settings_engine_media3">Built-in (Media3)</string>
     <string name="settings_engine_external">External player</string>
-    <string name="settings_engine_mpv">mpv (experimental)</string>
     <string name="manage_channel_audio_language">Audio language</string>
     <string name="manage_channel_subtitle_language">Subtitle language</string>
     <string name="manage_channel_tv_home">Show on TV home</string>
