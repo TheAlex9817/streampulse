@@ -265,8 +265,8 @@
     <string name="playlist_delete_body">The channels and guide data of “%1$s” will be removed from this device.</string>
     <string name="playlist_counts">%1$s live · %2$s movies · %3$s series</string>
     <string name="playlist_updated">Updated</string>
-    <string name="playlist_live">Live</string>
-    <string name="playlist_catalogue">Catalogue</string>
+    <string name="playlist_connections">Connections</string>
+    <string name="playlist_expires">Expires</string>
     <string name="playlist_epg">EPG</string>
     <string name="playlist_epg_count">%1$d programmes in the guide</string>
     <string name="playlist_last_refresh">Updated %1$s</string>

@@ -515,7 +515,7 @@ fun SettingsScreen(
                 value = bufferValue,
                 valueLabel = stringResource(
                     R.string.settings_buffer_value,
-                    String.format("%.1f", bufferValue),
+                    String.format(java.util.Locale.US, "%.1f", bufferValue),
                 ),
                 onValueChange = { bufferSeconds = it },
                 onValueChangeFinished = {

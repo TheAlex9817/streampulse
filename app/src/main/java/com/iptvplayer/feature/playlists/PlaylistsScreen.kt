@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iptvplayer.core.R
 import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.data.model.Playlist
+import com.iptvplayer.core.account.AccountState
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.components.EmptyState
@@ -190,6 +191,22 @@ private fun PlaylistCard(
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(AppRadius.Xxl)
+    // The account snapshot answers "when does this expire and how many screens
+    // are in use", which is what a viewer checks before buying another month.
+    val snapshot = com.iptvplayer.core.account.AccountSnapshot(
+        status = playlist.accountStatus,
+        expiresAtEpochSeconds = playlist.accountExpiresAt,
+        maxConnections = playlist.accountMaxConnections,
+        activeConnections = playlist.accountActiveConnections,
+        trial = playlist.accountTrial,
+    )
+    val nowSeconds = remember(playlist.accountCheckedAt) { System.currentTimeMillis() / 1000 }
+    val state = com.iptvplayer.core.account.AccountHealth.state(snapshot, nowSeconds)
+    val connections = com.iptvplayer.core.account.AccountHealth.connections(
+        playlist.accountActiveConnections,
+        playlist.accountMaxConnections,
+    )
+    val expiresMillis = playlist.accountExpiresAt?.takeIf { it > 0 }?.times(1000L)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -216,9 +233,9 @@ private fun PlaylistCard(
                 MonoLabel(
                     text = stringResource(
                         R.string.playlist_counts,
-                        "%,d".format(playlist.liveCount),
-                        "%,d".format(playlist.movieCount),
-                        "%,d".format(playlist.seriesCount),
+                        "%,d".format(java.util.Locale.US, playlist.liveCount),
+                        "%,d".format(java.util.Locale.US, playlist.movieCount),
+                        "%,d".format(java.util.Locale.US, playlist.seriesCount),
                     ),
                 )
             }
@@ -251,13 +268,8 @@ private fun PlaylistCard(
                 modifier = Modifier.weight(1f),
             )
             StatCell(
-                label = stringResource(R.string.playlist_live),
-                value = "%,d".format(playlist.liveCount),
-                modifier = Modifier.weight(1f),
-            )
-            StatCell(
-                label = stringResource(R.string.playlist_catalogue),
-                value = "%,d".format(playlist.movieCount + playlist.seriesCount),
+                label = stringResource(R.string.playlist_connections),
+                value = connections ?: "—",
                 modifier = Modifier.weight(1f),
             )
             StatCell(
@@ -265,9 +277,22 @@ private fun PlaylistCard(
                 value = playlist.epgProgramCount.toString(),
                 modifier = Modifier.weight(1f),
             )
+            // The date the account dies, in amber like the reference. It used to
+            // live only inside a sentence that appeared when the account was
+            // already about to expire, so the viewer could not plan a renewal.
+            StatCell(
+                label = stringResource(R.string.playlist_expires),
+                value = expiresMillis?.let { TimeFormat.date(it) } ?: "—",
+                color = when (state) {
+                    AccountState.Expired, AccountState.Suspended -> MaterialTheme.colorScheme.error
+                    AccountState.Unknown -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.secondary
+                },
+                modifier = Modifier.weight(1f),
+            )
         }
 
-        PlaylistAccountLine(playlist)
+        PlaylistAccountLine(playlist, state)
 
         playlist.lastError?.takeIf { it.isNotBlank() }?.let { error ->
             Text(
@@ -306,7 +331,12 @@ private fun PlaylistCard(
 
 /** One cell of the fact grid: a small label over a mono value. */
 @Composable
-private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
+private fun StatCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
+) {
     Column(modifier = modifier) {
         Text(
             text = label,
@@ -315,7 +345,7 @@ private fun StatCell(label: String, value: String, modifier: Modifier = Modifier
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        MonoLabel(text = value, color = MaterialTheme.colorScheme.onSurface)
+        MonoLabel(text = value, color = color)
     }
 }
 
@@ -352,42 +382,23 @@ private fun PlaylistType.labelRes(): Int = when (this) {
  * about, and the playlist card is where the viewer looks when a channel dies.
  */
 @Composable
-private fun PlaylistAccountLine(playlist: Playlist) {
-    val snapshot = com.iptvplayer.core.account.AccountSnapshot(
-        status = playlist.accountStatus,
-        expiresAtEpochSeconds = playlist.accountExpiresAt,
-        maxConnections = playlist.accountMaxConnections,
-        activeConnections = playlist.accountActiveConnections,
-        trial = playlist.accountTrial,
-    )
+private fun PlaylistAccountLine(playlist: Playlist, state: AccountState) {
     val nowSeconds = remember(playlist.accountCheckedAt) { System.currentTimeMillis() / 1000 }
-    val state = com.iptvplayer.core.account.AccountHealth.state(snapshot, nowSeconds)
     val days = com.iptvplayer.core.account.AccountHealth.daysLeft(
         playlist.accountExpiresAt,
         nowSeconds,
     )
-    val connections = com.iptvplayer.core.account.AccountHealth.connections(
-        playlist.accountActiveConnections,
-        playlist.accountMaxConnections,
-    )
+    // Only the states the grid cannot say: the expiry is already a cell and the
+    // connections a number, so the line speaks up for refusals and trials.
     val text = when (state) {
-        com.iptvplayer.core.account.AccountState.Unknown -> null
-        com.iptvplayer.core.account.AccountState.Expired ->
-            stringResource(R.string.account_expired)
-        com.iptvplayer.core.account.AccountState.Suspended ->
-            stringResource(R.string.account_suspended)
-        com.iptvplayer.core.account.AccountState.ExpiringSoon ->
-            stringResource(R.string.account_expires_in, days ?: 0)
-        com.iptvplayer.core.account.AccountState.Trial ->
-            stringResource(R.string.account_trial)
-        com.iptvplayer.core.account.AccountState.TrialExpiring ->
-            stringResource(R.string.account_trial_ends, days ?: 0)
-        com.iptvplayer.core.account.AccountState.Active ->
-            connections?.let { stringResource(R.string.account_connections, it) }
+        AccountState.Expired -> stringResource(R.string.account_expired)
+        AccountState.Suspended -> stringResource(R.string.account_suspended)
+        AccountState.Trial -> stringResource(R.string.account_trial)
+        AccountState.TrialExpiring -> stringResource(R.string.account_trial_ends, days ?: 0)
+        AccountState.Unknown, AccountState.Active, AccountState.ExpiringSoon -> null
     }
     if (text != null) {
-        val bad = state == com.iptvplayer.core.account.AccountState.Expired ||
-            state == com.iptvplayer.core.account.AccountState.Suspended
+        val bad = state == AccountState.Expired || state == AccountState.Suspended
         Text(
             text = text,
             style = MaterialTheme.typography.bodySmall,

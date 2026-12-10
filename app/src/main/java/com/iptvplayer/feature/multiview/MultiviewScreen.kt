@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -103,6 +104,12 @@ fun MultiviewScreen(
     var pickerOpen by remember { mutableStateOf(false) }
     var pickerTarget by remember { mutableStateOf<Int?>(null) }
     var swapSource by remember { mutableStateOf<Int?>(null) }
+    // The tile the D-pad is on. Its quick actions live in the bar above the grid:
+    // inside the tile they were unreachable, because the tile is itself a focus
+    // target and the D-pad jumped to the header instead of into its children.
+    // Starts on the first signal: the initial focus is granted before the tile's
+    // callback can report it, and the bar must exist from the first frame.
+    var focusedSlot by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(inPip) { viewModel.setPipMode(inPip) }
     LaunchedEffect(Unit) { viewModel.resumeAll() }
@@ -118,11 +125,11 @@ fun MultiviewScreen(
                     isActive = true,
                     inPip = true,
                     isSwapSource = false,
-                    onActivate = {},
                     onSwap = {},
                     onRemove = {},
                     onReplace = {},
                     onFullscreen = {},
+                    onActivate = {},
                 )
             }
         } else {
@@ -217,6 +224,15 @@ fun MultiviewScreen(
                                     isActive = index == active,
                                     inPip = false,
                                     isSwapSource = swapSource == index,
+                                    // Only on gain: clearing on loss raced the next
+                                    // tile's gain and hid the bar for a frame.
+                                    onSwap = { swapSource = index },
+                                    onRemove = { viewModel.remove(index) },
+                                    onReplace = {
+                                        pickerTarget = index
+                                        pickerOpen = true
+                                    },
+                                    onFullscreen = { onFullscreen(slot.stream) },
                                     onActivate = {
                                         if (swapSource != null && swapSource != index) {
                                             viewModel.swap(swapSource!!, index)
@@ -227,13 +243,6 @@ fun MultiviewScreen(
                                             viewModel.setActive(index)
                                         }
                                     },
-                                    onSwap = { swapSource = index },
-                                    onRemove = { viewModel.remove(index) },
-                                    onReplace = {
-                                        pickerTarget = index
-                                        pickerOpen = true
-                                    },
-                                    onFullscreen = { onFullscreen(slot.stream) },
                                 )
                             } else {
                                 AddTile {
@@ -301,8 +310,7 @@ private fun PlayerTile(
 ) {
     val shape = RoundedCornerShape(AppRadius.Lg)
     val hud = LocalExtraColors.current.hud
-    // The quick actions belong to the signal being pointed at; keeping them on
-    // screen while a child holds focus lets the D-pad reach them.
+    // The quick actions belong to the signal being pointed at.
     var focused by remember { mutableStateOf(false) }
 
     Box(

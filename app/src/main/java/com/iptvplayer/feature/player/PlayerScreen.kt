@@ -1429,7 +1429,11 @@ private fun PlayerControls(
                 contentDescription = stringResource(
                     if (isRecording) R.string.recording_stop else R.string.recording_start,
                 ),
-                tint = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                tint = if (isRecording) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.tertiary
+                },
             )
         }
         // The stream's own tracks, not a guess: the list is what the decoder
@@ -1704,8 +1708,8 @@ private fun InfoPanel(
                 InfoRow(
                     label = stringResource(R.string.player_info_bitrate),
                     value = when {
-                        info.bitrate > 0 -> "%.2f Mbps".format(info.bitrate / 1_000_000.0)
-                        info.videoBitrate > 0 -> "%.2f Mbps".format(info.videoBitrate / 1_000_000.0)
+                        info.bitrate > 0 -> "%.2f Mbps".format(java.util.Locale.US, info.bitrate / 1_000_000.0)
+                        info.videoBitrate > 0 -> "%.2f Mbps".format(java.util.Locale.US, info.videoBitrate / 1_000_000.0)
                         else -> unknown
                     },
                 )
@@ -2215,10 +2219,12 @@ private fun TimeshiftBar(
             draggedValue = null
         },
         valueRange = 0f..max,
+        // The design's scrub bar: emerald for what has played, a tonal track for
+        // what is buffered. White was the last element of the old overlay.
         colors = SliderDefaults.colors(
-            thumbColor = Color.White,
-            activeTrackColor = Color.White,
-            inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+            thumbColor = MaterialTheme.colorScheme.primary,
+            activeTrackColor = MaterialTheme.colorScheme.primary,
+            inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
         ),
         modifier = modifier,
     )

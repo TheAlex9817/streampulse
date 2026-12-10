@@ -652,7 +652,7 @@ private fun LiveFilterRow(
             }
         }
         Spacer(Modifier.width(AppSpacing.Md))
-        MonoLabel(text = stringResource(R.string.live_channels_count, "%,d".format(count)))
+        MonoLabel(text = stringResource(R.string.live_channels_count, "%,d".format(java.util.Locale.US, count)))
         Spacer(Modifier.width(AppSpacing.Sm))
         Box(
             modifier = Modifier

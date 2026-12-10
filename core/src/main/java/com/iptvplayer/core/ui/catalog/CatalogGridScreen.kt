@@ -160,7 +160,7 @@ fun CatalogGridScreen(
                     // in the reference.
                     count?.let {
                         MonoLabel(
-                            text = stringResource(R.string.catalog_item_count, "%,d".format(it)),
+                            text = stringResource(R.string.catalog_item_count, "%,d".format(java.util.Locale.US, it)),
                             modifier = Modifier.padding(start = AppSpacing.Md, end = AppSpacing.Md),
                         )
                     }
