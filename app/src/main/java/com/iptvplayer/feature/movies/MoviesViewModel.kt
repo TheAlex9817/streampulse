@@ -16,4 +16,5 @@ class MoviesViewModel @Inject constructor(
     playlists: PlaylistRepository,
     favourites: FavouriteRepository,
     settings: SettingsRepository,
-) : CatalogBrowserViewModel(StreamKind.MOVIE, catalog, playlists, favourites, settings)
+    artwork: com.iptvplayer.core.data.repo.ArtworkRepository,
+) : CatalogBrowserViewModel(StreamKind.MOVIE, catalog, playlists, favourites, settings, artwork)

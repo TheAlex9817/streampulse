@@ -20,6 +20,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -78,7 +79,15 @@ fun CatalogGridScreen(
     val filters by viewModel.filters.collectAsStateWithLifecycle()
     val count by viewModel.itemCount.collectAsStateWithLifecycle()
     val favouriteUids by viewModel.favouriteUids.collectAsStateWithLifecycle()
+    val artworkPosters by viewModel.artworkPosters.collectAsStateWithLifecycle()
     val paged = viewModel.items.collectAsLazyPagingItems()
+
+    // The grid asks for the posters of the items it has loaded; without a TMDB
+    // key in Settings the view model answers nothing.
+    LaunchedEffect(paged) {
+        snapshotFlow { paged.itemSnapshotList.items }
+            .collect { items -> viewModel.ensureArtwork(items.filterNotNull()) }
+    }
 
     // A changed filter invalidates the focused card: the hero would otherwise
     // keep showing a title that is no longer on screen.
@@ -129,6 +138,7 @@ fun CatalogGridScreen(
                     focused = focused,
                     window = window,
                     categoryId = filters.categoryId,
+                    artwork = artworkPosters,
                     onOpen = onOpen,
                 )
                 // Favourites, playlist and poster filters share one row so the
@@ -152,6 +162,7 @@ fun CatalogGridScreen(
                 PosterGrid(
                     paged = paged,
                     favouriteUids = favouriteUids,
+                    artwork = artworkPosters,
                     onToggleFavourite = viewModel::toggleFavourite,
                     onFocused = { focused.value = it },
                     minCellWidth = posterCellWidthOf(window),
@@ -167,6 +178,7 @@ fun CatalogGridScreen(
                 focused = focused,
                 window = window,
                 categoryId = filters.categoryId,
+                artwork = artworkPosters,
                 onOpen = onOpen,
             )
             if (playlists.size > 1) {
@@ -204,6 +216,7 @@ fun CatalogGridScreen(
             PosterGrid(
                 paged = paged,
                 favouriteUids = favouriteUids,
+                artwork = artworkPosters,
                 onToggleFavourite = viewModel::toggleFavourite,
                 onFocused = { focused.value = it },
                 minCellWidth = posterCellWidthOf(window),
@@ -224,6 +237,7 @@ private fun HeroSection(
     focused: MutableState<Stream?>,
     window: WindowWidth,
     categoryId: Long?,
+    artwork: Map<Long, String>,
     onOpen: (Stream, Long?) -> Unit,
 ) {
     // peek() throws on an empty snapshot, so the guard is not optional: the
@@ -237,6 +251,7 @@ private fun HeroSection(
             onPlay = { onOpen(hero, categoryId) },
             modifier = Modifier.padding(12.dp),
             height = heroHeightOf(window),
+            posterUrl = artwork[hero.id],
         )
         Spacer(Modifier.height(8.dp))
     }
@@ -246,6 +261,7 @@ private fun HeroSection(
 private fun PosterGrid(
     paged: LazyPagingItems<Stream>,
     favouriteUids: Set<String>,
+    artwork: Map<Long, String>,
     onToggleFavourite: (Stream) -> Unit,
     onFocused: (Stream) -> Unit,
     minCellWidth: Dp,
@@ -280,7 +296,7 @@ private fun PosterGrid(
                 if (stream != null) {
                     PosterCard(
                         title = stream.displayName,
-                        posterUrl = stream.effectiveLogoUrl,
+                        posterUrl = artwork[stream.id] ?: stream.effectiveLogoUrl,
                         onClick = { onOpen(stream) },
                         isFavourite = stream.favouriteKey in favouriteUids,
                         onToggleFavourite = { onToggleFavourite(stream) },

@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 /** The slice of the catalogue a browsing screen is showing. Null means "everything". */
 data class CatalogFilters(
@@ -46,8 +47,42 @@ abstract class CatalogBrowserViewModel(
     private val catalog: CatalogRepository,
     private val playlists: PlaylistRepository,
     private val favourites: FavouriteRepository,
-    settings: SettingsRepository,
+    private val settings: SettingsRepository,
+    private val artwork: com.iptvplayer.core.data.repo.ArtworkRepository,
 ) : ViewModel() {
+
+    /** TMDB posters resolved for this screen, keyed by stream id. */
+    private val _artwork = MutableStateFlow<Map<Long, String>>(emptyMap())
+    val artworkPosters: StateFlow<Map<Long, String>> = _artwork.asStateFlow()
+
+    private val artworkMutex = kotlinx.coroutines.sync.Mutex()
+    private val artworkRequested = HashSet<String>()
+
+    /**
+     * Resolves the posters of the items the grid has loaded, one at a time.
+     *
+     * Only series: the panel's movie covers already come from TMDB, while its
+     * series covers point at an internal Plex the viewer cannot reach. Without
+     * a key in Settings this is a no-op.
+     */
+    fun ensureArtwork(streams: List<Stream>) {
+        if (kind != StreamKind.SERIES) return
+        viewModelScope.launch {
+            val key = settings.settings.first().tmdbApiKey
+            if (key.isBlank()) return@launch
+            val cached = artwork.cached(streams)
+            if (cached.isNotEmpty()) _artwork.update { it + cached }
+            for (stream in streams) {
+                if (_artwork.value.containsKey(stream.id)) continue
+                val identity = "${stream.playlistId}:${stream.uid}"
+                val claimed = artworkMutex.withLock { artworkRequested.add(identity) }
+                if (!claimed) continue
+                val poster = artwork.resolve(stream, key) ?: continue
+                _artwork.update { it + (stream.id to poster) }
+                kotlinx.coroutines.delay(80)
+            }
+        }
+    }
 
     val playlistList: StateFlow<List<Playlist>> = playlists.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyList())

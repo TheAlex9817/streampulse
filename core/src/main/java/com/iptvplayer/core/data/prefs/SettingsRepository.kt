@@ -26,6 +26,7 @@ class SettingsRepository @Inject constructor(
     val settings: Flow<AppSettings> = dataStore.data.map { prefs ->
         AppSettings(
             themeMode = prefs[KEY_THEME_MODE].toThemeMode(),
+            tmdbApiKey = prefs[KEY_TMDB_KEY].orEmpty(),
             primaryAccent = enumOrDefault(prefs[KEY_PRIMARY_ACCENT], AccentColor.Azure),
             secondaryAccent = enumOrDefault(prefs[KEY_SECONDARY_ACCENT], AccentColor.Amber),
             useHardwareDecoding = prefs[KEY_HARDWARE_DECODING] ?: true,
@@ -71,6 +72,8 @@ class SettingsRepository @Inject constructor(
     }
 
     suspend fun setThemeMode(value: ThemeMode) = put(KEY_THEME_MODE, value.name)
+
+    suspend fun setTmdbApiKey(value: String) = put(KEY_TMDB_KEY, value.trim())
 
     suspend fun setPrimaryAccent(value: AccentColor) = put(KEY_PRIMARY_ACCENT, value.name)
 
@@ -166,6 +169,7 @@ class SettingsRepository @Inject constructor(
         const val DEFAULT_BUFFER_MS = 1500
 
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_TMDB_KEY = stringPreferencesKey("tmdb_api_key")
         private val KEY_PRIMARY_ACCENT = stringPreferencesKey("primary_accent")
         private val KEY_SECONDARY_ACCENT = stringPreferencesKey("secondary_accent")
         private val KEY_HARDWARE_DECODING = booleanPreferencesKey("hardware_decoding")

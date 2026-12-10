@@ -330,6 +330,9 @@
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_system">System</string>
     <string name="settings_playback">Playback</string>
+    <string name="settings_artwork">Artwork</string>
+    <string name="settings_tmdb_key">TMDB API key (optional)</string>
+    <string name="settings_tmdb_key_summary">Given by your TMDB account. The app uses it only to fetch series posters the provider does not serve; empty disables the lookup.</string>
     <string name="settings_hardware_decoding">Hardware decoding</string>
     <string name="settings_hardware_decoding_summary">Turn it off if some channels show a black screen or artefacts.</string>
     <string name="settings_tunneled">Tunneled playback</string>

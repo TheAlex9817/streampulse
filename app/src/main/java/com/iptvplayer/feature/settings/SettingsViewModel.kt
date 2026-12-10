@@ -172,6 +172,8 @@ class SettingsViewModel @Inject constructor(
 
     fun setGuideTextScale(value: Float) = update { settingsRepository.setGuideTextScale(value) }
 
+    fun setTmdbKey(value: String) = update { settingsRepository.setTmdbApiKey(value) }
+
     fun setPrimaryAccent(value: com.iptvplayer.core.data.prefs.AccentColor) =
         update { settingsRepository.setPrimaryAccent(value) }
 

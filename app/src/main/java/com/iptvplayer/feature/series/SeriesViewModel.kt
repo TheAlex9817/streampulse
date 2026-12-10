@@ -15,4 +15,5 @@ class SeriesViewModel @Inject constructor(
     playlists: PlaylistRepository,
     favourites: FavouriteRepository,
     settings: SettingsRepository,
-) : CatalogBrowserViewModel(StreamKind.SERIES, catalog, playlists, favourites, settings)
+    artwork: com.iptvplayer.core.data.repo.ArtworkRepository,
+) : CatalogBrowserViewModel(StreamKind.SERIES, catalog, playlists, favourites, settings, artwork)

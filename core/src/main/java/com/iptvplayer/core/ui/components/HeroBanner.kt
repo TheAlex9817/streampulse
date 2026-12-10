@@ -59,6 +59,8 @@ fun HeroBanner(
     modifier: Modifier = Modifier,
     height: Dp = 220.dp,
     subtitle: String? = null,
+    /** Overrides the provider artwork, e.g. a TMDB poster resolved on the fly. */
+    posterUrl: String? = null,
 ) {
     val shape = RoundedCornerShape(20.dp)
     val context = LocalContext.current
@@ -94,8 +96,8 @@ fun HeroBanner(
         ) {
             // A blank or dead artwork keeps the banner identified instead of
             // leaving an empty grey box.
-            val safeUrl = remember(stream.effectiveLogoUrl) {
-                com.iptvplayer.core.common.sanitizeImageUrl(stream.effectiveLogoUrl)
+            val safeUrl = remember(posterUrl, stream.effectiveLogoUrl) {
+                com.iptvplayer.core.common.sanitizeImageUrl(posterUrl ?: stream.effectiveLogoUrl)
             }
             var artFailed by remember(safeUrl) { mutableStateOf(false) }
             if (safeUrl.isNullOrBlank() || artFailed) {

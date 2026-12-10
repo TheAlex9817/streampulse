@@ -189,6 +189,7 @@ fun SettingsScreen(
     var pin by remember { mutableStateOf<String?>(null) }
     var bufferSeconds by remember { mutableStateOf<Float?>(null) }
     var userAgent by remember { mutableStateOf<String?>(null) }
+    var tmdbKey by remember { mutableStateOf<String?>(null) }
     var audioLanguage by remember { mutableStateOf<String?>(null) }
 
     // The form lives in a capped column inside a box that centres it: a
@@ -296,6 +297,21 @@ fun SettingsScreen(
                 ),
                 selected = settings.screenBrightness,
                 onSelect = viewModel::setScreenBrightness,
+            )
+        }
+
+        SettingsSection(stringResource(R.string.settings_artwork)) {
+            // Optional: without a key the provider artwork stays, and the
+            // generated initials fill whatever is missing.
+            SettingTextField(
+                value = tmdbKey ?: settings.tmdbApiKey,
+                onValueChange = {
+                    tmdbKey = it
+                    viewModel.setTmdbKey(it)
+                },
+                label = stringResource(R.string.settings_tmdb_key),
+                supportingText = stringResource(R.string.settings_tmdb_key_summary),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
 

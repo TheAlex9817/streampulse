@@ -5,6 +5,7 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.iptvplayer.core.data.local.dao.ArtworkCacheDao
 import com.iptvplayer.core.data.local.dao.CatalogDao
 import com.iptvplayer.core.data.local.dao.EpgDao
 import com.iptvplayer.core.data.local.dao.EpgOverrideDao
@@ -16,6 +17,7 @@ import com.iptvplayer.core.data.local.dao.ScheduledRecordingDao
 import com.iptvplayer.core.data.local.dao.StreamSourceDao
 import com.iptvplayer.core.data.local.dao.StreamStatsDao
 import com.iptvplayer.core.data.local.dao.WatchHistoryDao
+import com.iptvplayer.core.data.model.ArtworkCache
 import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.EpgOverride
 import com.iptvplayer.core.data.model.EpgProgram
@@ -45,6 +47,7 @@ import com.iptvplayer.core.data.model.WatchHistory
         ScheduledRecording::class,
         StreamSource::class,
         StreamStats::class,
+        ArtworkCache::class,
     ],
     // v6 adds HTTP validators, manual EPG overrides and watch history. The
     // migration below is the only path: the app now ships to users, so a
@@ -67,7 +70,8 @@ import com.iptvplayer.core.data.model.WatchHistory
     // v23 remembers the best picture each channel has delivered.
     // v24 keeps the provider account snapshot (expiry, connections, trial).
     // v25 lets a category require the parental PIN.
-    version = 25,
+    // v26 caches TMDB artwork per catalogue item.
+    version = 26,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -94,6 +98,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun streamSourceDao(): StreamSourceDao
 
     abstract fun streamStatsDao(): StreamStatsDao
+
+    abstract fun artworkCacheDao(): ArtworkCacheDao
 
     companion object {
         const val NAME = "iptv.db"
@@ -348,6 +354,23 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_24_25 = object : Migration(24, 25) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE categories ADD COLUMN locked INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** v26: TMDB posters cached by stable catalogue identity. */
+        val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS artwork_cache (
+                        playlistId INTEGER NOT NULL,
+                        uid TEXT NOT NULL,
+                        posterUrl TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(playlistId, uid)
+                    )
+                    """.trimIndent(),
+                )
             }
         }
 

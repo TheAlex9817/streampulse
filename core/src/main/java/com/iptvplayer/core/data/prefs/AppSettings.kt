@@ -28,6 +28,8 @@ enum class PlaybackEngine { Media3, External }
  */
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.Dark,
+    /** Optional TMDB key the viewer enters to fetch missing series artwork. */
+    val tmdbApiKey: String = "",
     /** Colour of buttons, focus borders and the selected dock item. */
     val primaryAccent: AccentColor = AccentColor.Azure,
     /** Second colour: programme times, badges and secondary highlights. */
