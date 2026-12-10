@@ -1,14 +1,20 @@
 package com.iptvplayer.core.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
@@ -16,34 +22,39 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.iptvplayer.core.R
-import com.iptvplayer.core.ui.modifier.tvFocusable
+import com.iptvplayer.core.ui.modifier.focusRing
+import com.iptvplayer.core.ui.theme.AppMotion
+import com.iptvplayer.core.ui.theme.AppRadius
+import com.iptvplayer.core.ui.theme.AppSpacing
 
 /** Artwork box: most providers cut posters to this portrait ratio. */
 private const val POSTER_RATIO = 2f / 3f
 
 /**
- * One movie or series in a grid: artwork or a placeholder icon, title and an
- * optional line of facts.
+ * One movie or series in a grid: artwork, title and one line of facts.
+ *
+ * The card follows the design system: a tonal container with a hairline edge,
+ * artwork at 2:3, and a focus state made of a 2 dp emerald ring plus a small lift.
+ * No tilt and no parallax: the design's focus shift is 120 ms and stays flat, and
+ * a twisting card in a grid of twelve is noise, not feedback.
  */
 @Composable
 fun PosterCard(
@@ -56,75 +67,39 @@ fun PosterCard(
     onToggleFavourite: (() -> Unit)? = null,
     onFocused: (() -> Unit)? = null,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(AppRadius.Lg)
     val context = LocalContext.current
-    // Advanced parallax: Apple TV style. On focus the card lifts (scale), tilts
-    // (rotationX/Y) and the artwork shifts in the opposite direction (depth).
-    // A soft shadow grows underneath to sell the lift.
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.12f else 1f,
-        animationSpec = tween(250),
-        label = "scale",
+    val lift by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = tween(AppMotion.FocusShiftMs),
+        label = "posterLift",
     )
-    val rotationX by animateFloatAsState(
-        targetValue = if (focused) -6f else 0f,
-        animationSpec = tween(250),
-        label = "parallaxX",
-    )
-    val rotationY by animateFloatAsState(
-        targetValue = if (focused) 6f else 0f,
-        animationSpec = tween(250),
-        label = "parallaxY",
-    )
-    val artShiftX by animateFloatAsState(
-        targetValue = if (focused) -6f else 0f,
-        animationSpec = tween(250),
-        label = "artShiftX",
-    )
-    val artShiftY by animateFloatAsState(
-        targetValue = if (focused) -6f else 0f,
-        animationSpec = tween(250),
-        label = "artShiftY",
-    )
-    val shadowElevation by animateFloatAsState(
-        targetValue = if (focused) 24f else 0f,
-        animationSpec = tween(250),
-        label = "shadow",
-    )
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
-                this.scaleX = scale
-                this.scaleY = scale
-                this.rotationX = rotationX
-                this.rotationY = rotationY
-                this.shadowElevation = shadowElevation
+                scaleX = lift
+                scaleY = lift
+                shadowElevation = if (focused) 20f else 0f
                 cameraDistance = 12f * density
-                clip = false
             }
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .focusRing(shape)
+            .clickable(onClick = onClick)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused?.invoke()
-            }
-            .tvFocusable(
-                shape = shape,
-                // The card already animates its own lift and tilt; the default
-                // 1.1f here would compose to 1.23x and spill over neighbours.
-                scale = 1f,
-                borderColor = MaterialTheme.colorScheme.primary,
-            )
-            .clip(shape)
-            .clickable(onClick = onClick)
-            .padding(6.dp),
+            },
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(POSTER_RATIO)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest),
             contentAlignment = Alignment.Center,
         ) {
             // A blank or dead artwork URL still gets an identifying tile: the
@@ -135,13 +110,8 @@ fun PosterCard(
             if (safeUrl.isNullOrBlank() || artFailed) {
                 GeneratedLogo(
                     name = title,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = artShiftX
-                            translationY = artShiftY
-                        },
-                    corner = 12.dp,
+                    modifier = Modifier.fillMaxSize(),
+                    corner = AppRadius.Lg,
                     fontSize = 34.sp,
                 )
             } else {
@@ -153,47 +123,50 @@ fun PosterCard(
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     onError = { _ -> artFailed = true },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = artShiftX
-                            translationY = artShiftY
-                        },
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
             if (onToggleFavourite != null) {
-                androidx.compose.material3.IconButton(
-                    onClick = onToggleFavourite,
+                // A quiet round badge, not a Material button: it must not
+                // compete with the artwork.
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(32.dp),
+                        .padding(AppSpacing.Sm)
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.86f))
+                        .clickable(onClick = onToggleFavourite),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = if (isFavourite) Icons.Filled.Star else Icons.Outlined.StarBorder,
                         contentDescription = stringResource(R.string.favourite_toggle),
-                        tint = if (isFavourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                        tint = if (isFavourite) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp),
-        )
-        if (subtitle != null) {
+        Column(modifier = Modifier.padding(AppSpacing.Md)) {
             Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp, start = 2.dp, end = 2.dp),
             )
+            if (subtitle != null) {
+                Spacer(Modifier.height(AppSpacing.Xs))
+                MonoLabel(
+                    text = subtitle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

@@ -1,9 +1,11 @@
 package com.iptvplayer.core.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -14,43 +16,51 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.Playlist
+import com.iptvplayer.core.ui.modifier.minTouchTarget
 import com.iptvplayer.core.ui.modifier.tvFocusable
+import com.iptvplayer.core.ui.theme.AppRadius
+import com.iptvplayer.core.ui.theme.AppSpacing
 
 /**
- * Chip colours that keep the app accent.
+ * Category and playlist filters, shared by every browsing screen (movies,
+ * series).
  *
- * Material picks the secondary container for a selected chip, and the secondary
- * of this palette is amber: the selection of a filter ended up in a different
- * colour than the selection of the navigation.
+ * Televisions get a vertical column — it is the fastest way to move around with
+ * a remote — while phones get chips, which need no screen estate. Both use the
+ * same pill: a tonal container with a hairline edge, filled with the accent when
+ * selected.
+ */
+
+/**
+ * Chip colours for the Material chips that live outside this file (the settings
+ * pickers). They follow the same rule as [AppChip]: tonal when idle, the accent
+ * when selected.
  */
 @Composable
-fun appChipColors(): androidx.compose.material3.SelectableChipColors = FilterChipDefaults.filterChipColors(
+fun appChipColors(): SelectableChipColors = FilterChipDefaults.filterChipColors(
+    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    labelColor = MaterialTheme.colorScheme.onSurface,
     selectedContainerColor = MaterialTheme.colorScheme.primary,
     selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
     selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
 )
-
-/**
- * Category and playlist filters, shared by every browsing screen (live TV,
- * movies, series).
- *
- * Televisions get a vertical column — it is the fastest way to move around with
- * a remote — while phones get chips, which need no screen estate.
- */
 
 /**
  * Width of the vertical filter column on a television.
@@ -83,7 +93,7 @@ fun CategoryRail(
         }
         items(categories, key = { it.id }) { category ->
             CategoryRailItem(
-                label = category.name,
+                label = category.customName ?: category.name,
                 selected = category.id == selectedId,
                 onClick = { onSelect(category.id) },
             )
@@ -97,7 +107,7 @@ private fun CategoryRailItem(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(AppRadius.Md)
     Text(
         text = label,
         style = MaterialTheme.typography.bodyLarge,
@@ -110,18 +120,81 @@ private fun CategoryRailItem(
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .fillMaxWidth()
-            .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
+            .minTouchTarget()
             .clip(shape)
             .background(
                 if (selected) {
                     MaterialTheme.colorScheme.primary
                 } else {
-                    androidx.compose.ui.graphics.Color.Transparent
+                    Color.Transparent
                 },
             )
+            .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     )
+}
+
+/**
+ * The chip of the design system. Kept as one composable so the favourites chip
+ * and the category chips cannot drift apart.
+ */
+@Composable
+private fun AppChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .minTouchTarget()
+            .clip(AppRadius.PillShape)
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+            )
+            .then(
+                if (selected) {
+                    Modifier
+                } else {
+                    Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppRadius.PillShape)
+                },
+            )
+            .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+            .clickable(onClick = onClick)
+            .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.secondary
+                },
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable
@@ -134,23 +207,21 @@ fun CategoryChips(
 ) {
     LazyRow(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
     ) {
         item(key = "all") {
-            FilterChip(
+            AppChip(
+                label = allLabel,
                 selected = selectedId == null,
                 onClick = { onSelect(null) },
-                label = { Text(allLabel) },
-                colors = appChipColors(),
             )
         }
         items(categories, key = { it.id }) { category ->
-            FilterChip(
+            AppChip(
+                label = category.customName ?: category.name,
                 selected = category.id == selectedId,
                 onClick = { onSelect(category.id) },
-                label = { Text(category.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                colors = appChipColors(),
             )
         }
     }
@@ -167,23 +238,21 @@ fun PlaylistChips(
 ) {
     LazyRow(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
     ) {
         item(key = "all") {
-            FilterChip(
+            AppChip(
+                label = allLabel,
                 selected = selectedId == null,
                 onClick = { onSelect(null) },
-                label = { Text(allLabel) },
-                colors = appChipColors(),
             )
         }
         items(playlists, key = { it.id }) { playlist ->
-            FilterChip(
+            AppChip(
+                label = playlist.name,
                 selected = playlist.id == selectedId,
                 onClick = { onSelect(playlist.id) },
-                label = { Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                colors = appChipColors(),
             )
         }
     }
@@ -199,18 +268,11 @@ fun FavouritesFilterChip(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FilterChip(
+    AppChip(
+        label = stringResource(R.string.favourite_filter),
         selected = selected,
+        icon = if (selected) Icons.Filled.Star else Icons.Outlined.StarBorder,
         onClick = onToggle,
-        label = { Text(stringResource(R.string.favourite_filter)) },
-        colors = appChipColors(),
-        leadingIcon = {
-            Icon(
-                imageVector = if (selected) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-        },
         modifier = modifier,
     )
 }

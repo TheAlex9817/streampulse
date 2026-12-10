@@ -45,7 +45,9 @@ import com.iptvplayer.core.ui.components.FavouritesFilterChip
 import com.iptvplayer.core.ui.components.HeroBanner
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.components.PlaylistChips
+import com.iptvplayer.core.ui.components.MonoLabel
 import com.iptvplayer.core.ui.components.PosterCard
+import com.iptvplayer.core.ui.theme.AppSpacing
 
 /**
  * Browsing screen for a poster catalogue (movies, series).
@@ -97,6 +99,11 @@ fun CatalogGridScreen(
 
     val open: (Stream) -> Unit = { stream -> onOpen(stream, filters.categoryId) }
     val allCategories = stringResource(allCategoriesLabel)
+    // A poster carries two facts and nothing else: the picture the channel name
+    // promises and the genre the provider filed it under.
+    val categoryNames = remember(categories) {
+        categories.associate { it.id to (it.customName ?: it.name) }
+    }
 
     when {
         count == null -> LoadingBox(modifier.padding(horizontal = overscan, vertical = verticalOverscan))
@@ -139,6 +146,7 @@ fun CatalogGridScreen(
                     window = window,
                     categoryId = filters.categoryId,
                     artwork = artworkPosters,
+                    categoryNames = categoryNames,
                     onOpen = onOpen,
                 )
                 // Favourites, playlist and poster filters share one row so the
@@ -158,6 +166,12 @@ fun CatalogGridScreen(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    count?.let {
+                        MonoLabel(
+                            text = stringResource(R.string.catalog_item_count, "%,d".format(it)),
+                            modifier = Modifier.padding(horizontal = AppSpacing.Md),
+                        )
+                    }
                 }
                 PosterGrid(
                     paged = paged,
@@ -166,6 +180,7 @@ fun CatalogGridScreen(
                     onToggleFavourite = viewModel::toggleFavourite,
                     onFocused = { focused.value = it },
                     minCellWidth = posterCellWidthOf(window),
+                    categoryNames = categoryNames,
                     onOpen = open,
                     modifier = Modifier.weight(1f),
                 )
@@ -179,6 +194,7 @@ fun CatalogGridScreen(
                 window = window,
                 categoryId = filters.categoryId,
                 artwork = artworkPosters,
+                categoryNames = categoryNames,
                 onOpen = onOpen,
             )
             if (playlists.size > 1) {
@@ -220,6 +236,7 @@ fun CatalogGridScreen(
                 onToggleFavourite = viewModel::toggleFavourite,
                 onFocused = { focused.value = it },
                 minCellWidth = posterCellWidthOf(window),
+                categoryNames = categoryNames,
                 onOpen = open,
                 modifier = Modifier.weight(1f),
             )
@@ -238,6 +255,7 @@ private fun HeroSection(
     window: WindowWidth,
     categoryId: Long?,
     artwork: Map<Long, String>,
+    categoryNames: Map<Long, String>,
     onOpen: (Stream, Long?) -> Unit,
 ) {
     // peek() throws on an empty snapshot, so the guard is not optional: the
@@ -252,6 +270,8 @@ private fun HeroSection(
             modifier = Modifier.padding(12.dp),
             height = heroHeightOf(window),
             posterUrl = artwork[hero.id],
+            subtitle = hero.categoryId?.let { categoryNames[it] },
+            quality = com.iptvplayer.core.player.ChannelQuality.estimate(hero.displayName),
         )
         Spacer(Modifier.height(8.dp))
     }
@@ -265,6 +285,7 @@ private fun PosterGrid(
     onToggleFavourite: (Stream) -> Unit,
     onFocused: (Stream) -> Unit,
     minCellWidth: Dp,
+    categoryNames: Map<Long, String>,
     onOpen: (Stream) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -297,6 +318,7 @@ private fun PosterGrid(
                     PosterCard(
                         title = stream.displayName,
                         posterUrl = artwork[stream.id] ?: stream.effectiveLogoUrl,
+                        subtitle = factsOf(stream, categoryNames),
                         onClick = { onOpen(stream) },
                         isFavourite = stream.favouriteKey in favouriteUids,
                         onToggleFavourite = { onToggleFavourite(stream) },
@@ -334,6 +356,16 @@ fun posterCellWidthOf(window: WindowWidth): Dp = when (window) {
     WindowWidth.Medium -> 132.dp
     WindowWidth.Expanded -> 128.dp
 }
+
+/**
+ * The one line of facts under a poster: the picture its name promises and the
+ * genre the provider filed it under. Nothing is invented; a stream without either
+ * keeps the line empty.
+ */
+private fun factsOf(stream: Stream, categoryNames: Map<Long, String>): String? = listOfNotNull(
+    com.iptvplayer.core.player.ChannelQuality.estimate(stream.displayName)?.let { "≈ $it" },
+    stream.categoryId?.let { categoryNames[it] },
+).joinToString(" · ").ifBlank { null }
 
 /**
  * Hero height per window width class: a wide short banner on a television,

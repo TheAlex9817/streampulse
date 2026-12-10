@@ -8,19 +8,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +39,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.ui.theme.AppRadius
+import com.iptvplayer.core.ui.theme.AppSpacing
 
 /**
  * The featured banner at the top of a catalogue screen, Apple TV style.
@@ -61,8 +59,10 @@ fun HeroBanner(
     subtitle: String? = null,
     /** Overrides the provider artwork, e.g. a TMDB poster resolved on the fly. */
     posterUrl: String? = null,
+    /** Measured or estimated picture, shown as the mono badge of the hero. */
+    quality: String? = null,
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(AppRadius.Xxl)
     val context = LocalContext.current
     Box(
         modifier = modifier
@@ -141,36 +141,36 @@ fun HeroBanner(
         Column(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(AppSpacing.Lg),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
         ) {
+            // Facts first, title second: the badge and the genre tell the viewer
+            // what kind of thing this is before they read the name.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+            ) {
+                if (quality != null) {
+                    MonoTag(text = quality)
+                }
+                if (subtitle != null) {
+                    MonoLabel(text = subtitle)
+                }
+            }
             Text(
                 text = stream.displayName,
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.displaySmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(280.dp),
+                modifier = Modifier.width(420.dp),
             )
-            if (subtitle != null) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.width(280.dp),
-                )
-            }
-            Button(onClick = onPlay) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.action_play))
-            }
+            PillButton(
+                label = stringResource(R.string.action_play),
+                icon = Icons.Filled.PlayArrow,
+                tone = PillTone.Primary,
+                onClick = onPlay,
+            )
         }
     }
 }
