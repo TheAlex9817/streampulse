@@ -75,6 +75,7 @@ import com.iptvplayer.core.ui.theme.LocalIsTv
 import com.iptvplayer.core.ui.theme.monoStyle
 import com.iptvplayer.feature.live.ChannelLogo
 import com.iptvplayer.core.common.CatchupTemplate
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -118,7 +119,14 @@ fun GuideScreen(
             modifier = modifier,
         )
 
-        else -> Column(modifier = modifier.fillMaxSize()) {
+        else -> Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(
+                    horizontal = if (LocalIsTv.current) 48.dp else 0.dp,
+                    vertical = if (LocalIsTv.current) 16.dp else 0.dp,
+                ),
+        ) {
             GuideToolbar(
                 playlists = playlists,
                 filters = filters,
@@ -193,6 +201,25 @@ fun GuideScreen(
 
 }
 
+/**
+ * Wall clock that ticks every half minute.
+ *
+ * The "now" line and the toolbar label read the system clock once per
+ * composition; without a tick they froze at whatever time the screen opened,
+ * which made the guide look up to a minute behind reality.
+ */
+@Composable
+private fun rememberNow(): Long {
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    return now
+}
+
 @Composable
 private fun GuideToolbar(
     playlists: List<Playlist>,
@@ -233,7 +260,7 @@ private fun GuideToolbar(
                 MonoLabel(
                     text = stringResource(
                         R.string.guide_now_indicator,
-                        TimeFormat.time(System.currentTimeMillis()),
+                        TimeFormat.time(rememberNow()),
                     ),
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -298,6 +325,7 @@ private fun GuideGrid(
 ) {
     val scroll = rememberScrollState()
     val density = LocalDensity.current
+    val now = rememberNow()
     // The populated column and the axis grow with the type; the programme
     // blocks keep their minute width, so the timeline still lines up.
     val channelWidth = ChannelColumnWidth * scale.coerceIn(1f, 1.4f)
@@ -325,7 +353,6 @@ private fun GuideGrid(
             )
             Row(modifier = Modifier.horizontalScroll(scroll)) {
                 var tick = windowStart
-                val now = System.currentTimeMillis()
                 while (tick < windowEnd) {
                     // The hour we are in is emerald: it is the anchor of the whole
                     // grid, and the only red-free way to mark "now" on a ruler.
@@ -365,7 +392,7 @@ private fun GuideGrid(
             // The "now" bar: one emerald line across every row, moving with the
             // shared horizontal scroll, so the viewer can see how far into the
             // hour every programme is.
-            val nowMinutes = (System.currentTimeMillis() - windowStart) / 60_000f
+            val nowMinutes = (now - windowStart) / 60_000f
             val windowMinutes = (windowEnd - windowStart) / 60_000f
             if (nowMinutes in 0f..windowMinutes) {
                 Box(
@@ -416,7 +443,9 @@ private fun GuideChannelRow(
                     text = row.stream.displayName,
                     style = MaterialTheme.typography.titleSmall.scaled(scale),
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    // Two lines: the row is 64 dp tall and a provider name like
+                    // "|SW| RTS Un HD" does not fit beside a 36 dp logo.
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 row.stream.channelNumber?.let { number ->
@@ -651,10 +680,17 @@ private fun androidx.compose.ui.text.TextStyle.scaled(scale: Float): androidx.co
     return copy(fontSize = size, lineHeight = line)
 }
 
-private val ChannelColumnWidth = 150.dp
+private val ChannelColumnWidth = 168.dp
 // A bit denser: more channels visible without shrinking the type.
 private val RowHeight = 64.dp
 private val TimeAxisHeight = 28.dp
 
-/** Horizontal space given to one minute of guide; 60 dp per half hour. */
-private val MinuteWidth = 2.2.dp
+/**
+ * Horizontal space given to one minute of guide.
+ *
+ * 2.2 dp showed six hours at once on a 960 dp television, which left a 30-minute
+ * programme 66 dp wide: the title, the times and the bar did not fit and the
+ * grid read as a wall of ellipses. 3.2 dp shows the four hours of the reference
+ * and gives a half-hour block 96 dp.
+ */
+private val MinuteWidth = 3.2.dp

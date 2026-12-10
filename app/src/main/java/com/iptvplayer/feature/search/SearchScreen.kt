@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -150,7 +151,11 @@ fun SearchScreen(
 
                 !anyResults && anyLoading -> LoadingBox()
 
-                else -> LazyVerticalGrid(
+                // A section must not depend on when the pager delivers its
+                // first page: keyed on the counts, the grid is rebuilt when a
+                // group appears instead of keeping the first empty layout.
+                else -> key(channels.itemCount, programmes.size, mediaCount) {
+                    LazyVerticalGrid(
                     columns = GridCells.Fixed(if (wide) 2 else 1),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = AppSpacing.Lg),
@@ -237,6 +242,7 @@ fun SearchScreen(
                             }
                         }
                     }
+                    }
                 }
             }
         }
@@ -305,15 +311,21 @@ private fun SearchField(
             .fillMaxWidth()
             .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm)
             // A text field eats the arrow keys for the caret, so on a television
-            // the viewer would be stuck here. Up hands focus back to the shell.
+            // the viewer would be stuck between the tabs and the results: Up
+            // hands focus back to the shell, Down to the first result. Left and
+            // right stay with the caret, which is what they are for while typing.
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
-                    // The field eats the arrows for the caret; hand the key to
-                    // the focus system so the viewer can reach the tabs again.
-                    focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Up)
-                    true
-                } else {
-                    false
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionUp -> {
+                        focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Up)
+                        true
+                    }
+                    Key.DirectionDown -> {
+                        focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
+                        true
+                    }
+                    else -> false
                 }
             },
     )

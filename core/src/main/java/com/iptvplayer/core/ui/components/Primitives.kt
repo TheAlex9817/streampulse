@@ -295,6 +295,9 @@ fun MonoLabel(
         style = monoStyle(small = true),
         color = color,
         maxLines = 1,
+        // A mono line that does not fit is a measurement, not prose: ellipsis
+        // says "there is more" where a silent cut reads as broken data.
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier,
     )
 }
