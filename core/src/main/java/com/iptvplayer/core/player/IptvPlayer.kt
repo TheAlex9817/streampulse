@@ -408,6 +408,7 @@ class IptvPlayer(
     /** Last position seen by the watchdog, to tell "moving" from "stuck". */
     private var watchdogPositionMs = 0L
     private var bufferingSinceMs = 0L
+    private val recoveryBudget = RecoveryBudget()
 
     /** Last time the watchdog re-prepared the stream, for the cooldown. */
     private var lastStallRecoveryMs = 0L
@@ -430,6 +431,7 @@ class IptvPlayer(
             } else if (bufferingSinceMs == 0L) {
                 bufferingSinceMs = now
             }
+            recoveryBudget.onTick(now, exoPlayer.isPlaying, buffering)
             val stuck = !isCasting.value &&
                 StallDetector.isStuckBuffering(now, bufferingSinceMs, position, watchdogPositionMs)
             val stalled = !isCasting.value && StallDetector.isStalled(
@@ -454,7 +456,18 @@ class IptvPlayer(
                         if (stuck) "buffering stuck: reconnecting" else "picture frozen: re-preparing",
                     )
                 }
-                reconnectLive()
+                if (recoveryBudget.canRecover()) {
+                    recoveryBudget.recordRecovery()
+                    reconnectLive()
+                } else {
+                    // Out of attempts: an error the viewer can act on beats a
+                    // spinner that never ends.
+                    if (_state.value.status !is PlaybackStatus.Failed) {
+                        _state.update {
+                            it.copy(status = PlaybackStatus.Failed(STREAM_STOPPED_MESSAGE), error = null)
+                        }
+                    }
+                }
             }
             mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
         }
@@ -506,6 +519,7 @@ class IptvPlayer(
         alternatives: List<String> = emptyList(),
     ) {
         if (released) return
+        recoveryBudget.reset()
         // Episodes and bare URLs follow the global decoder setting.
         softwareOnly = !settings.useHardwareDecoding
         mainHandler.removeCallbacks(reconnect)
@@ -722,6 +736,7 @@ class IptvPlayer(
     /** Manual retry from the error overlay: replay the source that just failed. */
     fun retry() {
         if (released || current == null) return
+        recoveryBudget.reset()
         prepare(attempts.getOrNull(attemptIndex))
     }
 
@@ -732,6 +747,7 @@ class IptvPlayer(
      */
     fun retryNextSource() {
         if (released || current == null) return
+        recoveryBudget.reset()
         attemptIndex = nextAttemptIndex(attempts.size, attemptIndex)
         prepare(attempts.getOrNull(attemptIndex))
     }
@@ -1008,6 +1024,10 @@ internal fun PlaybackException.toUserMessage(trustsUnknownCertificates: Boolean 
  * The sentence of a failure, out of the exception so it can be tested: the
  * exception itself reaches for the clock of the system when it is built.
  */
+/** The provider went quiet for longer than the recovery budget allows. */
+internal const val STREAM_STOPPED_MESSAGE =
+    "The provider stopped sending video. Try again or pick another source."
+
 internal fun playbackErrorMessage(
     errorCode: Int,
     message: String?,
