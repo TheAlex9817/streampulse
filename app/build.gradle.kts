@@ -78,6 +78,8 @@ kotlin {
         jvmTarget.set(JvmTarget.JVM_17)
         freeCompilerArgs.addAll(
             "-opt-in=kotlin.RequiresOptIn",
+            // Hilt 2.61 reads Kotlin metadata up to 2.4; the compiler is 2.5.
+            "-Xmetadata-version=2.4.0",
         )
     }
 }
