@@ -513,3 +513,50 @@ Also fixed: the reminder notification without the API 33 runtime grant; `context
 in composition for the snackbar and the Settings rail; Media3 `UnstableApi` opt-ins with
 `androidx.annotation.OptIn` (the one lint recognises); `tvprovider` and
 `MediaRouter.isDefaultOrBluetooth` restricted calls, suppressed where used with the reason.
+
+### L24 (2026-12-11) Every library to its newest, and the toolchain that had to move with it
+
+L24.1 verbatim: "Quiero todas las últimas versiones, si hay que migrar se migra".
+
+The ceiling is not taste, it is the SDK: this machine's `sdkmanager` publishes up to
+**android-36**, and every July-2026-and-later release of androidx (hilt-ext 1.4, lifecycle
+2.11, navigation 2.10, work 2.12, datastore 1.3, paging 3.5.3, core-ktx 1.19, activity 1.13,
+mediarouter 1.9, cast 23, Compose BOM 2026.09+) declares `minCompileSdk 37` and refuses to
+build against 36. So each library was raised to the last version that still compiles against
+36, which is what `checkDebugAarMetadata` says and not a guess.
+
+What moved:
+
+- Gradle 9.9.3 -> **9.9.4** (the warning that had blocked it before is gone now that the
+  build is warning-free for other reasons).
+- AGP 9.5.3 (already latest) **built-in Kotlin**: `android.builtInKotlin=false` and
+  `android.newDsl=false` were silencing AGP's own Kotlin and keeping the legacy DSL alive.
+  Both flags and the `org.jetbrains.kotlin.android` plugin are gone; the project now uses
+  `com.android.application`/`library` + the Compose and serialization plugins, as AGP 9
+  documents.
+- Kotlin 2.2.10 -> **2.3.21**. 2.4 is the ceiling for KSP (`symbol-processing-gradle-plugin`
+  2.3.15 is built against the 2.3 Analysis API; 2.4 dies with `NoClassDefFoundError:
+  kotlin.internal.PlatformImplementationsKt`) and 2.5 is the ceiling for Hilt (2.61 reads
+  Kotlin metadata up to 2.4.0 and rejects 2.5.0). Two independent walls, same conclusion.
+- KSP 2.2.10-2.0.2 -> **2.3.15** (KSP2, no longer tied to a Kotlin version). Metaspace went
+  from 512m to 2g: KSP2 runs in the daemon and the first full build OOM'd.
+- OkHttp 4.12.0 -> **5.4.0** (5.5.1 wants compileSdk 37). Two real behaviour changes:
+  `Response.body` is never null (five call sites simplified), and a rejected certificate now
+  hides *inside* the `ConnectException` OkHttp throws for the aggregated route failure —
+  `isUntrustedCertificate()` walks `suppressed` too, or the app would have shown a plain
+  connection error where the "trust this certificate" hint belongs.
+- Coil 2.7.0 -> **3.5.0** (3.6+ wants compileSdk 37). Packages are `coil3.*`, the network
+  stack moved to `coil-network-okhttp`, `ImageLoaderFactory` became
+  `SingletonImageLoader.Factory`, and crossfade left `ImageRequest` for the loader.
+- androidx: core-ktx 1.18.0, activity 1.12.4, lifecycle 2.10.0, navigation 2.9.8, work
+  2.11.2, datastore 1.2.1, paging 3.5.0, hilt-ext 1.3.0, tv-material 1.1.0, Compose BOM
+  **2026.06.01**, coroutines 1.11.0, serialization 1.13.0.
+
+Still above the ceiling, and knowingly left: the SDK-37 set above, Kotlin 2.5 (Hilt), KSP
+2.4 (needs Kotlin 2.4), OkHttp 5.5.1 and Coil 3.6+ (SDK 37). They are 26 lint warnings and
+all of them are the same warning: a newer version exists that this SDK cannot build.
+
+Verification: `:app:assembleDebug`, `:core:testDebugUnitTest` (323 tests) and
+`:app:testDebugUnitTest` green with **zero compiler warnings**, `:app:lintDebug` **0 errors**.
+On the Shield: Live TV, Movies and Guide render, channel 1 plays through the timeshift proxy
+with its scrub bar and "Go live", and the crash buffer is empty.
