@@ -67,4 +67,16 @@ class TimeshiftRingTest {
         ring.add(segment(7))
         assertEquals(1, ring.size)
     }
+
+    @Test
+    fun `the target duration never shrinks when a long segment leaves the window`() {
+        // RFC 8216: the value must stay stable while a playlist is live. A client
+        // that saw 5 and then 1 rejects the reload.
+        val ring = TimeshiftRing(budgetBytes = 3_000L, segmentSeconds = 1.0)
+        ring.add(segment(0, bytes = 1_000, seconds = 5.0))
+        ring.add(segment(1, bytes = 1_000, seconds = 1.0))
+        ring.add(segment(2, bytes = 1_000, seconds = 1.0))
+        ring.add(segment(3, bytes = 1_000, seconds = 1.0))
+        assertTrue(ring.playlist().contains("#EXT-X-TARGETDURATION:5"))
+    }
 }

@@ -1,6 +1,8 @@
 package com.iptvplayer.core.data.recording
 
 import com.iptvplayer.core.data.model.RecordingRecurrence
+import java.time.Instant
+import java.time.ZoneId
 
 /** What a scheduled recording window means at a given instant. */
 enum class RecordingOutcome {
@@ -21,12 +23,12 @@ enum class RecordingOutcome {
  */
 object RecordingPlan {
 
-    private const val DAY_MS = 86_400_000L
-    private const val WEEK_MS = 7 * DAY_MS
     private const val MAX_SKIP = 3_650
 
     fun outcome(nowUtc: Long, startUtc: Long, endUtc: Long): RecordingOutcome = when {
-        nowUtc > endUtc -> RecordingOutcome.MISSED
+        // At the end instant there is nothing left to capture: starting there
+        // records a zero-length file.
+        nowUtc >= endUtc -> RecordingOutcome.MISSED
         nowUtc >= startUtc -> RecordingOutcome.START
         else -> RecordingOutcome.WAITING
     }
@@ -40,10 +42,18 @@ object RecordingPlan {
         startUtc: Long,
         endUtc: Long,
         recurrence: RecordingRecurrence,
-    ): Pair<Long, Long>? = when (recurrence) {
-        RecordingRecurrence.ONCE -> null
-        RecordingRecurrence.DAILY -> (startUtc + DAY_MS) to (endUtc + DAY_MS)
-        RecordingRecurrence.WEEKLY -> (startUtc + WEEK_MS) to (endUtc + WEEK_MS)
+    ): Pair<Long, Long>? {
+        // "Daily" means the same wall clock, not the same number of milliseconds:
+        // adding 24 h drifts the whole series by an hour across a DST change.
+        val days = when (recurrence) {
+            RecordingRecurrence.ONCE -> return null
+            RecordingRecurrence.DAILY -> 1L
+            RecordingRecurrence.WEEKLY -> 7L
+        }
+        val zone = ZoneId.systemDefault()
+        fun shift(epoch: Long) =
+            Instant.ofEpochMilli(epoch).atZone(zone).plusDays(days).toInstant().toEpochMilli()
+        return shift(startUtc) to shift(endUtc)
     }
 
     /**

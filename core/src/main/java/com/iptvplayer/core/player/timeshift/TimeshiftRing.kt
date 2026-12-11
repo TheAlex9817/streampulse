@@ -28,6 +28,11 @@ class TimeshiftRing(
     // is being appended, which kills the process.
     private val segments = ArrayDeque<TimeshiftSegment>()
 
+    // The longest chunk this ring ever published. The HLS target duration must
+    // not shrink while a client holds the playlist: it saw a 5 and would reject
+    // a reload that says 1.
+    private var longest = 0.0
+
     val size: Int get() = synchronized(segments) { segments.size }
 
     val totalBytes: Long get() = synchronized(segments) { segments.sumOf { it.bytes } }
@@ -41,6 +46,7 @@ class TimeshiftRing(
     fun add(segment: TimeshiftSegment) {
         synchronized(segments) {
             if (segments.any { it.sequence == segment.sequence }) return
+            if (segment.seconds > longest) longest = segment.seconds
             segments.addLast(segment)
             evictLocked()
         }
@@ -76,7 +82,7 @@ class TimeshiftRing(
             // The longest chunk really published, not a fixed guess: on a channel
             // of another bitrate a fixed value makes the window lie about its
             // length and the scrub bar drift.
-            val target = segments.maxOf { it.seconds }.coerceAtLeast(segmentSeconds)
+            val target = longest.coerceAtLeast(segmentSeconds)
             appendLine("#EXT-X-TARGETDURATION:${ceil(target).toInt()}")
             appendLine("#EXT-X-MEDIA-SEQUENCE:${first.sequence}")
             segments.forEach { segment ->

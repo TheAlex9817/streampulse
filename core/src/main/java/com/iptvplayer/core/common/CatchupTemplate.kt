@@ -6,6 +6,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Fills the archive URL templates providers ship (`catchup-source`).
@@ -77,11 +78,13 @@ object CatchupTemplate {
         val time = Instant.ofEpochSecond(epoch).atZone(ZoneId.systemDefault())
         return when (suffix) {
             "year" -> time.year.toString()
-            "mon" -> "%02d".format(time.monthValue)
-            "day" -> "%02d".format(time.dayOfMonth)
-            "hour" -> "%02d".format(time.hour)
-            "min" -> "%02d".format(time.minute)
-            "sec" -> "%02d".format(time.second)
+            // ASCII digits: this is a URL fragment, not prose. The default
+            // locale would emit Arabic-Indic digits under ar/fa and break it.
+            "mon" -> "%02d".format(Locale.US, time.monthValue)
+            "day" -> "%02d".format(Locale.US, time.dayOfMonth)
+            "hour" -> "%02d".format(Locale.US, time.hour)
+            "min" -> "%02d".format(Locale.US, time.minute)
+            "sec" -> "%02d".format(Locale.US, time.second)
             else -> null
         }
     }
