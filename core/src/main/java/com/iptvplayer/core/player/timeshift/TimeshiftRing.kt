@@ -63,7 +63,11 @@ class TimeshiftRing(
         return buildString {
             appendLine("#EXTM3U")
             appendLine("#EXT-X-VERSION:3")
-            appendLine("#EXT-X-TARGETDURATION:${ceil(segmentSeconds).toInt()}")
+            // The longest chunk really published, not a fixed guess: on a channel
+            // of another bitrate a fixed value makes the window lie about its
+            // length and the scrub bar drift.
+            val target = segments.maxOf { it.seconds }.coerceAtLeast(segmentSeconds)
+            appendLine("#EXT-X-TARGETDURATION:${ceil(target).toInt()}")
             appendLine("#EXT-X-MEDIA-SEQUENCE:${first.sequence}")
             segments.forEach { segment ->
                 appendLine("#EXTINF:${"%.3f".format(java.util.Locale.US, segment.seconds)},")

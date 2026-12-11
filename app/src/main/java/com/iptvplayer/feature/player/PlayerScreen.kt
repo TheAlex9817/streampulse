@@ -1315,21 +1315,17 @@ private fun ProgrammePanel(
                 } else if (channelLine != null) {
                     MonoLabel(text = channelLine, color = MaterialTheme.colorScheme.primary)
                 }
-                Spacer(Modifier.weight(1f))
-                next?.let { upcoming ->
-                    // A guaranteed gap and a cap on the width: the two mono
-                    // labels used to meet and read "...2h 7mNext 23:00".
-                    MonoLabel(
-                        text = stringResource(
-                            R.string.player_next_programme,
-                            TimeFormat.time(upcoming.startUtc),
-                            upcoming.title,
-                        ),
-                        modifier = Modifier
-                            .padding(start = AppSpacing.Lg)
-                            .weight(0.5f, fill = false),
-                    )
-                }
+            }
+            // Its own line: sharing the row with the times left "Next …" on a
+            // 960 dp television, which says nothing at all.
+            next?.let { upcoming ->
+                MonoLabel(
+                    text = stringResource(
+                        R.string.player_next_programme,
+                        TimeFormat.time(upcoming.startUtc),
+                        upcoming.title,
+                    ),
+                )
             }
             if (now != null) {
                 LinearProgressIndicator(
