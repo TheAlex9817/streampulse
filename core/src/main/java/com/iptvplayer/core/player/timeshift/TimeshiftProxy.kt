@@ -83,19 +83,15 @@ class TimeshiftProxy(
                     }
                     body.byteStream().use { input ->
                         val buffer = ByteArray(64 * 1024)
-                        val pending = java.io.ByteArrayOutputStream()
+                        val cutter = SegmentCutter(segmentBytes.toInt())
                         while (isActive) {
                             val read = input.read(buffer)
                             if (read < 0) break
-                            pending.write(buffer, 0, read)
-                            while (pending.size() >= segmentBytes) {
-                                val all = pending.toByteArray()
-                                val cut = segmentBytes.toInt()
-                                publish(all.copyOfRange(0, cut))
-                                pending.reset()
-                                pending.write(all, cut, all.size - cut)
-                            }
+                            cutter.feed(buffer, read) { publish(it) }
                         }
+                        // The tail the old loop dropped: the viewer already
+                        // received those bytes.
+                        cutter.flush { publish(it) }
                     }
                 }
             } catch (_: Exception) {
@@ -134,9 +130,9 @@ class TimeshiftProxy(
         val elapsedSeconds = (System.currentTimeMillis() - startedAt) / 1000.0
         val averageBps = if (elapsedSeconds > 2.0) totalBytes * 8.0 / elapsedSeconds else 0.0
         val seconds = if (averageBps > 1_000) {
-            (segmentBytes * 8.0 / averageBps).coerceIn(0.4, 10.0)
+            (chunk.size * 8.0 / averageBps).coerceIn(0.4, 10.0)
         } else {
-            segmentBytes / 512_000.0
+            chunk.size / 512_000.0
         }
         ring.add(
             TimeshiftSegment(
@@ -146,7 +142,7 @@ class TimeshiftProxy(
                 seconds = seconds,
             ),
         )
-        publishedSeconds += segmentBytes / 512_000.0
+        publishedSeconds += seconds
         onEdge?.invoke(publishedSeconds)
         // Whatever fell out of the window is dead weight in the store too.
         val alive = ring.all().mapTo(HashSet()) { it.name }

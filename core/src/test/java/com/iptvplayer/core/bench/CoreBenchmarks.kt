@@ -3,6 +3,7 @@ package com.iptvplayer.core.bench
 import com.iptvplayer.core.data.parser.M3uParser
 import com.iptvplayer.core.data.parser.XmltvParser
 import com.iptvplayer.core.player.timeshift.MemorySegmentStore
+import com.iptvplayer.core.player.timeshift.SegmentCutter
 import com.iptvplayer.core.player.timeshift.TimeshiftRing
 import com.iptvplayer.core.player.timeshift.TimeshiftSegment
 import java.io.ByteArrayInputStream
@@ -123,6 +124,46 @@ class CoreBenchmarks {
             repeat(100) { store.put("seg_$it.ts", payload) }
             repeat(100) { store.get("seg_$it.ts") }
             store.clear()
+        }
+    }
+
+    /**
+     * The proxy's cut loop: the old version copied every buffered byte three
+     * times per segment. Same 32 MB, same 64 KB reads, same 512 KB segments.
+     */
+    @Test
+    fun `segment cut 32 MB, one copy versus three`() {
+        val chunk = ByteArray(64 * 1024) { it.toByte() }
+        val total = 32 * 1024 * 1024
+        val cut = 512 * 1024
+
+        bench("cut 32MB one copy") {
+            val cutter = SegmentCutter(cut)
+            var checksum = 0
+            var written = 0
+            while (written < total) {
+                cutter.feed(chunk) { checksum += it[0].toInt() }
+                written += chunk.size
+            }
+            cutter.flush { checksum += it[0].toInt() }
+            checksum
+        }
+
+        bench("cut 32MB triple copy") {
+            val pending = java.io.ByteArrayOutputStream()
+            var checksum = 0
+            var written = 0
+            while (written < total) {
+                pending.write(chunk)
+                written += chunk.size
+                while (pending.size() >= cut) {
+                    val all = pending.toByteArray()
+                    checksum += all.copyOfRange(0, cut)[0].toInt()
+                    pending.reset()
+                    pending.write(all, cut, all.size - cut)
+                }
+            }
+            checksum
         }
     }
 }
