@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.BaseColumns
 import androidx.tvprovider.media.tv.ChannelLogoUtils
 import androidx.tvprovider.media.tv.PreviewChannel
@@ -30,7 +31,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class TvHomePublisher @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val catalog: CatalogRepository,
 ) {
 
@@ -57,7 +58,7 @@ class TvHomePublisher @Inject constructor(
             helper.publishDefaultChannel(
                 PreviewChannel.Builder()
                     .setDisplayName(CHANNEL_NAME)
-                    .setAppLinkIntentUri(Uri.parse(APP_LINK))
+                    .setAppLinkIntentUri(APP_LINK.toUri())
                     .setLogo(channelLogo())
                     .build(),
             )
@@ -96,7 +97,7 @@ class TvHomePublisher @Inject constructor(
                         .setPosterArtUri(
                             stream.effectiveLogoUrl?.takeIf { it.startsWith("http") }?.let(Uri::parse),
                         )
-                        .setIntentUri(Uri.parse("$PLAY_LINK${stream.id}"))
+                        .setIntentUri("$PLAY_LINK${stream.id}".toUri())
                         .setInternalProviderId(stream.id.toString())
                         .setWeight(selected.indexOf(stream))
                         .build(),
@@ -110,7 +111,7 @@ class TvHomePublisher @Inject constructor(
         // The launcher icon is an adaptive icon (XML), which BitmapFactory
         // cannot decode: draw the TV row's logo instead.
         val size = 80
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val bitmap = androidx.core.graphics.createBitmap(size, size)
         val canvas = Canvas(bitmap)
         canvas.drawColor(0xFF0A84FF.toInt())
         val paint = Paint().apply {

@@ -84,6 +84,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
@@ -103,6 +104,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.graphics.toColorInt
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -122,7 +124,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -186,7 +188,7 @@ fun PlayerScreen(
         // translucent (#0), which enableEdgeToEdge() produces. Paint an
         // opaque background while the player is on screen so its dialogs
         // can be constructed.
-        activity?.window?.decorView?.setBackgroundColor(android.graphics.Color.parseColor("#FF0A0D12"))
+        activity?.window?.decorView?.setBackgroundColor("#FF0A0D12".toColorInt())
         if (!isTv) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
@@ -199,7 +201,7 @@ fun PlayerScreen(
             controller?.show(WindowInsetsCompat.Type.systemBars())
             // Restore the translucent window background for the rest of the app.
             if (previousBackground != null) {
-                activity?.window?.decorView?.background = previousBackground
+                activity.window.decorView.background = previousBackground
             }
         }
     }
@@ -235,7 +237,7 @@ fun PlayerScreen(
     val latestBuffered by rememberUpdatedState(bufferedPosition)
     var seekPreview by remember { mutableStateOf<Long?>(null) }
     var volumePreview by remember { mutableStateOf<Float?>(null) }
-    var volume by remember { mutableStateOf(1f) }
+    var volume by remember { mutableFloatStateOf(1f) }
     val floating by viewModel.floating.collectAsStateWithLifecycle()
     val pickerQuery by viewModel.pickerQuery.collectAsStateWithLifecycle()
     val pickerResults by viewModel.pickerResults.collectAsStateWithLifecycle()
@@ -355,7 +357,7 @@ fun PlayerScreen(
     // The safe way to match the refresh rate (what Kodi does on start/stop):
     // pause video, change the mode, wait for the system to confirm it, resume.
     // Opt-in, because it blanks the screen for a moment on some TVs.
-    var requestedMode by remember { mutableStateOf(0) }
+    var requestedMode by remember { mutableIntStateOf(0) }
     LaunchedEffect(playback.info.frameRate, forceDisplayMode) {
         if (!forceDisplayMode) return@LaunchedEffect
         val fps = playback.info.frameRate
@@ -1076,7 +1078,7 @@ private fun PlayerOverlay(
                 position = position,
                 buffered = bufferedPosition,
                 channelLine = listOfNotNull(
-                    stream?.let { channel ->
+                    stream.let { channel ->
                         channel.channelNumber?.let {
                             stringResource(R.string.player_channel_number, it)
                         }
@@ -1179,7 +1181,8 @@ private fun PlayerOverlay(
                                 tvOpen = false
                                 val url = stream?.streamUrl
                                 if (url.isNullOrBlank()) return@TextButton
-                                val title = stream?.name ?: "IPTV"
+                                // Non-null: the guard above only passes when the stream exists.
+                                val title = stream.name
                                 scope.launch {
                                     val controller = DlnaController(okhttp3.OkHttpClient())
                                     val ok = controller.setUri(dev, url, title)
@@ -1385,8 +1388,8 @@ private fun PlayerControls(
     onHardwareDecoding: (Boolean) -> Unit,
     videoSharpening: Boolean,
     onVideoSharpening: (Boolean) -> Unit,
-    compact: Boolean = false,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     var tracksOpen by remember { mutableStateOf(false) }
     var optionsOpen by remember { mutableStateOf(false) }
@@ -2086,8 +2089,8 @@ private fun PickerRow(
     entry: PickerEntry,
     highlighted: Boolean,
     onClick: () -> Unit,
-    focusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
 ) {
     val shape = RoundedCornerShape(12.dp)
     Row(

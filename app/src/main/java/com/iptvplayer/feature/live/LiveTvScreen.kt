@@ -55,7 +55,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
@@ -788,7 +788,7 @@ private fun ChannelGrid(
             LaunchedEffect(items.itemCount, lastPosition?.id) {
                 val saved = lastPosition ?: return@LaunchedEffect
                 if (restored) return@LaunchedEffect
-                val loaded = items.itemSnapshotList.items.any { it?.id == saved.id }
+                val loaded = items.itemSnapshotList.items.any { it.id == saved.id }
                 if (!loaded) return@LaunchedEffect
                 runCatching { gridState.scrollToItem(saved.index) }
                 withFrameNanos { }

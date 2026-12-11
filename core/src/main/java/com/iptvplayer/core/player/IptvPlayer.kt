@@ -246,18 +246,18 @@ class IptvPlayer(
                 exoPlayer.pause()
                 // The state must follow the player that is actually decoding.
                 exoPlayer.removeListener(playerListener)
-                castPlayer?.addListener(playerListener)
+                castPlayer.addListener(playerListener)
                 _isCasting.value = true
                 _state.update { it.copy(isCasting = true) }
             }
 
             override fun onCastSessionUnavailable() {
-                castPlayer?.removeListener(playerListener)
+                castPlayer.removeListener(playerListener)
                 exoPlayer.addListener(playerListener)
                 _isCasting.value = false
                 _state.update { it.copy(isCasting = false) }
-                exoPlayer.seekTo(castPlayer?.currentPosition ?: 0L)
-                exoPlayer.playWhenReady = castPlayer?.playWhenReady ?: false
+                exoPlayer.seekTo(castPlayer.currentPosition)
+                exoPlayer.playWhenReady = castPlayer.playWhenReady
                 exoPlayer.prepare()
             }
         })
@@ -770,7 +770,7 @@ class IptvPlayer(
 
     private fun Format.toChoice(groupId: String?, index: Int): TrackChoice = TrackChoice(
         language = language?.takeIf { it.isNotBlank() } ?: "und",
-        label = label?.toString().orEmpty(),
+        label = label.orEmpty(),
         groupId = groupId,
         trackIndex = index,
     )

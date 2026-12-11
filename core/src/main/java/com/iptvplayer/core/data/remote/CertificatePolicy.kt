@@ -59,9 +59,16 @@ fun CertificatePolicy.refusedHandshake(error: Throwable): Boolean =
 
 /** True when a certificate in the chain is the reason the handshake failed. */
 fun Throwable.isUntrustedCertificate(): Boolean {
-    var current: Throwable? = this
-    var depth = 0
-    while (current != null && depth < 6) {
+    // OkHttp 5 aggregates the failure of every route it tried, so a rejected
+    // certificate can be a suppressed sibling of the connection error that
+    // ends up being thrown. Both lists are walked, with a boundary so a
+    // pathological chain cannot make this cost anything.
+    val pending = ArrayDeque<Throwable>()
+    pending.addLast(this)
+    var visited = 0
+    while (pending.isNotEmpty() && visited < 16) {
+        val current = pending.removeFirst()
+        visited++
         when (current) {
             is SSLPeerUnverifiedException,
             is CertificateException,
@@ -77,8 +84,8 @@ fun Throwable.isUntrustedCertificate(): Boolean {
                 }
             }
         }
-        current = current.cause
-        depth++
+        current.cause?.let(pending::addLast)
+        current.suppressed.forEach(pending::addLast)
     }
     return false
 }

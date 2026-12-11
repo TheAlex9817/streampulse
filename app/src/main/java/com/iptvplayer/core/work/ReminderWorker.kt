@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -101,7 +102,7 @@ class ReminderWorker @AssistedInject constructor(
         }
     }
 
-    private fun playUri(streamId: Long) = android.net.Uri.parse("iptvplayer://play/$streamId")
+    private fun playUri(streamId: Long) = "iptvplayer://play/$streamId".toUri()
 
     companion object {
         const val CHANNEL_ID = "reminders"
@@ -116,7 +117,7 @@ class ReminderWorker @AssistedInject constructor(
         }
 
         fun createChannel(context: Context) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            run {
                 val channel = NotificationChannel(
                     CHANNEL_ID,
                     context.getString(R.string.reminder_channel_name),

@@ -50,7 +50,7 @@ data class ImportResult(
  */
 @Singleton
 class PlaylistImporter @Inject constructor(
-    @ApplicationContext private val context: android.content.Context,
+    @param:ApplicationContext private val context: android.content.Context,
     private val db: AppDatabase,
     private val downloads: HttpDownloads,
     private val xtreamClient: XtreamClient,

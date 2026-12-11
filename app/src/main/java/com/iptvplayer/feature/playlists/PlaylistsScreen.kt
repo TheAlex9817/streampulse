@@ -49,7 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iptvplayer.core.R
 import com.iptvplayer.core.common.TimeFormat
@@ -263,7 +263,7 @@ private fun PlaylistCard(
             StatCell(
                 label = stringResource(R.string.playlist_updated),
                 value = playlist.lastRefreshedAt
-                    ?.let { "${TimeFormat.dayLabel(it, context.resources)} ${TimeFormat.time(it)}" }
+                    ?.let { "${TimeFormat.dayLabel(it)} ${TimeFormat.time(it)}" }
                     ?: stringResource(R.string.playlist_never_refreshed),
                 modifier = Modifier.weight(1f),
             )

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.core.graphics.set
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.Dp
@@ -21,7 +22,7 @@ import com.google.zxing.qrcode.QRCodeWriter
  * contrast and a transparent background scans badly on a dark theme.
  */
 @Composable
-fun QrImage(text: String, size: Dp = 260.dp, modifier: Modifier = Modifier) {
+fun QrImage(text: String, modifier: Modifier = Modifier, size: Dp = 260.dp) {
     val bitmap = remember(text, size) { qrBitmap(text, size) }
     Image(
         bitmap = bitmap.asImageBitmap(),
@@ -36,14 +37,10 @@ fun QrImage(text: String, size: Dp = 260.dp, modifier: Modifier = Modifier) {
 private fun qrBitmap(text: String, size: Dp): android.graphics.Bitmap {
     val px = size.value.toInt().coerceAtLeast(64)
     val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, px, px)
-    val bitmap = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+    val bitmap = androidx.core.graphics.createBitmap(px, px)
     for (x in 0 until px) {
         for (y in 0 until px) {
-            bitmap.setPixel(
-                x,
-                y,
-                if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE,
-            )
+            bitmap[x, y] = if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
         }
     }
     return bitmap

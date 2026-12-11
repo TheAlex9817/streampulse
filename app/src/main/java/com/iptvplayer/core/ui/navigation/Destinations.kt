@@ -101,7 +101,7 @@ data class SeriesDetailRoute(
  */
 enum class TopLevelDestination(
     val route: Any,
-    @StringRes val labelRes: Int,
+    @param:StringRes val labelRes: Int,
     val icon: ImageVector,
     val selectedIcon: ImageVector,
     val primary: Boolean = false,

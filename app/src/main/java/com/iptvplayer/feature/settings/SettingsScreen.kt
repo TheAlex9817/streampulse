@@ -85,7 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iptvplayer.BuildConfig
@@ -109,8 +109,8 @@ import com.iptvplayer.core.ui.theme.AppSpacing
 
 @Composable
 fun SettingsScreen(
-    onOpenProfiles: () -> Unit = {},
     modifier: Modifier = Modifier,
+    onOpenProfiles: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -686,7 +686,7 @@ fun SettingsScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = TimeFormat.dayLabel(reminder.startUtc, context.resources) + " · " +
+                                    text = TimeFormat.dayLabel(reminder.startUtc) + " · " +
                                         TimeFormat.time(reminder.startUtc),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,

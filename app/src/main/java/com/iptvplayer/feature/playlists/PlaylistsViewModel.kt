@@ -20,7 +20,7 @@ import javax.inject.Inject
 
 /** A snackbar message to show once: string resource plus its format arguments. */
 data class UiMessage(
-    @StringRes val id: Int,
+    @param:StringRes val id: Int,
     val args: List<Any> = emptyList(),
 )
 

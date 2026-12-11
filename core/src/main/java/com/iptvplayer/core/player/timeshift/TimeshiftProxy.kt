@@ -76,7 +76,7 @@ class TimeshiftProxy(
                 call = active
                 active.execute().use { response ->
                     val body = response.body
-                    if (!response.isSuccessful || body == null) {
+                    if (!response.isSuccessful) {
                         local.upstreamFailed = true
                         return@use
                     }

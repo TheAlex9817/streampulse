@@ -25,7 +25,7 @@ internal suspend fun OkHttpClient.getBody(
             if (!response.isSuccessful) {
                 throw XtreamException("The server answered HTTP ${response.code}")
             }
-            response.body?.string().orEmpty()
+            response.body.string()
         }
     } catch (e: XtreamException) {
         throw e

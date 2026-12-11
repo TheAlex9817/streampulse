@@ -36,7 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.theme.AppRadius
@@ -107,9 +107,8 @@ fun HeroBanner(
                 Unit
             } else {
                 AsyncImage(
-                    model = coil.request.ImageRequest.Builder(context)
+                    model = coil3.request.ImageRequest.Builder(context)
                         .data(safeUrl)
-                        .crossfade(250)
                         .build(),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,

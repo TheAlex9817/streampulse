@@ -40,8 +40,8 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 @Singleton
 class RecordingManager @Inject constructor(
-    @ApplicationContext private val context: Context,
-    @PlaybackClient private val client: OkHttpClient,
+    @param:ApplicationContext private val context: Context,
+    @param:PlaybackClient private val client: OkHttpClient,
     settings: SettingsRepository,
 ) {
 

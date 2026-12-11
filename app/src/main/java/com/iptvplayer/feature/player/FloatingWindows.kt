@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +60,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -117,7 +119,7 @@ private fun FloatingWindow(
 ) {
     val density = LocalDensity.current
     val margin = 12.dp
-    var previewFraction by remember(slot.stream.uid) { mutableStateOf(slot.widthFraction) }
+    var previewFraction by remember(slot.stream.uid) { mutableFloatStateOf(slot.widthFraction) }
     LaunchedEffect(slot.widthFraction) { previewFraction = slot.widthFraction }
     val width = screenWidth * previewFraction
     val height = width * 9f / 16f
@@ -136,10 +138,14 @@ private fun FloatingWindow(
 
     Box(
         modifier = Modifier
-            .offset(
-                x = (baseX + dragX).coerceIn(0.dp, (screenWidth - width).coerceAtLeast(0.dp)),
-                y = (baseY + dragY).coerceIn(0.dp, (screenHeight - height).coerceAtLeast(0.dp)),
-            )
+            .offset {
+                // Lambda overload: read in the layout phase, so a drag does not
+                // recompose the whole window on every pixel.
+                IntOffset(
+                    x = (baseX + dragX).coerceIn(0.dp, (screenWidth - width).coerceAtLeast(0.dp)).roundToPx(),
+                    y = (baseY + dragY).coerceIn(0.dp, (screenHeight - height).coerceAtLeast(0.dp)).roundToPx(),
+                )
+            }
             .size(width = width, height = height)
             .clip(RoundedCornerShape(10.dp))
             .background(Color.Black)

@@ -33,7 +33,7 @@ sealed interface DownloadOutcome<out T> {
  */
 @Singleton
 class HttpDownloads @Inject constructor(
-    @DownloadClient private val client: OkHttpClient,
+    @param:DownloadClient private val client: OkHttpClient,
 ) {
 
     suspend fun <T> open(
@@ -58,7 +58,8 @@ class HttpDownloads @Inject constructor(
                 if (!response.isSuccessful) {
                     throw IOException("The server answered HTTP ${response.code} for $url")
                 }
-                val body = response.body ?: throw IOException("The server returned an empty response")
+                // OkHttp 5 never hands a null body to a successful response.
+                val body = response.body
                 val meta = DownloadMeta(
                     etag = response.header("ETag"),
                     lastModified = response.header("Last-Modified"),

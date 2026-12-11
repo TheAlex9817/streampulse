@@ -49,7 +49,7 @@ class MultiviewViewModel @Inject constructor(
     private val playerFactory: IptvPlayerFactory,
     private val pipController: PipController,
     private val settings: SettingsRepository,
-    @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
+    @param:dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
 ) : ViewModel() {
 
     /** Panes this device can decode without the platform killing the app. */
