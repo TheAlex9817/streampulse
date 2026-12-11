@@ -476,3 +476,22 @@ Seen and left alone, with the reason:
   pass; the viewer can scroll left to read it.
 - The last filter chip on Live and Movies is clipped by the scrolling row's edge; the row
   scrolls, and the count no longer collides with it.
+
+### L22 (2026-12-11) Deeper pass: lint, and the newest code read line by line
+
+L22.1 verbatim: "MÃ¡s a conciencia".
+
+Ran Android Lint over :app (91 findings, most of them older than this work) and read the
+timeshift code again. Commit 6a9fbf0:
+
+- Shell: `Configuration.screenWidthDp` replaced by the app's own width class.
+- Guide clock: `mutableLongStateOf` instead of a boxed Long.
+- TimeshiftProxy: the coroutine scope is cancelled on stop (one leak per channel change); the
+  segment duration comes from the average throughput instead of a fixed 1.048 s, and
+  `EXT-X-TARGETDURATION` from the real chunks (new test). The playlist file write was dead
+  code once everything is served over loopback.
+- Player panel: "Next" had "Next â€¦" left on a television; it has its own line now.
+
+Lint errors left alone, all pre-existing and outside this work: Media3 `UnstableApi` usages
+(20), `tvprovider` restricted APIs, the reminder notification permission check, and
+`context.getString` in two snackbar paths. They deserve their own slice.
