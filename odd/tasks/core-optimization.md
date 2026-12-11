@@ -1,0 +1,100 @@
+# Core optimization pass
+
+Objective: raise `:core` to a top-tier standard — bugs pinned by tests, less code,
+measured performance, and a design proposal where the current one is the problem.
+Branch: `feat/ui-redesign` (same line of work). Test runner: JUnit4 over the JVM.
+Benchmark: `./gradlew :core:testDebugUnitTest --tests '*CoreBenchmarks*' -i`.
+
+## Specs
+
+- S1. Every logic bug fixed here has a test that failed before the fix.
+- S2. Deletions are limited to declarations with no caller, verified by grep.
+- S3. No performance claim without a before/after measurement in the same JVM.
+- S4. No dependency upgrade mixed into this pass (deps were already at the ceiling).
+- S5. Architecture changes are proposal-only until approved.
+
+## Tasks
+
+| ID | Milestone | Status | Commit |
+|----|-----------|--------|--------|
+| T1 | Map `core` (3 read-only explorers) | done | — |
+| T2 | Baseline: suite + benchmark harness | done | `367cd70` |
+| T3 | Deps: confirm latest stable, change nothing | done | — |
+| T4 | Bugs batch 1 (recording, radio, catchup, ring) | done | `8c457c6` |
+| T5 | Bugs batch 2 (proxy MIME, server window, Enigma2 UTF-8) | done | `82a04a6` |
+| T6 | Simplify: dead code | done | `b27ed43` |
+| T7 | Performance: segment cut | done | `4c6b8a3` |
+| T8 | Rethink: proposal | done (proposal below) | — |
+| T9 | Report | done | — |
+
+## Log
+
+### L1 (2026-12-11) "Use the deep-optimize skill" / scope: core module
+
+Baseline recorded before any edit: 323 tests green, 14,522 main lines, 4,110 test lines,
+199 files in the repo. No benchmark harness existed.
+
+Three explorers mapped `data`, `player` and the rest plus the `:app` surface. The maps
+produced ~60 findings; the ones fixed here are the ones a JVM test can actually pin.
+The rest are listed under "Not done" with their evidence, not silently dropped.
+
+### Measurements (median of 5, warmup 1, same JVM)
+
+| Case | Before | After |
+|------|--------|-------|
+| cut 32 MB into 512 KB segments | 16.48 ms | **6.60 ms** |
+| m3u 15k channels | 40.39 ms | unchanged (40–60 ms across runs; noisy machine) |
+| xmltv 40k programmes | 56.42 ms | unchanged (57 ms) |
+| ring 64 segments + 20 playlists | 3.87 ms | 4.81 ms (same code; run-to-run noise) |
+| memory store 100 × 512 KB | 0.28 ms | 0.23 ms (same code) |
+
+The parser numbers move ±50 % between runs on this machine, so they are recorded as a
+baseline, not as a claim. Only the A/B inside one run is treated as evidence.
+
+### L2 (2026-12-11) What was fixed, and why these
+
+- `RecordingPlan.outcome` started a capture at its own end instant (zero-length file).
+- `RecordingPlan.next` drifted an hour across DST (fixed milliseconds, not wall clock).
+- `RadioDetector` let a "Radio" label win over an MP4, contradicting its own contract.
+- `CatchupTemplate` emitted Arabic-Indic digits into URLs under ar/fa.
+- `TimeshiftRing` let `EXT-X-TARGETDURATION` shrink when a long chunk was evicted.
+- `IptvPlayer` told Media3 to read the loopback playlist as MPEG-TS on the first attempt.
+- `TimeshiftServer` served a one-segment window the player cannot seek in.
+- `Enigma2Parser` decoded percent escapes per `Char`, mangling every non-ASCII name.
+- `TimeshiftProxy` lost the tail segment at EOF and reported the edge with a fixed bitrate.
+
+### L3 (2026-12-11) Proposal: the import pipeline is the real problem (needs approval)
+
+Nothing below is implemented. It is the answer to "with unlimited time, how would you
+build it?", and it is where the user-visible cost actually lives.
+
+1. **One transaction per import, not three.** Today LIVE is replaced, then MOVIE or SERIES
+   can throw, leaving a half-updated catalogue with an error card. Stage each kind into a
+   temp table and swap inside a single transaction, or keep the old rows until all three
+   succeed.
+2. **Diff instead of rewrite.** Every refresh pushes ~15k rows through `@Update` even when
+   nothing changed: WAL bloat and a paging source invalidated for nothing. A content hash
+   per row, compared in SQL, would cut the write set to the real delta.
+3. **Stream the JSON.** `body.string()` → `JsonElement` → `List<Info>` → `List<Draft>` holds
+   three or four copies of a 15k catalogue at once. `decodeToSequence` over the response
+   stream, into batched inserts, holds one batch.
+4. **The big API calls need the download client.** `get_live_streams` runs through the
+   45-second client; on a TV box that is a single timeout away from a failed import. It
+   belongs on `@DownloadClient` with retries.
+5. **EPG: stage, then swap.** Cancelling a guide refresh currently deletes the *old* guide
+   too (`deleteWindowForPlaylist`). Parse into a temp table, swap on success, keep the old
+   window on any failure. Store validators for multi-source guides (today they are never
+   stored, so the whole guide is re-downloaded forever).
+6. **Timeshift as an explicit state machine.** LIVE / ENDED / FAILED, so the player gets an
+   `ENDLIST` or a redirect instead of a frozen window when the upstream dies; segments
+   aligned to 188-byte TS packets with a PAT/PMT at the start; range requests honoured;
+   one generation of grace before a segment file is deleted under a client that just saw it
+   in a playlist.
+7. **Test the risky half.** `work/`, `PlaylistImporter`, `EpgImporter` and the timeshift
+   proxy have no tests at all. A Robolectric or JVM-Room harness would let the import path
+   be measured and pinned; today it is the least tested and most dangerous code in `core`.
+
+Estimated effect: the import becomes interruptible without data loss, an unchanged refresh
+writes ~0 rows instead of 15k, and peak memory during import drops from several catalogue
+copies to one batch. None of it is provable with the current harness, which is why it is a
+proposal and not a commit.
