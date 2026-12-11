@@ -125,6 +125,7 @@
     <string name="multiview_layout">Grid layout</string>
     <string name="multiview_replace">Change channel</string>
     <string name="multiview_fullscreen">Full screen</string>
+    <string name="multiview_seamless">Fill the screen</string>
     <string name="multiview_remove">Remove</string>
     <string name="multiview_swap">Swap with another tile</string>
     <string name="multiview_swap_hint">Select another tile to swap it with this one</string>

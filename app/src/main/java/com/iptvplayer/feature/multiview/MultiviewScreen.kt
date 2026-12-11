@@ -31,7 +31,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +53,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -111,6 +118,10 @@ fun MultiviewScreen(
     // Starts on the first signal: the initial focus is granted before the tile's
     // callback can report it, and the bar must exist from the first frame.
     var focusedSlot by remember { mutableIntStateOf(0) }
+    // Edge-to-edge mosaic: no gutters, no rounded corners, no header. UP brings
+    // the bar back, which is the way out without leaving the screen.
+    var seamless by remember { mutableStateOf(false) }
+    var actionsFor by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(inPip) { viewModel.setPipMode(inPip) }
     LaunchedEffect(Unit) { viewModel.resumeAll() }
@@ -118,13 +129,26 @@ fun MultiviewScreen(
         onDispose { viewModel.pauseAll() }
     }
 
-    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onPreviewKeyEvent { event ->
+                if (seamless && event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                    seamless = false
+                    true
+                } else {
+                    false
+                }
+            },
+    ) {
         if (inPip) {
             slots.getOrNull(active)?.let { slot ->
                 PlayerTile(
                     slot = slot,
                     isActive = true,
                     inPip = true,
+                    seamless = false,
                     isSwapSource = false,
                     onSwap = {},
                     onRemove = {},
@@ -137,7 +161,7 @@ fun MultiviewScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 // Top bar: how many signals are running, and the grid presets as
                 // one pill so the switcher reads as a single control.
-                Row(
+                if (!seamless) Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(
@@ -165,8 +189,13 @@ fun MultiviewScreen(
                     }
                     Spacer(Modifier.weight(1f))
                     // Eleven presets do not fit 960 dp: the switcher scrolls
-                    // instead of wrapping a label onto two lines.
-                    AppPill(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    // instead of wrapping a label onto two lines, and it takes
+                    // only the room the actions leave so they stay reachable.
+                    AppPill(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .horizontalScroll(rememberScrollState()),
+                    ) {
                         MultiviewLayout.entries.forEach { option ->
                             LayoutPill(
                                 label = option.label,
@@ -178,6 +207,12 @@ fun MultiviewScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.width(AppSpacing.Sm))
+                    IconPill(
+                        icon = Icons.Outlined.Fullscreen,
+                        contentDescription = stringResource(R.string.multiview_seamless),
+                        onClick = { seamless = true },
+                    )
                 }
                 if (providerLimited) {
                     Text(
@@ -207,7 +242,10 @@ fun MultiviewScreen(
                     SwapBanner(onCancel = { swapSource = null })
                 }
                 BoxWithConstraints(
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(if (seamless) 0.dp else 4.dp),
                 ) {
                     val fullWidth = maxWidth
                     val fullHeight = maxHeight
@@ -216,7 +254,7 @@ fun MultiviewScreen(
                             modifier = Modifier
                                 .offset(x = fullWidth * cell.x, y = fullHeight * cell.y)
                                 .size(width = fullWidth * cell.width, height = fullHeight * cell.height)
-                                .padding(3.dp),
+                                .padding(if (seamless) 0.dp else 3.dp),
                         ) {
                             val slot = slots.getOrNull(index)
                             if (slot != null) {
@@ -224,6 +262,7 @@ fun MultiviewScreen(
                                     slot = slot,
                                     isActive = index == active,
                                     inPip = false,
+                                    seamless = seamless,
                                     isSwapSource = swapSource == index,
                                     // Only on gain: clearing on loss raced the next
                                     // tile's gain and hid the bar for a frame.
@@ -234,6 +273,7 @@ fun MultiviewScreen(
                                         pickerOpen = true
                                     },
                                     onFullscreen = { onFullscreen(slot.stream) },
+                                    onLongPress = { actionsFor = index },
                                     onActivate = {
                                         if (swapSource != null && swapSource != index) {
                                             viewModel.swap(swapSource!!, index)
@@ -254,6 +294,44 @@ fun MultiviewScreen(
                         }
                     }
                 }
+            }
+        }
+
+        actionsFor?.let { index ->
+            val slot = slots.getOrNull(index)
+            if (slot != null) {
+                AlertDialog(
+                    onDismissRequest = { actionsFor = null },
+                    title = { Text(slot.stream.displayName) },
+                    text = {
+                        Column {
+                            TextButton(onClick = {
+                                actionsFor = null
+                                swapSource = index
+                            }) { Text(stringResource(R.string.multiview_swap)) }
+                            TextButton(onClick = {
+                                actionsFor = null
+                                pickerTarget = index
+                                pickerOpen = true
+                            }) { Text(stringResource(R.string.multiview_replace)) }
+                            TextButton(onClick = {
+                                actionsFor = null
+                                onFullscreen(slot.stream)
+                            }) { Text(stringResource(R.string.multiview_fullscreen)) }
+                            TextButton(onClick = {
+                                actionsFor = null
+                                viewModel.remove(index)
+                            }) { Text(stringResource(R.string.multiview_remove)) }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { actionsFor = null }) {
+                            Text(stringResource(R.string.action_close))
+                        }
+                    },
+                )
+            } else {
+                actionsFor = null
             }
         }
 
@@ -302,17 +380,21 @@ private fun PlayerTile(
     slot: MultiviewSlot,
     isActive: Boolean,
     inPip: Boolean,
+    seamless: Boolean,
     isSwapSource: Boolean,
     onActivate: () -> Unit,
     onSwap: () -> Unit,
     onRemove: () -> Unit,
     onReplace: () -> Unit,
     onFullscreen: () -> Unit,
+    onLongPress: () -> Unit = {},
 ) {
-    val shape = RoundedCornerShape(AppRadius.Lg)
+    val shape = if (seamless) RoundedCornerShape(0.dp) else RoundedCornerShape(AppRadius.Lg)
     val hud = LocalExtraColors.current.hud
     // The quick actions belong to the signal being pointed at.
     var focused by remember { mutableStateOf(false) }
+    // Shared between the key-down and key-up halves of one press.
+    var longPressFired by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -328,7 +410,36 @@ private fun PlayerTile(
             )
             .tvFocusable(shape, scale = 1f, borderColor = MaterialTheme.colorScheme.primary)
             .onFocusChanged { focused = it.hasFocus }
-            .clickable(onClick = onActivate),
+            // Holding OK opens the tile's actions. Compose's combinedClickable
+            // long click is pointer-only, so the remote path is the same key
+            // down/up handling the channel list uses.
+            .clickable(onClick = onActivate)
+            .onKeyEvent { event ->
+                val center = event.key == Key.DirectionCenter ||
+                    event.key == Key.Enter || event.key == Key.NumPadEnter
+                if (!center) return@onKeyEvent false
+                when (event.type) {
+                    KeyEventType.KeyDown -> {
+                        val held = event.nativeKeyEvent.repeatCount >= 1 ||
+                            event.nativeKeyEvent.flags and
+                            android.view.KeyEvent.FLAG_LONG_PRESS != 0
+                        if (!held) {
+                            longPressFired = false
+                        } else if (!longPressFired) {
+                            longPressFired = true
+                            onLongPress()
+                        }
+                        true
+                    }
+                    KeyEventType.KeyUp -> {
+                        val wasLong = longPressFired
+                        longPressFired = false
+                        if (!wasLong) onActivate()
+                        true
+                    }
+                    else -> false
+                }
+            },
     ) {
         AndroidView(
             factory = { context ->
@@ -462,7 +573,7 @@ private fun MutedBadge() {
         horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
     ) {
         Icon(
-            imageVector = Icons.Outlined.VolumeOff,
+            imageVector = Icons.AutoMirrored.Outlined.VolumeOff,
             contentDescription = null,
             tint = Color.White.copy(alpha = 0.8f),
             modifier = Modifier.size(14.dp),
