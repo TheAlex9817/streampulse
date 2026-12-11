@@ -444,9 +444,10 @@ private fun GuideChannelRow(
                     text = row.stream.displayName,
                     style = MaterialTheme.typography.titleSmall.scaled(scale),
                     color = MaterialTheme.colorScheme.onSurface,
-                    // Two lines: the row is 64 dp tall and a provider name like
-                    // "|SW| RTS Un HD" does not fit beside a 36 dp logo.
-                    maxLines = 2,
+                    // One line: a wrapped name pushed the channel number out of
+                    // the row and the grid lost its rhythm. The inspector below
+                    // carries the full name.
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 row.stream.channelNumber?.let { number ->

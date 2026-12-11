@@ -316,7 +316,8 @@ class MultiviewViewModel @Inject constructor(
     }
 
     private suspend fun createSlot(stream: Stream, muted: Boolean): MultiviewSlot {
-        val player = playerFactory.create(enableCast = false)
+        // No ring per pane: four streams with four buffers is not the deal.
+        val player = playerFactory.create(enableCast = false, timeshift = false)
         player.play(stream)
         player.setVolume(if (muted) 0f else 1f)
         return MultiviewSlot(stream, player)

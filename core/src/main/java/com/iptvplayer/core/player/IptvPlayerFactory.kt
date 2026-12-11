@@ -25,13 +25,18 @@ class IptvPlayerFactory @Inject constructor(
     private val certificatePolicy: CertificatePolicy,
 ) {
 
-    suspend fun create(enableCast: Boolean = true): IptvPlayer {
+    /**
+     * [timeshift] lets a caller opt out of the local ring. The multiview does:
+     * four panes would mean four upstream connections and four times the memory
+     * or disk budget, which is not what the viewer turned on.
+     */
+    suspend fun create(enableCast: Boolean = true, timeshift: Boolean = true): IptvPlayer {
         val settings = settingsRepository.settings.first()
         return IptvPlayer(
             context = context,
             httpClient = httpClient,
             userAgent = userAgentHolder.effective(),
-            settings = settings,
+            settings = if (timeshift) settings else settings.copy(timeshiftEnabled = false),
             trustsUnknownCertificates = certificatePolicy.trustsEverything(),
             enableCast = enableCast,
         )
