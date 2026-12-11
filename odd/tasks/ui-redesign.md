@@ -495,3 +495,21 @@ timeshift code again. Commit 6a9fbf0:
 Lint errors left alone, all pre-existing and outside this work: Media3 `UnstableApi` usages
 (20), `tvprovider` restricted APIs, the reminder notification permission check, and
 `context.getString` in two snackbar paths. They deserve their own slice.
+
+### L23 (2026-12-12) Every lint error, and the crash it uncovered
+
+L23.1 verbatim: "Da igual que sea de otra obra, corrige todos los errors que encuentres".
+
+Lint over :app: **23 errors -> 0** (91 findings -> 58, all warnings: newer dependencies, KTX
+sugar, parameter order, targetSdk 35). Commit 1b5ed13.
+
+The valuable part was not the list: the logcat of this session showed the app had **died twice
+today** with `ConcurrentModificationException` in `TimeshiftRing.playlist`, called from the
+loopback server. The ring is written by the copy thread and read by every HTTP request, and
+`ArrayDeque` is not thread-safe; `MemorySegmentStore` had the same race. Both take a lock now,
+and a play/pause/seek stress leaves the log clean (0 CME, 0 fatal).
+
+Also fixed: the reminder notification without the API 33 runtime grant; `context.getString`
+in composition for the snackbar and the Settings rail; Media3 `UnstableApi` opt-ins with
+`androidx.annotation.OptIn` (the one lint recognises); `tvprovider` and
+`MediaRouter.isDefaultOrBluetooth` restricted calls, suppressed where used with the reason.
