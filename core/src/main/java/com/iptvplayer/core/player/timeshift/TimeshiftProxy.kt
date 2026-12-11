@@ -1,5 +1,6 @@
 package com.iptvplayer.core.player.timeshift
 
+import com.iptvplayer.core.common.bestEffort
 import com.iptvplayer.core.data.prefs.TimeshiftStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +65,7 @@ class TimeshiftProxy(
         if (storage == TimeshiftStorage.Ram) {
             // Growing on disk one session and in memory the next would leave the
             // old files behind for good.
-            runCatching { directory.deleteRecursively() }
+            bestEffort { directory.deleteRecursively() }
         }
         val local = TimeshiftServer(ring, store, url)
         server = local

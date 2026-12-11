@@ -1,5 +1,6 @@
 package com.iptvplayer.feature.live
 
+import com.iptvplayer.core.common.bestEffort
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.border
@@ -790,7 +791,7 @@ private fun ChannelGrid(
                 if (restored) return@LaunchedEffect
                 val loaded = items.itemSnapshotList.items.any { it.id == saved.id }
                 if (!loaded) return@LaunchedEffect
-                runCatching { gridState.scrollToItem(saved.index) }
+                bestEffort { gridState.scrollToItem(saved.index) }
                 withFrameNanos { }
                 if (runCatching { target.requestFocus() }.isSuccess) restored = true
             }

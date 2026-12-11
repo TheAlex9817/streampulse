@@ -100,12 +100,10 @@ fun HeroBanner(
                 com.iptvplayer.core.common.sanitizeImageUrl(posterUrl ?: stream.effectiveLogoUrl)
             }
             var artFailed by remember(safeUrl) { mutableStateOf(false) }
-            if (safeUrl.isNullOrBlank() || artFailed) {
-                // A dead artwork leaves the tonal panel alone: a giant initials
-                // tile across 45 % of the banner reads as a rendering bug, not
-                // as artwork.
-                Unit
-            } else {
+            // A dead artwork leaves the tonal panel alone: a giant initials
+            // tile across 45 % of the banner reads as a rendering bug, not as
+            // artwork.
+            if (!safeUrl.isNullOrBlank() && !artFailed) {
                 AsyncImage(
                     model = coil3.request.ImageRequest.Builder(context)
                         .data(safeUrl)

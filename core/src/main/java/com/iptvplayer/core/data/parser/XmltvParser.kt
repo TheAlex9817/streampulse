@@ -1,5 +1,6 @@
 package com.iptvplayer.core.data.parser
 
+import com.iptvplayer.core.common.bestEffort
 import org.xml.sax.Attributes
 import org.xml.sax.InputSource
 import org.xml.sax.helpers.DefaultHandler
@@ -63,9 +64,9 @@ class XmltvParser(
         val parser = factory.newSAXParser()
         // Guides are third-party files: no external entities, no DTD fetching.
         val reader = parser.xmlReader
-        runCatching { reader.setFeature("http://xml.org/sax/features/external-general-entities", false) }
-        runCatching { reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
-        runCatching { reader.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+        bestEffort { reader.setFeature("http://xml.org/sax/features/external-general-entities", false) }
+        bestEffort { reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        bestEffort { reader.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
 
         parser.parse(InputSource(openXmlStream(input)), handler)
         return handler.stats()

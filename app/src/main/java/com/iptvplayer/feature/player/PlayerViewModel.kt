@@ -1,5 +1,6 @@
 package com.iptvplayer.feature.player
 
+import com.iptvplayer.core.common.bestEffort
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -126,7 +127,7 @@ class PlayerViewModel @Inject constructor(
     fun addSubtitle(uri: android.net.Uri) {
         // The picker grants a persistable read permission: keep it so the
         // subtitle still works after a restart.
-        runCatching {
+        bestEffort {
             context.contentResolver.takePersistableUriPermission(
                 uri,
                 android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,

@@ -1,5 +1,6 @@
 package com.iptvplayer.core.sync
 
+import com.iptvplayer.core.common.bestEffort
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
@@ -78,7 +79,7 @@ class LanSyncServer @Inject constructor() {
                 // A timeout or a closed socket is the normal end of a one-shot.
             } finally {
                 running = false
-                runCatching { socket.close() }
+                bestEffort { socket.close() }
             }
         }, "lan-sync").apply {
             isDaemon = true
@@ -89,7 +90,7 @@ class LanSyncServer @Inject constructor() {
 
     fun stop() {
         running = false
-        runCatching { server?.close() }
+        bestEffort { server?.close() }
         server = null
     }
 

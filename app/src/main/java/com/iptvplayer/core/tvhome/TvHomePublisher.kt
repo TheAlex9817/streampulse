@@ -1,5 +1,6 @@
 package com.iptvplayer.core.tvhome
 
+import com.iptvplayer.core.common.bestEffort
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -64,14 +65,14 @@ class TvHomePublisher @Inject constructor(
             )
         }.getOrNull() ?: return@withContext
 
-        runCatching {
+        bestEffort {
             ChannelLogoUtils.storeChannelLogo(context, channelId, channelLogo())
         }
 
         // No WHERE clauses are allowed on the TV provider: it already scopes the
         // query to this app, so every program returned is ours. Rebuild the row
         // from the current selection instead of trying to diff it.
-        runCatching {
+        bestEffort {
             context.contentResolver.query(
                 TvContractCompat.PreviewPrograms.CONTENT_URI,
                 arrayOf(BaseColumns._ID),
@@ -87,7 +88,7 @@ class TvHomePublisher @Inject constructor(
         }
 
         for (stream in selected) {
-            runCatching {
+            bestEffort {
                 helper.publishPreviewProgram(
                     PreviewProgram.Builder()
                         .setChannelId(channelId)

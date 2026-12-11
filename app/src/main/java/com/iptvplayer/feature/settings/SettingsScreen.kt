@@ -1,5 +1,6 @@
 package com.iptvplayer.feature.settings
 
+import com.iptvplayer.core.common.bestEffort
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -173,7 +174,7 @@ fun SettingsScreen(
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
-                runCatching {
+                bestEffort {
                     val json = viewModel.exportBackupEncrypted()
                     context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
                 }
@@ -183,7 +184,7 @@ fun SettingsScreen(
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                runCatching {
+                bestEffort {
                     val json = context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return@launch
                     viewModel.importBackupMaybeEncrypted(json)
                 }
@@ -654,7 +655,7 @@ fun SettingsScreen(
                     hadReminders = true
                 } else if (hadReminders) {
                     hadReminders = false
-                    runCatching { remindersHeaderFocus.requestFocus() }
+                    bestEffort { remindersHeaderFocus.requestFocus() }
                 }
             }
             if (reminders.isEmpty()) {
@@ -726,7 +727,7 @@ fun SettingsScreen(
                     hadScheduled = true
                 } else if (hadScheduled) {
                     hadScheduled = false
-                    runCatching { recordingsHeaderFocus.requestFocus() }
+                    bestEffort { recordingsHeaderFocus.requestFocus() }
                 }
             }
             if (scheduled.isNotEmpty()) {

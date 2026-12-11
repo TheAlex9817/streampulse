@@ -1,5 +1,6 @@
 package com.iptvplayer.core.work
 
+import com.iptvplayer.core.common.bestEffort
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -96,7 +97,7 @@ class ReminderWorker @AssistedInject constructor(
                 android.Manifest.permission.POST_NOTIFICATIONS,
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         if (granted) {
-            runCatching {
+            bestEffort {
                 NotificationManagerCompat.from(context).notify(reminder.id.toInt(), builder.build())
             }
         }

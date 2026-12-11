@@ -2,6 +2,7 @@
 
 package com.iptvplayer.feature.player
 
+import com.iptvplayer.core.common.bestEffort
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -342,7 +343,7 @@ fun PlayerScreen(
     LaunchedEffect(controlsVisible) {
         if (!controlsVisible) {
             focusManager.clearFocus(force = true)
-            runCatching { playerFocus.requestFocus() }
+            bestEffort { playerFocus.requestFocus() }
         }
     }
 
@@ -351,7 +352,7 @@ fun PlayerScreen(
     LaunchedEffect(channelListOpen) {
         if (!channelListOpen && controlsVisible) {
             withFrameNanos { }
-            runCatching { mainControlFocus.requestFocus() }
+            bestEffort { mainControlFocus.requestFocus() }
         }
     }
 
@@ -832,7 +833,7 @@ private fun PlayerOverlay(
     // Starting on "back" would make a stray OK leave the player.
     LaunchedEffect(mainControlFocus) {
         withFrameNanos { }
-        runCatching { mainControlFocus.requestFocus() }
+        bestEffort { mainControlFocus.requestFocus() }
     }
 
     // Send to TV: one button, one dialog, both Chromecast and DLNA.
@@ -1905,7 +1906,7 @@ private fun PlayerErrorOverlay(
     val retryFocus = remember { FocusRequester() }
     LaunchedEffect(offline) {
         withFrameNanos { }
-        runCatching { retryFocus.requestFocus() }
+        bestEffort { retryFocus.requestFocus() }
     }
 
     Box(
@@ -2020,7 +2021,7 @@ private fun ChannelOverlay(
         withFrameNanos { }
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.index == currentIndex } }
             .first { it }
-        runCatching { currentItem.requestFocus() }
+        bestEffort { currentItem.requestFocus() }
     }
 
     Box(

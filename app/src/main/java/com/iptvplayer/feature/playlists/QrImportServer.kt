@@ -1,5 +1,6 @@
 package com.iptvplayer.feature.playlists
 
+import com.iptvplayer.core.common.bestEffort
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
@@ -180,7 +181,7 @@ class QrImportServer @Inject constructor() {
             append("Connection: close\r\n")
             append("\r\n")
         }.toByteArray(Charsets.UTF_8)
-        runCatching {
+        bestEffort {
             socket.getOutputStream().use { output ->
                 output.write(header)
                 output.write(bytes)
@@ -279,7 +280,7 @@ class QrImportServer @Inject constructor() {
 
         fun close() {
             closed = true
-            runCatching { server.close() }
+            bestEffort { server.close() }
         }
     }
 

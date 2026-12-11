@@ -1,5 +1,6 @@
 package com.iptvplayer
 
+import com.iptvplayer.core.common.bestEffort
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
@@ -114,7 +115,7 @@ class IptvApplication : Application(), Configuration.Provider, SingletonImageLoa
         appScope.launch { recordingSchedule.reschedulePending() }
 
         // The TV home row follows the channels the user pinned.
-        appScope.launch { runCatching { tvHomePublisher.publish() } }
+        appScope.launch { bestEffort { tvHomePublisher.publish() } }
 
         // Background refreshes follow the settings, wherever they are changed.
         appScope.launch {

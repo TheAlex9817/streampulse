@@ -1,5 +1,6 @@
 package com.iptvplayer
 
+import com.iptvplayer.core.common.bestEffort
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -153,7 +154,7 @@ class MainActivity : ComponentActivity() {
     fun enterPip() {
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
         val params = pipParams ?: return
-        runCatching { enterPictureInPictureMode(params) }
+        bestEffort { enterPictureInPictureMode(params) }
     }
 
     private fun updatePipParams(state: PipState) {
@@ -175,6 +176,6 @@ class MainActivity : ComponentActivity() {
         }
         val params = builder.build()
         pipParams = params
-        runCatching { setPictureInPictureParams(params) }
+        bestEffort { setPictureInPictureParams(params) }
     }
 }

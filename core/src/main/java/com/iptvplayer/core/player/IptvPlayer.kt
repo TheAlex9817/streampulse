@@ -2,6 +2,7 @@
 
 package com.iptvplayer.core.player
 
+import com.iptvplayer.core.common.bestEffort
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
@@ -527,7 +528,7 @@ class IptvPlayer(
     /** Back to the live edge after pausing or rewinding the buffer. */
     fun seekToLiveEdge() {
         if (released) return
-        runCatching { activePlayer.seekToDefaultPosition() }
+        bestEffort { activePlayer.seekToDefaultPosition() }
     }
 
     fun togglePlayPause() {
@@ -653,7 +654,7 @@ class IptvPlayer(
         } else {
             emptyList()
         }
-        runCatching { exoPlayer.setVideoEffects(effects) }
+        bestEffort { exoPlayer.setVideoEffects(effects) }
     }
 
     /**
