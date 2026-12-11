@@ -10,7 +10,9 @@ plugins {
 
 android {
     namespace = "com.iptvplayer.core"
-    compileSdk = 36
+    compileSdk = 37
+    // Android now ships minor API levels: 37.2 is the platform, not 37.
+    compileSdkMinor = 2
 
     defaultConfig {
         minSdk = 26
