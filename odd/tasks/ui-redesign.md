@@ -598,3 +598,41 @@ Lint: **0 errors, 4 warnings**, all "a newer version exists" (Kotlin 2.5 and Coi
 Hilt wall). Compiler: zero warnings. Tests: 323 green. On the Shield: Live TV, Movies,
 Guide, the player HUD with a scrub bar that moves, the buffer slider from 1.5 s to 6.0 s,
 the masked PIN field with its keyboard, and the add-playlist form; crash buffer empty.
+
+### L26 (2026-12-11) The wall was two releases behind, not a dead end
+
+L26.1 verbatim: "Arregla el muro".
+
+L25 left the project at Kotlin 2.3.21 because Hilt 2.61 cannot read Kotlin 2.5 metadata.
+Re-checking the two assumptions behind that:
+
+- **KSP**: 2.3.15 *does* run with Kotlin 2.4 and 2.5. The `NoClassDefFoundError:
+  PlatformImplementationsKt` seen in L24 was the legacy `kotlin-android` plugin, not KSP;
+  once AGP 9 built-in Kotlin owned the compilation, KSP 2.3.15 compiled both.
+- **Coil**: 3.7.0's own classes carry Kotlin **2.3** metadata. The only thing that failed on
+  a 2.3 compiler was the `kotlin-stdlib:2.5.0` it depends on. With a 2.5 compiler it is
+  simply fine.
+
+The remaining wall was real but narrow: Hilt reads metadata up to 2.4.0. The compiler now
+writes **2.4 metadata** (`-Xmetadata-version=2.4.0`) while compiling with **Kotlin 2.5.0**.
+It is a bridge with a comment saying so; it goes away when Dagger's shaded
+`kotlin-metadata-jvm` catches up. Kotlin 2.5 language features that need newer metadata
+(context parameters and friends) cannot be used until then — none are used today.
+
+Kotlin 2.5 brought its own warnings, all fixed rather than silenced:
+
+- 34 `runCatching` calls whose `Result` was dropped. They are fire-and-forget by design
+  (SAX features, PiP requests, focus requests), so they call `bestEffort { }` in
+  `core/common/BestEffort.kt`, which keeps the behaviour — including catching `Throwable` —
+  and states the intent.
+- One `if (dead) Unit else { image }` in the hero banner, now an inverted condition.
+- Two tests that built a `zipWithNext` list for its side effect.
+
+Also dropped `android.defaults.buildfeatures.buildconfig`, which AGP 9 removed and warned
+about on every configuration.
+
+Final state: **Kotlin 2.5.0**, KSP 2.3.15, Coil **3.7.0**, Compose BOM 2026.12.00, compileSdk
+37.2, targetSdk 37, OkHttp 5.5.1. Compiler warnings: **0**. Lint: **"No issues found"** (0
+errors, 0 warnings) for the first time in this work. Tests: 323 green. On the Shield: Live TV
+with logos, Movies with posters, channel 1 playing through the timeshift proxy with its scrub
+bar, crash buffer empty.
