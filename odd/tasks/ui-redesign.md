@@ -560,3 +560,41 @@ Verification: `:app:assembleDebug`, `:core:testDebugUnitTest` (323 tests) and
 `:app:testDebugUnitTest` green with **zero compiler warnings**, `:app:lintDebug` **0 errors**.
 On the Shield: Live TV, Movies and Guide render, channel 1 plays through the timeshift proxy
 with its scrub bar and "Go live", and the crash buffer is empty.
+
+### L25 (2026-12-11) SDK 37 was there all along, under a different name
+
+L25.1 verbatim: "¿Por qué no podemos instalar el sdk 37? Busca info".
+
+It was not the SDK repository: it was the package id. Android now ships **minor API
+levels**, so the platform is published as `platforms;android-37.2`, and the bundled
+`sdkmanager` only parsed `repository2-1.xml`, the legacy index that stops at 36. The new
+`cmdline-tools` reads `repository2-3.xml`, which lists `37.2`, `37.2-beta*`, `37.2-ext25`
+and `38.0-beta1`. Installing `platforms;android-37.2` and `build-tools;37.0.0` was all that
+"SDK 37 cannot be installed" ever was.
+
+With the platform in place, AGP 9 has the DSL for it: `compileSdk = 37` plus
+`compileSdkMinor = 2`. That single line cleared every `minCompileSdk 37` refusal, so the
+list L24 had to hold back went in: hilt-ext 1.4.0, core-ktx 1.19.1, activity 1.13.0,
+lifecycle 2.11.1, navigation 2.10.2, work 2.12.0, datastore 1.3.0, paging 3.5.3,
+mediarouter 1.9.0, cast 23.0.0, OkHttp 5.5.1 and Compose BOM **2026.12.00**, with
+`targetSdk = 37`.
+
+Two ceilings survived, and both are one wall: **Hilt 2.61 cannot read Kotlin 2.5 metadata**,
+so the compiler stays at 2.3.21, and therefore Coil stops at **3.6.3** (3.7.0 is built
+against Kotlin 2.5 and drags a 2.5 stdlib the 2.3 compiler rejects). KSP has no 2.4 build,
+which is the same 2.3 ceiling from the other side.
+
+Compose 2026.12 deprecates two APIs the app used, so the migration came with it:
+
+- `Slider(value, onValueChange, …)` -> `SliderState`. The scrub bar now works in 0..1 and
+  the label still shows the real time; the buffer row keeps its 0.5..10 range, 18 steps.
+- `VisualTransformation` -> `SecureTextField`, **except** that the secure field has no
+  `readOnly`, and `readOnly` is exactly what keeps the television keyboard closed until OK.
+  Rather than break that flow, the mask is named once in `core/ui/MaskedText.kt` (where the
+  deprecation is acknowledged and explained) and the fields take a `secure` flag. The two
+  copies of the PIN field became one `PinInputField`.
+
+Lint: **0 errors, 4 warnings**, all "a newer version exists" (Kotlin 2.5 and Coil 3.7, the
+Hilt wall). Compiler: zero warnings. Tests: 323 green. On the Shield: Live TV, Movies,
+Guide, the player HUD with a scrub bar that moves, the buffer slider from 1.5 s to 6.0 s,
+the masked PIN field with its keyboard, and the add-playlist form; crash buffer empty.
