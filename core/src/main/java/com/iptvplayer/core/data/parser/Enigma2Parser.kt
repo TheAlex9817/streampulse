@@ -54,24 +54,30 @@ object Enigma2Parser {
         return url to name.trim()
     }
 
+    /**
+     * Percent-decodes into bytes and reads the result as UTF-8.
+     *
+     * Decoding each escape straight to a `Char` mangles anything non-ASCII:
+     * `%C3%A9` is the two bytes of "é", not two characters.
+     */
     private fun percentDecode(value: String): String {
         if ('%' !in value) return value
-        val out = StringBuilder(value.length)
+        val out = java.io.ByteArrayOutputStream(value.length)
         var i = 0
         while (i < value.length) {
             val c = value[i]
             if (c == '%' && i + 2 < value.length) {
                 val hex = value.substring(i + 1, i + 3).toIntOrNull(16)
                 if (hex != null) {
-                    out.append(hex.toChar())
+                    out.write(hex)
                     i += 3
                     continue
                 }
             }
-            out.append(c)
+            out.write(c.toString().toByteArray(Charsets.UTF_8))
             i++
         }
-        return out.toString()
+        return out.toString("UTF-8")
     }
 
     private val URL_MARKERS = listOf(

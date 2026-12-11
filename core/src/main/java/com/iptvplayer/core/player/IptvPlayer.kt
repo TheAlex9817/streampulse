@@ -720,10 +720,12 @@ class IptvPlayer(
                 decoderName = null,
             )
         }
-        val attemptUrl = timeshiftUri ?: attempt?.url ?: source.url
+        // The proxy is an HLS playlist, never the upstream container: the
+        // ladder's hint belongs to the URL it was built for.
+        val opening = playbackSource(timeshiftUri, attempt, source.url)
         val item = MediaItem.Builder()
-            .setUri(attemptUrl)
-            .apply { attempt?.mimeHint?.let { setMimeType(it) } }
+            .setUri(opening.url)
+            .apply { opening.mimeHint?.let { setMimeType(it) } }
             .apply {
                 if (source.kind == StreamKind.LIVE && settings.liveTargetOffsetMs > 0) {
                     // Smaller offset: closer to live, more rebuffer risk;

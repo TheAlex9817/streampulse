@@ -29,6 +29,14 @@ class TimeshiftServer(
     @Volatile
     var upstreamFailed: Boolean = false
 
+    /**
+     * Whether this session already handed the player a playlist. The first one
+     * waits for a movable window; later reloads serve whatever is left, because
+     * a budget squeeze must not turn a playing channel into an error.
+     */
+    @Volatile
+    private var served = false
+
     fun start() {
         val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         socket = server
@@ -69,7 +77,7 @@ class TimeshiftServer(
 
     private fun servePlaylist(out: BufferedOutputStream) {
         val deadline = System.currentTimeMillis() + firstSegmentWaitMs
-        while (ring.size == 0 && !upstreamFailed && System.currentTimeMillis() < deadline) {
+        while (!served && !ring.ready && !upstreamFailed && System.currentTimeMillis() < deadline) {
             Thread.sleep(50)
         }
         if (ring.size == 0) {
@@ -85,6 +93,13 @@ class TimeshiftServer(
             }
             return
         }
+        if (!served && !ring.ready) {
+            // A one-segment window opens a player it cannot move in; better to
+            // make it retry than to serve a window that lies.
+            out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n".toByteArray())
+            return
+        }
+        served = true
         val body = ring.playlist().toByteArray()
         head(out, body.size, "application/vnd.apple.mpegurl")
         out.write(body)
