@@ -420,3 +420,23 @@ Verified on the box (commit 44a0546 + this one):
   (4 streams, 4 budgets). Panes opt out; the ring belongs to the single-channel player.
 - Quality sample: the loopback had been recorded as the channel (322.6 Mbps); the sample is
   skipped through the proxy and implausible measurements are no longer displayed.
+
+### L19 (2026-12-11) Pending items closed, and the seamless mosaic
+
+L19.1 verbatim: "Arregla lo pendiente. El multiview una vez seleccionado tenemos que poder tener
+la opcion de poner una pantalla completa con las ventanas sin borde, para poder aprovechar al
+maximo la pantalla".
+
+Commit 09d8eec:
+
+- Multiview 'Fill the screen': no gutters, no rounding, no header; Up restores the bar. Verified
+  on the box with captures (1+3 layout filling the panel) and with the return.
+- The layout switcher gives width to the new action so the toggle is not pushed off the row
+  (it was, and unreachable).
+- Tile actions on long OK, in a dialog, with the key-repeat handling of the channel list
+  (Compose's combinedClickable long click does not fire from a remote).
+- Posters move their title and facts onto the artwork under a gradient: the row of posters and
+  names now fits above the fold, which was the last pending layout issue.
+
+Not confirmed on screen this run: the long-press dialog. The television's key injection became
+intermittent while navigating back into Multiview.
