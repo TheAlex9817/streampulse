@@ -455,3 +455,24 @@ Fixed:
 - Focus left Settings for the shell when the last reminder or scheduled recording was
   removed. Both sections now hold a FocusRequester on their header and ask for it when the
   list empties. Not exercised on the device: nothing was left to remove by then.
+
+### L21 (2026-12-11) Second full sweep
+
+L21.1 verbatim: "Ve mirando, haz otro analisis completo de pantallas".
+
+Captured and read at full resolution: Live, Guide, Movies, Series, Search, Player,
+Multiview, Playlists, Settings (plus earlier Series detail). Fixed in 8685658:
+
+- Every poster's facts line read "ESPAÑA - …": the provider files categories as "country -
+  genre" and the prefix ate the line. The poster and the hero now show the genre; the filter
+  chips keep the full name, because two countries can share a genre and the filter must stay
+  unambiguous.
+- "Transparent" broke as "Transparen / t": a word wider than the text area. Tighter padding.
+
+Seen and left alone, with the reason:
+
+- A guide block whose start is scrolled out of view shows as an empty box: the title lives at
+  the block's left edge, off-screen. Pinning it to the viewport needs a per-cell measurement
+  pass; the viewer can scroll left to read it.
+- The last filter chip on Live and Movies is clipped by the scrolling row's edge; the row
+  scrolls, and the count no longer collides with it.
