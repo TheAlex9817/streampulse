@@ -186,8 +186,10 @@ fun PillButton(
                     Modifier
                 },
             )
-            // A primary pill is filled with the accent, so the accent ring would
-            // vanish into it: the ring takes the surface colour there.
+            // tvFocusable is composed: its focus observer only sees a focus
+            // target that comes after it in the chain, so the clickable must
+            // stay below. A primary pill is filled with the accent, so the ring
+            // takes the surface colour there.
             .tvFocusable(
                 AppRadius.PillShape,
                 borderColor = if (tone == PillTone.Primary) {

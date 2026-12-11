@@ -48,13 +48,11 @@ fun Modifier.tvFocusable(
     val ring = if (borderColor == Color.Unspecified) MaterialTheme.colorScheme.primary else borderColor
     this
         .onFocusChanged { focused = it.isFocused }
+        // Growth without a shadow: a layer without a shape casts a rectangle,
+        // and the ring now carries the focus on its own.
         .graphicsLayer {
             scaleX = currentScale
             scaleY = currentScale
-            // No shadow here: a layer without a shape draws its elevation as a
-            // rectangle, which shows through inside a pill or a rounded card as
-            // a lighter slab. The ring and the growth are the focus feedback.
-            cameraDistance = 12f * density
         }
         .border(
             width = borderWidth,

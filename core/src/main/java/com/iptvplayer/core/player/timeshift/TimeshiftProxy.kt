@@ -27,7 +27,7 @@ class TimeshiftProxy(
     private val client: OkHttpClient,
     private val storage: TimeshiftStorage,
     private val budgetBytes: Long,
-    directory: File,
+    private val directory: File,
     private val segmentBytes: Long = DEFAULT_SEGMENT_BYTES,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -54,6 +54,11 @@ class TimeshiftProxy(
         sequence.set(0)
         written.clear()
         store.clear()
+        if (storage == TimeshiftStorage.Ram) {
+            // Growing on disk one session and in memory the next would leave the
+            // old files behind for good.
+            runCatching { directory.deleteRecursively() }
+        }
         val local = TimeshiftServer(ring, store, url)
         server = local
         local.start()
