@@ -40,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -79,8 +80,6 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
@@ -99,6 +98,9 @@ import com.iptvplayer.core.data.prefs.ThemeMode
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.WindowWidth
 import com.iptvplayer.core.ui.components.appChipColors
+import com.iptvplayer.core.ui.PinInputField
+import com.iptvplayer.core.ui.noMask
+import com.iptvplayer.core.ui.passwordMask
 import com.iptvplayer.core.ui.QrImage
 import com.iptvplayer.core.ui.modifier.readableWidth
 import com.iptvplayer.core.ui.modifier.focusHighlight
@@ -141,15 +143,10 @@ fun SettingsScreen(
                 modifier = Modifier.padding(top = 6.dp),
             )
             var lockedPin by remember { mutableStateOf("") }
-            OutlinedTextField(
+            PinInputField(
                 value = lockedPin,
-                onValueChange = { value ->
-                    if (value.length <= 8 && value.all { it.isDigit() }) lockedPin = value
-                },
-                singleLine = true,
+                onValueChange = { lockedPin = it },
                 isError = settingsPinWrong,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 modifier = Modifier.padding(top = 16.dp),
             )
             if (settingsPinWrong) {
@@ -274,7 +271,7 @@ fun SettingsScreen(
                 onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) pin = it },
                 label = stringResource(R.string.settings_parental_pin_value),
                 modifier = Modifier.fillMaxWidth(),
-                visualTransformation = PasswordVisualTransformation(),
+                secure = true,
             )
             TextButton(onClick = {
                 when (val action = pinSaveAction(pin)) {
@@ -870,7 +867,7 @@ fun SettingsScreen(
                 onValueChange = viewModel::setBackupPassword,
                 label = stringResource(R.string.settings_backup_password),
                 modifier = Modifier.fillMaxWidth(),
-                visualTransformation = PasswordVisualTransformation(),
+                secure = true,
             )
             backupError?.let { message ->
                 Text(
@@ -1035,7 +1032,7 @@ private fun SettingTextField(
     label: String,
     modifier: Modifier = Modifier,
     supportingText: String? = null,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
+    secure: Boolean = false,
 ) {
     // A television should not pop the keyboard just because the D-pad landed
     // on a field: the viewer confirms first (OK). Phones keep the normal flow.
@@ -1043,18 +1040,14 @@ private fun SettingTextField(
     var editing by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(editing) { if (editing) keyboard?.show() else keyboard?.hide() }
-    OutlinedTextField(
+    SettingFieldBody(
         value = value,
         onValueChange = onValueChange,
-        singleLine = true,
-        readOnly = isTv && !editing,
-        textStyle = MaterialTheme.typography.bodyLarge,
-        visualTransformation = visualTransformation,
-        label = { Text(text = label, style = MaterialTheme.typography.bodyMedium) },
-        supportingText = supportingText?.let { text ->
-            { Text(text = text, style = MaterialTheme.typography.bodySmall) }
-        },
-        // A supporting line rides below the input, so it reserves one more row.
+        label = label,
+        secure = secure,
+        supportingText = supportingText,
+        isTv = isTv,
+        editing = editing,
         modifier = modifier
             .height(if (supportingText == null) 64.dp else 88.dp)
             .onFocusChanged { state ->
@@ -1077,6 +1070,33 @@ private fun SettingTextField(
                     }
                 },
             ),
+    )
+}
+
+@Composable
+private fun SettingFieldBody(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    secure: Boolean,
+    supportingText: String?,
+    isTv: Boolean,
+    editing: Boolean,
+    modifier: Modifier,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        readOnly = isTv && !editing,
+        textStyle = MaterialTheme.typography.bodyLarge,
+        visualTransformation = if (secure) passwordMask() else noMask(),
+        label = { Text(text = label, style = MaterialTheme.typography.bodyMedium) },
+        supportingText = supportingText?.let { text ->
+            { Text(text = text, style = MaterialTheme.typography.bodySmall) }
+        },
+        // A supporting line rides below the input, so it reserves one more row.
+        modifier = modifier,
     )
 }
 
@@ -1335,12 +1355,14 @@ private fun SliderRow(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        val sliderState = remember {
+            SliderState(value = value, steps = 18, trackRange = 0.5f..10f)
+        }
+        sliderState.value = value
         Slider(
-            value = value,
+            state = sliderState,
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,
-            valueRange = 0.5f..10f,
-            steps = 18,
             modifier = Modifier.fillMaxWidth(),
         )
     }

@@ -17,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import com.iptvplayer.core.R
@@ -41,15 +40,10 @@ fun PinDialog(
         title = { Text(title) },
         text = {
             Column {
-                OutlinedTextField(
+                PinInputField(
                     value = pin,
-                    onValueChange = { value ->
-                        if (value.length <= 8 && value.all { it.isDigit() }) pin = value
-                    },
-                    singleLine = true,
+                    onValueChange = { pin = it },
                     isError = wrong,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (wrong) {
@@ -72,5 +66,27 @@ fun PinDialog(
                 }
             }
         },
+    )
+}
+
+/** The masked PIN field shared by the dialog and the Settings screen. */
+@Composable
+internal fun PinInputField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    isError: Boolean,
+    modifier: Modifier = Modifier,
+    maxLength: Int = 8,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { next ->
+            if (next.length <= maxLength && next.all { it.isDigit() }) onValueChange(next)
+        },
+        singleLine = true,
+        isError = isError,
+        visualTransformation = passwordMask(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        modifier = modifier,
     )
 }

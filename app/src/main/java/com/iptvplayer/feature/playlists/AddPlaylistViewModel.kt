@@ -92,7 +92,6 @@ class AddPlaylistViewModel @Inject constructor(
 
     override fun onCleared() {
         qrServer.stop()
-        super.onCleared()
     }
 
     fun save() {

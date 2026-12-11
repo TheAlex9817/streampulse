@@ -71,6 +71,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -2299,15 +2300,19 @@ private fun TimeshiftBar(
     // otherwise fight it and snap it back every 500 ms, and seeking on every
     // drag pixel hammers the player. The seek happens once, on release.
     var draggedValue by remember { mutableStateOf<Float?>(null) }
+    // The state-based slider works in 0..1 and the label keeps the real time.
+    val sliderState = remember { SliderState(value = 0f, steps = 0, trackRange = 0f..1f) }
+    sliderState.value =
+        ((draggedValue ?: position.coerceIn(0L, bufferedPosition).toFloat()) / max)
+            .coerceIn(0f, 1f)
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         Slider(
-            value = draggedValue ?: position.coerceIn(0L, bufferedPosition).toFloat(),
-            onValueChange = { draggedValue = it },
+            state = sliderState,
+            onValueChange = { fraction -> draggedValue = fraction * max },
             onValueChangeFinished = {
                 draggedValue?.let { onSeek(it.toLong()) }
                 draggedValue = null
             },
-            valueRange = 0f..max,
             // The design's scrub bar: emerald for what has played, a tonal track
             // for what is buffered.
             colors = SliderDefaults.colors(

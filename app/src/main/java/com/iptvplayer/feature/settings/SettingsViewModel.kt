@@ -66,7 +66,6 @@ class SettingsViewModel @Inject constructor(
 
     override fun onCleared() {
         channelEditor.stop()
-        super.onCleared()
     }
 
     val settings: StateFlow<AppSettings> = settingsRepository.settings

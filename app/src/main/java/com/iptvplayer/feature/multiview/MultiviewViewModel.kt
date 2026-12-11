@@ -336,7 +336,6 @@ class MultiviewViewModel @Inject constructor(
         pipController.clearPlayback()
         _slots.value.forEach { it?.player?.release() }
         _slots.value = emptyList()
-        super.onCleared()
     }
 
     private companion object {

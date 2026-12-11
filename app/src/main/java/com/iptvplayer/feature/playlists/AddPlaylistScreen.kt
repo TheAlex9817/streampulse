@@ -45,6 +45,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalFocusManager
@@ -52,8 +53,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.google.zxing.BarcodeFormat
@@ -65,6 +64,8 @@ import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.ui.components.PillButton
 import com.iptvplayer.core.ui.components.PillTone
+import com.iptvplayer.core.ui.noMask
+import com.iptvplayer.core.ui.passwordMask
 import com.iptvplayer.core.ui.theme.AppRadius
 
 @Composable
@@ -170,7 +171,7 @@ fun AddPlaylistScreen(
                     onValueChange = viewModel::onPasswordChange,
                     label = stringResource(R.string.add_playlist_password),
                     keyboardType = KeyboardType.Password,
-                    visualTransformation = PasswordVisualTransformation(),
+                    secure = true,
                     onFocusChanged = { fieldFocused = it },
                     modifier = Modifier.weight(1f),
                 )
@@ -257,11 +258,37 @@ private fun PlaylistField(
     modifier: Modifier = Modifier,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Next,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
+    secure: Boolean = false,
     supportingText: (@Composable () -> Unit)? = null,
     onFocusChanged: (Boolean) -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
+    MaskedTextField(
+        secure = secure,
+        value = value,
+        onValueChange = onValueChange,
+        label = label,
+        keyboardType = keyboardType,
+        imeAction = imeAction,
+        supportingText = supportingText,
+        modifier = modifier.bringIntoViewOnFocus(onFocusChanged),
+        focusManager = focusManager,
+    )
+}
+
+/** One outlined field, masked or not. See [passwordMask] for why the mask is indirect. */
+@Composable
+private fun MaskedTextField(
+    secure: Boolean,
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    keyboardType: KeyboardType,
+    imeAction: ImeAction,
+    supportingText: (@Composable () -> Unit)?,
+    modifier: Modifier,
+    focusManager: FocusManager,
+) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -280,8 +307,8 @@ private fun PlaylistField(
             onNext = { focusManager.moveFocus(FocusDirection.Down) },
             onDone = { focusManager.clearFocus() },
         ),
-        visualTransformation = visualTransformation,
-        modifier = modifier.bringIntoViewOnFocus(onFocusChanged),
+        visualTransformation = if (secure) passwordMask() else noMask(),
+        modifier = modifier,
     )
 }
 
