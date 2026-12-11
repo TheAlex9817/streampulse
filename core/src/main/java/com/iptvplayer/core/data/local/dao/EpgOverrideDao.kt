@@ -18,6 +18,4 @@ interface EpgOverrideDao {
     @Query("DELETE FROM epg_overrides WHERE playlistId = :playlistId AND uid = :uid")
     suspend fun delete(playlistId: Long, uid: String)
 
-    @Query("DELETE FROM epg_overrides WHERE playlistId = :playlistId")
-    suspend fun deleteForPlaylist(playlistId: Long)
 }

@@ -24,5 +24,4 @@ class ReminderRepository @Inject constructor(
 
     suspend fun markNotified(id: Long) = dao.markNotified(id)
 
-    suspend fun deleteForPlaylist(playlistId: Long) = dao.deleteForPlaylist(playlistId)
 }

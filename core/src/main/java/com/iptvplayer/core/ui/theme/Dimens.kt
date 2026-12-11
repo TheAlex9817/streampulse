@@ -48,6 +48,4 @@ val MinimumTouchTarget = 48.dp
 /** Motion of the design system: a fast focus shift, a slower HUD entrance. */
 object AppMotion {
     const val FocusShiftMs = 120
-    const val HudEnterMs = 220
-    const val HudExitMs = 150
 }

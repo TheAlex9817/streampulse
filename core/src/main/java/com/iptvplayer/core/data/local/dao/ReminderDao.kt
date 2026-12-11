@@ -28,6 +28,4 @@ interface ReminderDao {
     @Query("UPDATE reminders SET notified = 1 WHERE id = :id")
     suspend fun markNotified(id: Long)
 
-    @Query("DELETE FROM reminders WHERE playlistId = :playlistId")
-    suspend fun deleteForPlaylist(playlistId: Long)
 }

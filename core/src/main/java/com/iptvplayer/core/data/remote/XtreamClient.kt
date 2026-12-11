@@ -64,8 +64,6 @@ class XtreamClient @Inject constructor(
                 ?.mapNotNull { it.stringOrNull() }
                 ?.filter { it.isNotBlank() }
                 .orEmpty(),
-            serverTimezone = serverInfo?.string("timezone"),
-            serverProtocol = serverInfo?.string("server_protocol"),
         )
     }
 
@@ -80,7 +78,6 @@ class XtreamClient @Inject constructor(
             XtreamCategory(
                 id = id,
                 name = obj.string("category_name")?.ifBlank { null } ?: "Unnamed",
-                parentId = obj.int("parent_id"),
             )
         }
     }
@@ -118,7 +115,6 @@ class XtreamClient @Inject constructor(
                 containerExtension = obj.string("container_extension"),
                 supportsArchive = obj.bool("tv_archive"),
                 archiveDays = obj.int("tv_archive_duration") ?: 0,
-                directSource = obj.string("direct_source"),
             )
         }
     }

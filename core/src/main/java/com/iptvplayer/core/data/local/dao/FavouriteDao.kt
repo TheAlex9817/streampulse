@@ -34,6 +34,4 @@ interface FavouriteDao {
     @Query("SELECT * FROM favourites")
     suspend fun all(): List<Favourite>
 
-    @Query("DELETE FROM favourites WHERE playlistId = :playlistId")
-    suspend fun deleteForPlaylist(playlistId: Long)
 }

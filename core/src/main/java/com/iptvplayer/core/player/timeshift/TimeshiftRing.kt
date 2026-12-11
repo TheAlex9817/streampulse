@@ -37,9 +37,6 @@ class TimeshiftRing(
 
     val totalBytes: Long get() = synchronized(segments) { segments.sumOf { it.bytes } }
 
-    /** Seconds of live that can be rewound right now. */
-    val windowSeconds: Double get() = synchronized(segments) { segments.sumOf { it.seconds } }
-
     /** True once there is enough for a player to open the playlist. */
     val ready: Boolean get() = synchronized(segments) { segments.size >= MIN_SEGMENTS }
 

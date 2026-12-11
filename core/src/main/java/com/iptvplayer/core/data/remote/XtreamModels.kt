@@ -12,8 +12,6 @@ data class XtreamAccount(
     val maxConnections: Int? = null,
     val activeConnections: Int? = null,
     val allowedOutputFormats: List<String> = emptyList(),
-    val serverTimezone: String? = null,
-    val serverProtocol: String? = null,
 ) {
     val isActive: Boolean
         get() = status.isNullOrBlank() || status.equals("Active", ignoreCase = true) ||
@@ -26,7 +24,6 @@ data class XtreamAccount(
 data class XtreamCategory(
     val id: String,
     val name: String,
-    val parentId: Int? = null,
 )
 
 data class XtreamStreamInfo(
@@ -41,7 +38,6 @@ data class XtreamStreamInfo(
     val supportsArchive: Boolean = false,
     /** Days of archive the panel keeps (`tv_archive_duration`). */
     val archiveDays: Int = 0,
-    val directSource: String? = null,
 )
 
 /**

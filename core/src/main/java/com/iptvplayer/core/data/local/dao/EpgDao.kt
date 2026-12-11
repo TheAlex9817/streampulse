@@ -128,8 +128,6 @@ interface EpgDao {
     )
     suspend fun deleteWindowForPlaylist(playlistId: Long, windowStart: Long, windowEnd: Long)
 
-    @Query("DELETE FROM epg_programs WHERE playlistId = :playlistId")
-    suspend fun deleteForPlaylist(playlistId: Long)
 
     @Query("DELETE FROM epg_programs WHERE endUtc < :before")
     suspend fun pruneBefore(before: Long)

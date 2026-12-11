@@ -230,9 +230,7 @@ data class ExtraColors(
     val live: Color,
     val recording: Color,
     val success: Color,
-    val progressTrack: Color,
     val progressFill: Color,
-    val onSurfaceDim: Color,
     /** The soft veil of a HUD panel over video. */
     val hud: Color,
 ) {
@@ -241,9 +239,7 @@ data class ExtraColors(
             live = Palette.Amber,
             recording = Palette.Coral,
             success = Palette.Emerald,
-            progressTrack = Palette.SurfaceHighest,
             progressFill = primary,
-            onSurfaceDim = Palette.OnSurfaceVariant,
             hud = Palette.SurfaceLow.copy(alpha = 0.86f),
         )
 
@@ -251,9 +247,7 @@ data class ExtraColors(
             live = Palette.AmberOnLight,
             recording = Palette.CoralOnLight,
             success = Palette.EmeraldOnLight,
-            progressTrack = Palette.PaperSlate,
             progressFill = primary,
-            onSurfaceDim = Palette.InkSecondary,
             hud = Palette.PaperSoft.copy(alpha = 0.92f),
         )
     }

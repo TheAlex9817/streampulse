@@ -15,6 +15,4 @@ interface ArtworkCacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: ArtworkCache)
 
-    @Query("DELETE FROM artwork_cache WHERE playlistId = :playlistId")
-    suspend fun deleteForPlaylist(playlistId: Long)
 }
