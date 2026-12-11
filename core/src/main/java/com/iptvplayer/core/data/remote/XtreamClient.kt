@@ -2,6 +2,7 @@ package com.iptvplayer.core.data.remote
 
 import com.iptvplayer.core.common.sanitizeImageUrl
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.di.DownloadClient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -25,6 +26,10 @@ import javax.inject.Singleton
 @Singleton
 class XtreamClient @Inject constructor(
     private val client: OkHttpClient,
+    // The catalogue answers are tens of megabytes on a slow box: the 45-second
+    // API client times out halfway through them, and the import fails as a
+    // whole. Same connection pool, no short call timeout.
+    @DownloadClient private val downloadClient: OkHttpClient,
 ) {
 
     private val json = Json {
@@ -93,7 +98,7 @@ class XtreamClient @Inject constructor(
             StreamKind.SERIES -> "get_series"
         }
         val extra = if (categoryId != null) mapOf("category_id" to categoryId) else emptyMap()
-        val body = apiCall(endpoint, action, extra)
+        val body = apiCall(endpoint, action, extra, downloadClient)
         // An error object is not an empty catalogue: treating it as one would
         // make the importer delete every stored stream of this kind.
         val list = body as? JsonArray
@@ -236,6 +241,7 @@ class XtreamClient @Inject constructor(
         endpoint: XtreamEndpoint,
         action: String?,
         extra: Map<String, String> = emptyMap(),
+        client: OkHttpClient = this.client,
     ): JsonElement {
         val url = XtreamUrls.apiUrl(endpoint, action, extra)
         val body = client.getBody(

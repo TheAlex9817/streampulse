@@ -80,12 +80,14 @@ class EpgImporter @Inject constructor(
         var skipped = 0
         var notModified = 0
         val failures = ArrayList<Throwable>()
-        // Conditional GET is per URL: with several sources the stored validator
-        // belongs to one of them and cannot be sent for another.
-        val conditional = sources.size == 1
+        // Conditional GET is per URL: the stored validator belongs to the primary
+        // source and cannot be sent for another. Extras go unconditional, but the
+        // big download — the one that matters — is still skipped when unchanged.
+        val primary = sources.first()
 
         for (url in sources) {
             try {
+                val conditional = url == primary
                 val outcome = downloads.open(
                     url = url,
                     etag = if (conditional) playlist.epgEtag else null,
