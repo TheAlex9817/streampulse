@@ -98,3 +98,32 @@ Estimated effect: the import becomes interruptible without data loss, an unchang
 writes ~0 rows instead of 15k, and peak memory during import drops from several catalogue
 copies to one batch. None of it is provable with the current harness, which is why it is a
 proposal and not a commit.
+
+### L4 (2026-12-11) "Aplica la propuesta pero no pruebes nada en shield ahora mismo"
+
+Applied, in two slices, verified by the JVM suite + build + lint (no device run, by
+instruction):
+
+1. **One transaction per import** — `refresh()` wraps the whole playlist import, so a
+   failure in MOVIE or SERIES no longer leaves LIVE already replaced. (`c7408e5`)
+2. **Diff instead of rewrite** — `planWrites()` returns only the real insert/update/delete
+   set; an unchanged catalogue writes nothing. Pure, five tests. (`c7408e5`)
+3. **Empty answer guard** — a kind that used to be full and comes back empty is a failure,
+   not a deletion; the transaction keeps the stored rows. (`c7408e5`)
+4. **Big calls on the download client** — `streams()` uses `@DownloadClient`; auth and the
+   small calls keep the 45-second fail-fast client. (`ed7b85d`)
+5. **EPG conditional GET restored** — the stored validator goes to the primary source even
+   when there are extras, so the big guide is skippable again. (`ed7b85d`)
+
+Deferred, with the reason:
+
+- **Stream the JSON** (item 3): rewriting the parse path of a 15k catalogue without a
+  measurement harness is risk without proof. Needs the Room/Robolectric harness first.
+- **EPG stage-then-swap** (item 5): keeping the old guide on a failed sync needs a temp
+  table (raw SQL) or a generation column (migration). Both are schema-level changes and
+  cannot be verified here.
+- **Timeshift state machine, packet alignment, range requests, eviction grace** (item 6):
+  it changes what the player sees. The user asked not to touch the Shield, so it cannot be
+  verified, and shipping it blind is exactly what the skill forbids.
+- **Robolectric / JVM-Room harness** (item 7): replaced for now by pure functions and ports
+  (`planWrites`, `SegmentCutter`, `playbackSource`) that are testable without Android.
