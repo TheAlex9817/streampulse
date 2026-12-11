@@ -402,3 +402,21 @@ Review findings, fixed in f0e0feb:
 Pending, because the device stopped accepting input (`mCurrentFocus=null`, awake):
 the focus rings after the colour change, the RAM variant on the box, and a fresh capture of
 every screen.
+
+### L18 (2026-12-11) Full sweep with captures, after the TV came back
+
+Verified on the box (commit 44a0546 + this one):
+
+- Focus rings: a focused primary pill ('Watch live') and a focused selected chip
+  ('All channels') both show the light ring. The earlier invisible ones were a focus *order*
+  problem: tvFocusable is composed and only sees a focus target that comes after it, so the
+  clickable must stay below it. A temporary reorder broke it and was reverted.
+- RAM timeshift: the ring lives in memory, served on loopback; scrub bar, 'Go live' and
+  '-0:00' work exactly as with disk.
+- Measured cost: '-0:00' at the edge; one 512 KB segment plus one playlist refresh, so about
+  two seconds over the direct stream.
+- Guide: the two-line channel name pushed the number out of the row; one line again.
+- Multiview: with timeshift on by default, each pane would open its own ring and connection
+  (4 streams, 4 budgets). Panes opt out; the ring belongs to the single-channel player.
+- Quality sample: the loopback had been recorded as the channel (322.6 Mbps); the sample is
+  skipped through the proxy and implausible measurements are no longer displayed.
