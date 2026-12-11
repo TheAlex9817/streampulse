@@ -61,10 +61,15 @@ class PlaylistImporter @Inject constructor(
 
     suspend fun refresh(playlist: Playlist): ImportResult {
         return try {
-            val result = when (playlist.type) {
-                PlaylistType.M3U -> importM3u(playlist)
-                PlaylistType.XTREAM -> importXtream(playlist)
-                PlaylistType.STALKER -> importStalker(playlist)
+            // One transaction for the whole playlist: LIVE, MOVIE and SERIES
+            // used to commit separately, so a failure in the second left the
+            // first replaced and the card showing an error over new rows.
+            val result = db.withTransaction {
+                when (playlist.type) {
+                    PlaylistType.M3U -> importM3u(playlist)
+                    PlaylistType.XTREAM -> importXtream(playlist)
+                    PlaylistType.STALKER -> importStalker(playlist)
+                }
             }
             db.playlistDao().updateImportResult(
                 id = playlist.id,
@@ -124,7 +129,7 @@ class PlaylistImporter @Inject constructor(
 
         val categories = xtreamClient.categories(endpoint, StreamKind.LIVE)
         val streams = xtreamClient.streams(endpoint, StreamKind.LIVE)
-        val liveCount = if (streams.isEmpty()) clearKind(playlist.id, StreamKind.LIVE) else replaceStreams(
+        val liveCount = if (streams.isEmpty()) emptyKind(playlist, StreamKind.LIVE, playlist.liveCount) else replaceStreams(
             playlistId = playlist.id,
             kind = StreamKind.LIVE,
             drafts = streams.map { info -> info.toDraft(endpoint, extension) },
@@ -136,7 +141,7 @@ class PlaylistImporter @Inject constructor(
         // therefore fetched lazily by SeriesRepository when it is opened.
         val movieCategories = xtreamClient.categories(endpoint, StreamKind.MOVIE)
         val movieStreams = xtreamClient.streams(endpoint, StreamKind.MOVIE)
-        val movieCount = if (movieStreams.isEmpty()) clearKind(playlist.id, StreamKind.MOVIE) else replaceStreams(
+        val movieCount = if (movieStreams.isEmpty()) emptyKind(playlist, StreamKind.MOVIE, playlist.movieCount) else replaceStreams(
             playlistId = playlist.id,
             kind = StreamKind.MOVIE,
             drafts = movieStreams.map { info -> info.toMovieDraft(endpoint) },
@@ -145,7 +150,7 @@ class PlaylistImporter @Inject constructor(
 
         val seriesCategories = xtreamClient.categories(endpoint, StreamKind.SERIES)
         val seriesStreams = xtreamClient.streams(endpoint, StreamKind.SERIES)
-        val seriesCount = if (seriesStreams.isEmpty()) clearKind(playlist.id, StreamKind.SERIES) else replaceStreams(
+        val seriesCount = if (seriesStreams.isEmpty()) emptyKind(playlist, StreamKind.SERIES, playlist.seriesCount) else replaceStreams(
             playlistId = playlist.id,
             kind = StreamKind.SERIES,
             drafts = seriesStreams.map { info -> info.toSeriesDraft() },
@@ -317,11 +322,8 @@ class PlaylistImporter @Inject constructor(
                 idByName[category.name] = id
             }
 
-            val toUpdate = ArrayList<Stream>(drafts.size)
-            val toInsert = ArrayList<Stream>()
-            val seen = HashSet<String>(drafts.size)
+            val incoming = ArrayList<Stream>(drafts.size)
             drafts.forEachIndexed { index, draft ->
-                seen += draft.uid
                 val categoryId = when {
                     draft.categoryRemoteId != null -> idByRemoteCategory[draft.categoryRemoteId]
                     draft.categoryName != null -> idByName[draft.categoryName] ?: run {
@@ -375,21 +377,35 @@ class PlaylistImporter @Inject constructor(
                     forceSoftwareDecoder = existing?.forceSoftwareDecoder ?: false,
                     subtitleUri = existing?.subtitleUri,
                 )
-                if (existing != null) toUpdate += stream else toInsert += stream
+                incoming += stream
             }
 
-            val missing = existingByUid.keys - seen
+            // Only the rows the provider actually changed are written.
+            val writes = planWrites(existingByUid, incoming)
             // SQLite caps the host variables of one statement (999 on old
             // Android), and a refresh can drop thousands of channels at once.
-            missing.chunked(INSERT_CHUNK).forEach { chunk ->
+            writes.delete.toList().chunked(INSERT_CHUNK).forEach { chunk ->
                 catalog.deleteStreamsByUid(playlistId, kind, chunk)
             }
-            toUpdate.chunked(INSERT_CHUNK).forEach { catalog.updateStreams(it) }
-            toInsert.chunked(INSERT_CHUNK).forEach { catalog.insertStreams(it) }
+            writes.update.chunked(INSERT_CHUNK).forEach { catalog.updateStreams(it) }
+            writes.insert.chunked(INSERT_CHUNK).forEach { catalog.insertStreams(it) }
             // Categories that vanished from the provider and have no channels left.
             catalog.deleteEmptyCategories(playlistId)
             drafts.size
         }
+    }
+
+    /**
+     * An empty answer for a kind that used to be full is a failure, not a
+     * deletion: a transient `[]` would otherwise wipe the catalogue and report
+     * success. The whole import is one transaction, so the other kinds roll
+     * back with it and the stored rows stay.
+     */
+    private suspend fun emptyKind(playlist: Playlist, kind: StreamKind, previous: Int): Int {
+        if (previous > 0) {
+            throw IOException("The provider returned no ${kind.name.lowercase()} this time")
+        }
+        return clearKind(playlist.id, kind)
     }
 
     /**
