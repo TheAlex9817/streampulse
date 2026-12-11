@@ -134,7 +134,9 @@ fun PosterCard(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(horizontal = AppSpacing.Md, vertical = 10.dp),
+                // A little tighter than the card padding: a word like
+                // "Transparent" has to fit without breaking in two.
+                .padding(horizontal = 10.dp, vertical = 10.dp),
         ) {
             Text(
                 text = title,

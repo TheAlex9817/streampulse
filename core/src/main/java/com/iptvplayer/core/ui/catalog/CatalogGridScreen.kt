@@ -98,7 +98,9 @@ fun CatalogGridScreen(
     // A poster carries two facts and nothing else: the picture the channel name
     // promises and the genre the provider filed it under.
     val categoryNames = remember(categories) {
-        categories.associate { it.id to (it.customName ?: it.name) }
+        // Providers file a category as "ESPAÑA - Drama": the country prefix eats
+        // the whole line of a poster and tells the viewer nothing here.
+        categories.associate { it.id to (it.customName ?: it.name).substringAfterLast(" - ") }
     }
 
     when {
