@@ -6,10 +6,13 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -631,7 +634,8 @@ fun SettingsScreen(
             )
         }
 
-        SettingsSection(stringResource(R.string.settings_reminders)) {
+        val remindersHeaderFocus = remember { FocusRequester() }
+        SettingsSection(stringResource(R.string.settings_reminders), remindersHeaderFocus) {
             // Reminder notifications need the POST_NOTIFICATIONS runtime grant
             // from API 33 up; ask once per screen visit, when the user reaches
             // the reminders section, not on the app's first frame.
@@ -646,11 +650,26 @@ fun SettingsScreen(
                 }
             }
             val reminders by viewModel.reminders.collectAsStateWithLifecycle()
+            // Cancelling the last reminder removes the focused button; without
+            // this the D-pad jumped out of Settings to the shell.
+            var hadReminders by remember { mutableStateOf(false) }
+            LaunchedEffect(reminders) {
+                if (reminders.isNotEmpty()) {
+                    hadReminders = true
+                } else if (hadReminders) {
+                    hadReminders = false
+                    runCatching { remindersHeaderFocus.requestFocus() }
+                }
+            }
             if (reminders.isEmpty()) {
                 Text(
                     text = stringResource(R.string.settings_reminders_empty),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    // Focusable on purpose: cancelling the last reminder removes
+                    // the focused button, and without a target here the D-pad
+                    // jumps back to the shell.
+                    modifier = Modifier.focusable(),
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -702,8 +721,18 @@ fun SettingsScreen(
             )
         }
 
-        SettingsSection(stringResource(R.string.settings_recordings)) {
+        val recordingsHeaderFocus = remember { FocusRequester() }
+        SettingsSection(stringResource(R.string.settings_recordings), recordingsHeaderFocus) {
             val scheduled by viewModel.scheduledRecordings.collectAsStateWithLifecycle()
+            var hadScheduled by remember { mutableStateOf(false) }
+            LaunchedEffect(scheduled) {
+                if (scheduled.isNotEmpty()) {
+                    hadScheduled = true
+                } else if (hadScheduled) {
+                    hadScheduled = false
+                    runCatching { recordingsHeaderFocus.requestFocus() }
+                }
+            }
             if (scheduled.isNotEmpty()) {
                 Text(
                     text = stringResource(R.string.settings_scheduled_recordings),
@@ -731,13 +760,21 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            if (
-                                item.status == RecordingStatus.PENDING ||
-                                item.status == RecordingStatus.RECORDING
-                            ) {
-                                TextButton(onClick = { viewModel.cancelScheduledRecording(item.id) }) {
-                                    Text(stringResource(R.string.recording_cancel))
-                                }
+                            // A missed or interrupted window used to sit there for
+                            // ever: only a pending one could be cancelled. Every
+                            // row can be removed now, with the verb that fits.
+                            TextButton(onClick = { viewModel.cancelScheduledRecording(item.id) }) {
+                                Text(
+                                    stringResource(
+                                        if (item.status == RecordingStatus.PENDING ||
+                                            item.status == RecordingStatus.RECORDING
+                                        ) {
+                                            R.string.recording_cancel
+                                        } else {
+                                            R.string.action_delete
+                                        },
+                                    ),
+                                )
                             }
                         }
                     }
@@ -745,7 +782,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
             }
             val recordings by viewModel.recordings.collectAsStateWithLifecycle()
-            if (recordings.isEmpty()) {
+            if (recordings.isEmpty() && scheduled.isEmpty()) {
                 Text(
                     text = stringResource(R.string.settings_recordings_empty),
                     style = MaterialTheme.typography.bodyMedium,
@@ -1094,6 +1131,7 @@ private fun SettingsRail(titles: List<String>, onPick: (String) -> Unit) {
 @Composable
 private fun SettingsSection(
     title: String,
+    headerFocus: FocusRequester? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Each section is one card of the design: a header the D-pad can open and
