@@ -440,3 +440,18 @@ Commit 09d8eec:
 
 Not confirmed on screen this run: the long-press dialog. The television's key injection became
 intermittent while navigating back into Multiview.
+
+### L20 (2026-12-11) The three pre-existing Settings issues
+
+L20.1 verbatim: "Adelante" (after listing them as the next slice).
+
+Fixed:
+
+- A MISSED or INTERRUPTED recording had no action and stayed in the list for ever. All rows
+  are removable now (cancel for pending/running, delete for the rest). Verified: the stale
+  "RTS Info · Missed" entry was deleted on the device.
+- "No recordings yet" no longer appears under a scheduled entry; it belongs to the finished
+  list. Verified in both states.
+- Focus left Settings for the shell when the last reminder or scheduled recording was
+  removed. Both sections now hold a FocusRequester on their header and ask for it when the
+  list empties. Not exercised on the device: nothing was left to remove by then.
