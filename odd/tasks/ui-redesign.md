@@ -636,3 +636,9 @@ Final state: **Kotlin 2.5.0**, KSP 2.3.15, Coil **3.7.0**, Compose BOM 2026.12.0
 errors, 0 warnings) for the first time in this work. Tests: 323 green. On the Shield: Live TV
 with logos, Movies with posters, channel 1 playing through the timeshift proxy with its scrub
 bar, crash buffer empty.
+
+L26.2 addendum: the last `VisualTransformation` was a dead copy of `PinDialog` under
+`core/ui/components`, with no callers (Live TV imports the app one). Deleted. Also noted for
+whoever hits it: KSP2's incremental snapshot cache fails on a forced `--rerun-tasks` rebuild
+("Number of loaded files in snapshots differs"); the same task succeeds on the next run, and
+clean builds are unaffected. It is a KSP2 cache quirk, not a code problem.
