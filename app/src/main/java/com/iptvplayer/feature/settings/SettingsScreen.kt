@@ -217,7 +217,7 @@ fun SettingsScreen(
     // themselves while they lay out, so the list stays correct when one of them
     // expands or a device-only section appears.
     val sectionOffsets = remember { mutableStateMapOf<String, Int>() }
-    val sectionTitles = remember {
+    val sectionTitles =
         listOf(
             R.string.settings_profiles,
             R.string.settings_parental_pin,
@@ -233,8 +233,7 @@ fun SettingsScreen(
             R.string.settings_vpn,
             R.string.settings_maintenance,
             R.string.settings_about,
-        ).map { context.getString(it) }
-    }
+        ).map { stringResource(it) }
 
     CompositionLocalProvider(LocalSectionOffsets provides sectionOffsets) {
         Row(modifier = modifier.fillMaxSize()) {

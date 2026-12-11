@@ -36,6 +36,10 @@ class TvHomePublisher @Inject constructor(
 
     private val mutex = Mutex()
 
+    // The tvprovider builder methods that set a preview program's fields are
+    // marked @RestrictTo inside the library, but they are the documented way to
+    // publish a preview channel: the platform contract, not an internal detail.
+    @android.annotation.SuppressLint("RestrictedApi")
     suspend fun publish() = mutex.withLock {
         withContext(Dispatchers.IO) {
         // The TV provider only exists on a television: a phone is a no-op.

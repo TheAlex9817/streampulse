@@ -20,20 +20,23 @@ interface SegmentStore {
 
 /** The RAM variant: segments stay in the heap until the ring evicts them. */
 class MemorySegmentStore : SegmentStore {
+    // The proxy writes from its own thread while loopback requests read: a plain
+    // LinkedHashMap would corrupt or throw under that.
     private val map = LinkedHashMap<String, ByteArray>()
+    private val lock = Any()
 
     override fun put(name: String, bytes: ByteArray) {
-        map[name] = bytes
+        synchronized(lock) { map[name] = bytes }
     }
 
-    override fun get(name: String): ByteArray? = map[name]
+    override fun get(name: String): ByteArray? = synchronized(lock) { map[name] }
 
     override fun remove(name: String) {
-        map.remove(name)
+        synchronized(lock) { map.remove(name) }
     }
 
     override fun clear() {
-        map.clear()
+        synchronized(lock) { map.clear() }
     }
 }
 

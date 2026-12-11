@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+
 package com.iptvplayer.feature.player
 
 import androidx.activity.compose.BackHandler
@@ -858,9 +860,7 @@ private fun PlayerOverlay(
                 router: androidx.mediarouter.media.MediaRouter,
                 route: androidx.mediarouter.media.MediaRouter.RouteInfo,
             ) {
-                if (route.matchesSelector(selector) && !route.isDefault && !route.isDefaultOrBluetooth() &&
-                    route.name != "HDMI" && !route.name.contains("Built-in", ignoreCase = true)
-                ) {
+                if (route.isUsableCastRoute(selector)) {
                     castRoutes.add(route)
                 }
             }
@@ -1239,6 +1239,17 @@ private fun PlayerOverlay(
         }
     }
 }
+
+/**
+ * A route worth offering as a cast target: it matches the Cast selector, is not
+ * the default or the Bluetooth route, and is not the television's own HDMI input.
+ */
+@androidx.annotation.VisibleForTesting
+@android.annotation.SuppressLint("RestrictedApi")
+private fun androidx.mediarouter.media.MediaRouter.RouteInfo.isUsableCastRoute(
+    selector: androidx.mediarouter.media.MediaRouteSelector,
+): Boolean = matchesSelector(selector) && !isDefault && !isDefaultOrBluetooth() &&
+    name != "HDMI" && !name.contains("Built-in", ignoreCase = true)
 
 /** "S2 E5" for a normal season, "E5" for specials. */
 @Composable

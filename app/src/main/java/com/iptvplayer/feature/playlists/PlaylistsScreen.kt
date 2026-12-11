@@ -84,7 +84,7 @@ fun PlaylistsScreen(
 
     // The view model carries a string resource, not the text: it has no access
     // to the localised strings, so the screen resolves the message here.
-    val messageText = state.message?.let { context.getString(it.id, *it.args.toTypedArray()) }
+    val messageText = state.message?.let { stringResource(it.id, *it.args.toTypedArray()) }
 
     LaunchedEffect(messageText) {
         if (messageText == null) return@LaunchedEffect
