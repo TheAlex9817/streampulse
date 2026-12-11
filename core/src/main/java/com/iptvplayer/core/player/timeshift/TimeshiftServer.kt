@@ -100,7 +100,9 @@ class TimeshiftServer(
             return
         }
         served = true
-        val body = ring.playlist().toByteArray()
+        // The upstream ended: close the window so the player drains it and stops
+        // at the edge. A live window that never grows is a spinner forever.
+        val body = ring.playlist(closed = upstreamFailed).toByteArray()
         head(out, body.size, "application/vnd.apple.mpegurl")
         out.write(body)
     }

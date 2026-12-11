@@ -70,8 +70,14 @@ class TimeshiftRing(
 
     fun all(): List<TimeshiftSegment> = synchronized(segments) { segments.toList() }
 
-    /** The HLS playlist a player reads, as a live window without an end list. */
-    fun playlist(): String = synchronized(segments) {
+    /**
+     * The HLS playlist a player reads.
+     *
+     * [closed] marks the window as finished: the upstream is gone, so the player
+     * plays out what is left and stops at the edge instead of buffering forever
+     * against a live edge that no longer moves.
+     */
+    fun playlist(closed: Boolean = false): String = synchronized(segments) {
         val first = segments.first()
         return buildString {
             appendLine("#EXTM3U")
@@ -86,6 +92,7 @@ class TimeshiftRing(
                 appendLine("#EXTINF:${"%.3f".format(java.util.Locale.US, segment.seconds)},")
                 appendLine(segment.name)
             }
+            if (closed) appendLine("#EXT-X-ENDLIST")
         }
     }
 

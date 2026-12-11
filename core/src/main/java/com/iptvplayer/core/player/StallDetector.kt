@@ -21,6 +21,29 @@ object StallDetector {
     const val RECOVERY_COOLDOWN_MS = 30_000L
 
     /**
+     * How long the player may sit in buffering without advancing before the
+     * source is re-prepared.
+     *
+     * A provider that is alive but delivering a fraction of the bitrate keeps
+     * Media3 in STATE_BUFFERING forever: no error is raised, the stall detector
+     * ignores buffering on purpose, and the viewer watches a frozen edge with a
+     * spinner. Twenty seconds is long enough for a genuinely slow start.
+     */
+    const val BUFFER_TIMEOUT_MS = 20_000L
+
+    /** True when buffering has gone on too long with the position standing still. */
+    fun isStuckBuffering(
+        nowMs: Long,
+        bufferingSinceMs: Long,
+        positionMs: Long,
+        previousPositionMs: Long,
+    ): Boolean {
+        if (bufferingSinceMs <= 0L) return false
+        if (positionMs - previousPositionMs >= MIN_POSITION_ADVANCE_MS) return false
+        return nowMs - bufferingSinceMs >= BUFFER_TIMEOUT_MS
+    }
+
+    /**
      * True when the surface stopped receiving frames while playback continues.
      *
      * [lastFrameMs] is 0 until the first frame is rendered; an audio-only

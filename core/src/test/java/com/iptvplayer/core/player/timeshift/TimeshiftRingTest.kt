@@ -79,4 +79,12 @@ class TimeshiftRingTest {
         ring.add(segment(3, bytes = 1_000, seconds = 1.0))
         assertTrue(ring.playlist().contains("#EXT-X-TARGETDURATION:5"))
     }
+
+    @Test
+    fun `a closed window ends the playlist`() {
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
+        repeat(3) { ring.add(segment(it.toLong())) }
+        assertFalse(ring.playlist().contains("#EXT-X-ENDLIST"))
+        assertTrue(ring.playlist(closed = true).contains("#EXT-X-ENDLIST"))
+    }
 }

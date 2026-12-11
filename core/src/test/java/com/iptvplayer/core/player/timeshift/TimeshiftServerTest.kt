@@ -105,6 +105,30 @@ class TimeshiftServerTest {
     }
 
     @Test
+    fun `an ended upstream closes the playlist instead of freezing the edge`() {
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
+        val store = MemorySegmentStore()
+        val server = TimeshiftServer(ring, store, "http://upstream/live.ts", firstSegmentWaitMs = 100)
+        server.start()
+        try {
+            repeat(3) { n ->
+                ring.add(segment(n.toLong()))
+                store.put("seg_$n.ts", ByteArray(16))
+            }
+            assertEquals(200, get(server.playlistUrl()).first)
+
+            // The provider closed the stream: the window drains and stops at the
+            // edge, instead of a live playlist that never grows.
+            server.upstreamFailed = true
+            val (code, body) = get(server.playlistUrl())
+            assertEquals(200, code)
+            assertTrue(body.contains("#EXT-X-ENDLIST"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun `an unknown path is a 404`() {
         val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
         val server = TimeshiftServer(ring, MemorySegmentStore(), "http://upstream/live.ts")

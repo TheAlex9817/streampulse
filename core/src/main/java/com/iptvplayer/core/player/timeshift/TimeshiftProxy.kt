@@ -93,6 +93,10 @@ class TimeshiftProxy(
                         // received those bytes.
                         cutter.flush { publish(it) }
                     }
+                    // The provider closed the stream. Without this the server
+                    // keeps serving a window that no longer grows and the player
+                    // buffers against a dead live edge forever.
+                    local.upstreamFailed = true
                 }
             } catch (_: Exception) {
                 // The player is already reading the loopback playlist; if it never
