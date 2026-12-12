@@ -1,5 +1,6 @@
 package com.iptvplayer.core.data.remote
 
+import com.iptvplayer.core.common.panelInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -120,7 +121,7 @@ class StalkerClient @Inject constructor(
     private fun JsonObject.string(key: String): String? =
         (this[key] as? JsonPrimitive)?.content?.takeIf { it != "null" && it.isNotBlank() }
 
-    private fun JsonObject.int(key: String): Int? = string(key)?.toDoubleOrNull()?.toInt()
+    private fun JsonObject.int(key: String): Int? = panelInt(string(key))
 
     private companion object {
         /** Hard cap on list pages so a broken portal cannot loop forever. */

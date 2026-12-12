@@ -1,5 +1,6 @@
 package com.iptvplayer.core.data.parser
 
+import com.iptvplayer.core.common.panelInt
 import com.iptvplayer.core.data.model.StreamKind
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -73,5 +74,5 @@ object OtcJsonParser {
     private fun JsonObject.string(key: String): String? =
         (this[key] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() && it != "null" }
 
-    private fun JsonObject.int(key: String): Int? = string(key)?.toIntOrNull()
+    private fun JsonObject.int(key: String): Int? = panelInt(string(key))
 }

@@ -1,5 +1,7 @@
 package com.iptvplayer.core.data.remote
 
+import com.iptvplayer.core.common.panelInt
+import com.iptvplayer.core.common.panelLong
 import com.iptvplayer.core.common.sanitizeImageUrl
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.di.DownloadClient
@@ -298,9 +300,9 @@ private fun JsonElement?.stringOrNull(): String? =
 
 private fun JsonObject.string(key: String): String? = this[key].stringOrNull()
 
-private fun JsonObject.int(key: String): Int? = string(key)?.toDoubleOrNull()?.toInt()
+private fun JsonObject.int(key: String): Int? = panelInt(string(key))
 
-private fun JsonObject.long(key: String): Long? = string(key)?.toDoubleOrNull()?.toLong()
+private fun JsonObject.long(key: String): Long? = panelLong(string(key))
 
 private fun JsonObject.bool(key: String): Boolean =
     string(key)?.let { it == "1" || it.equals("true", ignoreCase = true) } ?: false
