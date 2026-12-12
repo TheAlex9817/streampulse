@@ -249,3 +249,20 @@ Room throws on a failed migration.
 
 Still waiting for a provider failure: the error overlay and the bounded reconnection are
 tested in the JVM but have not been observed on the device.
+
+### L9 (2026-12-12) The timeshift state machine, and why the device check needs a hand
+
+**State machine.** `upstreamFailed: Boolean` could not tell a stream the provider closed
+from one it never opened, so server and player treated both the same. `LiveWindowMachine`
+now has Connecting, Live, Ended, Failed and Stopped: Ended/Failed are terminal (a late
+exception after a clean EOF cannot rewrite it), a stopped session ignores late callbacks,
+the server serves ENDLIST when the window is closed and the 302 to the provider only when
+the upstream failed. Five machine tests plus the server's two outcomes (ENDLIST, 302). 407
+core tests green.
+
+**Why P0 is still blocked.** The Shield reaches the provider over `eth0` (192.168.1.13),
+which is the same interface adb uses. `svc wifi disable` does not cut the provider (Wi-Fi
+is not the route), and bringing `eth0` down would cut adb with no way to bring it back.
+Forcing the refusal needs either the Ethernet cable out for a minute, or permission to
+open the account's remaining concurrent connections from the host to make the panel
+refuse the app — the first is a manual step, the second spends the user's credentials.
