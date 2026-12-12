@@ -1,0 +1,182 @@
+package com.iptvplayer.core.remote
+
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNotNull
+import org.junit.Test
+
+/**
+ * The target half over real sockets: the PIN, the commands and the rate limit.
+ */
+class RemoteServerTest {
+
+    private val played = ArrayList<Triple<String, String, String>>()
+    private val controlled = ArrayList<Pair<String, Long?>>()
+    private var playing = true
+
+    private val target = object : RemoteTarget {
+        override fun state() = RemoteState(
+            device = "Salón",
+            title = "LaLiga",
+            playing = playing,
+            positionMs = 1234,
+        )
+
+        override fun play(url: String, name: String, kind: String): Boolean {
+            played += Triple(url, name, kind)
+            return true
+        }
+
+        override fun control(action: String, positionMs: Long?): Boolean {
+            controlled += action to positionMs
+            return when (action) {
+                RemoteActions.PAUSE -> { playing = false; true }
+                RemoteActions.RESUME -> { playing = true; true }
+                else -> true
+            }
+        }
+    }
+
+    private var server: RemoteServer? = null
+
+    @After
+    fun tearDown() {
+        server?.stop()
+    }
+
+    private fun start(pin: String = "1234", clock: () -> Long = System::currentTimeMillis): String {
+        val started = RemoteServer("127.0.0.1", pin, target, clock).also { server = it }
+        val url = started.start()
+        assumeNotNull(url)
+        return url!!
+    }
+
+    private fun request(
+        url: String,
+        path: String,
+        method: String = "GET",
+        pin: String? = "1234",
+        body: String? = null,
+    ): Pair<Int, String> {
+        val connection = URL(url + path).openConnection() as HttpURLConnection
+        connection.connectTimeout = 2_000
+        connection.readTimeout = 3_000
+        connection.requestMethod = method
+        if (pin != null) connection.setRequestProperty(RemoteProtocol.HEADER_PIN, pin)
+        if (body != null) {
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write(body.toByteArray()) }
+        }
+        return try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            code to (stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: "")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    @Test
+    fun `the state needs the pin and then reports what plays`() {
+        val url = start()
+        assertEquals(401, request(url, RemoteProtocol.PATH_STATE, pin = null).first)
+        assertEquals(401, request(url, RemoteProtocol.PATH_STATE, pin = "9999").first)
+
+        val (code, body) = request(url, RemoteProtocol.PATH_STATE)
+        assertEquals(200, code)
+        assertEquals("Salón", RemoteProtocol.decodeState(body)?.device)
+        assertTrue(RemoteProtocol.decodeState(body)?.playing == true)
+    }
+
+    @Test
+    fun `play carries the url and the name to the target`() {
+        val url = start()
+        val (code, _) = request(
+            url,
+            RemoteProtocol.PATH_COMMAND,
+            method = "POST",
+            body = RemoteProtocol.commandBody(
+                RemoteCommand(RemoteActions.PLAY, url = "http://panel/1.ts", name = "News", kind = "LIVE"),
+            ),
+        )
+        assertEquals(200, code)
+        assertEquals(Triple("http://panel/1.ts", "News", "LIVE"), played.single())
+    }
+
+    @Test
+    fun `pause and seek reach the player`() {
+        val url = start()
+        request(
+            url,
+            RemoteProtocol.PATH_COMMAND,
+            method = "POST",
+            body = RemoteProtocol.commandBody(RemoteCommand(RemoteActions.PAUSE)),
+        )
+        request(
+            url,
+            RemoteProtocol.PATH_COMMAND,
+            method = "POST",
+            body = RemoteProtocol.commandBody(RemoteCommand(RemoteActions.SEEK, positionMs = 90_000)),
+        )
+        assertEquals(listOf(RemoteActions.PAUSE to null, RemoteActions.SEEK to 90_000L), controlled)
+    }
+
+    @Test
+    fun `malformed and unknown commands are refused`() {
+        val url = start()
+        assertEquals(400, request(url, RemoteProtocol.PATH_COMMAND, method = "POST", body = "nope").first)
+        assertEquals(
+            400,
+            request(
+                url,
+                RemoteProtocol.PATH_COMMAND,
+                method = "POST",
+                body = RemoteProtocol.commandBody(RemoteCommand("explode")),
+            ).first,
+        )
+        assertEquals(
+            400,
+            request(
+                url,
+                RemoteProtocol.PATH_COMMAND,
+                method = "POST",
+                body = RemoteProtocol.commandBody(RemoteCommand(RemoteActions.PLAY, name = "No url")),
+            ).first,
+        )
+    }
+
+    @Test
+    fun `five wrong pins pause the address`() {
+        var now = 1_000L
+        val url = start(clock = { now })
+        repeat(5) { assertEquals(401, request(url, RemoteProtocol.PATH_STATE, pin = "0000").first) }
+
+        // Even the right PIN waits out the pause.
+        assertEquals(429, request(url, RemoteProtocol.PATH_STATE, pin = "1234").first)
+        now += 61_000
+        assertEquals(200, request(url, RemoteProtocol.PATH_STATE, pin = "1234").first)
+    }
+
+    @Test
+    fun `the client speaks the same protocol`() = runBlocking {
+        val url = start()
+        val client = RemoteClient("1234")
+
+        assertEquals("Salón", client.state(url)?.device)
+        assertTrue(
+            client.send(
+                url,
+                RemoteCommand(RemoteActions.PLAY, url = "http://panel/2.ts", name = "Movies"),
+            ),
+        )
+        assertEquals("http://panel/2.ts", played.single().first)
+
+        // A wrong PIN is "no answer", never a crash.
+        assertEquals(null, RemoteClient("0000").state(url))
+    }
+}
