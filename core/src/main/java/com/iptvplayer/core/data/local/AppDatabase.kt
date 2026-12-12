@@ -48,6 +48,7 @@ import com.iptvplayer.core.data.model.WatchHistory
         StreamSource::class,
         StreamStats::class,
         ArtworkCache::class,
+        EpgStagingRow::class,
     ],
     // v6 adds HTTP validators, manual EPG overrides and watch history. The
     // migration below is the only path: the app now ships to users, so a
@@ -71,7 +72,7 @@ import com.iptvplayer.core.data.model.WatchHistory
     // v24 keeps the provider account snapshot (expiry, connections, trial).
     // v25 lets a category require the parental PIN.
     // v26 caches TMDB artwork per catalogue item.
-    version = 26,
+    version = 27,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -354,6 +355,38 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_24_25 = object : Migration(24, 25) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE categories ADD COLUMN locked INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /**
+         * v27: the guide is staged before it replaces the stored one.
+         *
+         * The importer used to delete the live window before reading it, so a
+         * cancelled or failed sync left the viewer without a guide. New rows land
+         * in `epg_staging` and are swapped in only when the parse finishes; the
+         * reads never see the table, so the old guide stays visible meanwhile.
+         */
+        val MIGRATION_26_27 = object : Migration(26, 27) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS epg_staging (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        playlistId INTEGER NOT NULL,
+                        xmltvChannelId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        subtitle TEXT,
+                        description TEXT,
+                        startUtc INTEGER NOT NULL,
+                        endUtc INTEGER NOT NULL,
+                        category TEXT,
+                        rating TEXT,
+                        episodeNumber TEXT,
+                        iconUrl TEXT,
+                        isNew INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
             }
         }
 

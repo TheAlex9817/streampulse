@@ -1,6 +1,7 @@
 package com.iptvplayer.core.data.importer
 
 import com.iptvplayer.core.data.local.AppDatabase
+import com.iptvplayer.core.data.local.EpgStaging
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.parser.XmltvParser
@@ -50,30 +51,24 @@ class EpgImporter @Inject constructor(
 
         val parser = XmltvParser(preferredLanguages = preferredLanguages(snapshot.preferredAudioLanguage))
         val buffer = ArrayList<EpgProgram>(BATCH_SIZE)
-        var windowCleared = false
+        // The new guide is built in a staging table and swapped in only when the
+        // parse finishes: the old guide stays readable the whole time, and a
+        // cancelled sync leaves it exactly as it was.
+        val staging = EpgStaging(db)
+        staging.clear(playlist.id)
 
         // The parser callback cannot suspend and the download must not sit
         // inside a Room transaction (that would hold the write lock over the
-        // network), so the clear-and-insert is split at the first flush instead.
+        // network), so each batch lands in staging as it is parsed.
         fun flush(batches: ArrayList<EpgProgram>) {
             if (batches.isEmpty()) return
-            if (!windowCleared) {
-                runBlocking {
-                    db.epgDao().deleteWindowForPlaylist(playlist.id, windowStart, windowEnd)
-                }
-                windowCleared = true
-            }
             val chunk = ArrayList(batches)
             batches.clear()
-            runBlocking {
-                db.epgDao().insertPrograms(chunk)
-            }
+            runBlocking { staging.append(chunk) }
         }
 
-        fun rollback() {
-            if (windowCleared) {
-                runBlocking { db.epgDao().deleteWindowForPlaylist(playlist.id, windowStart, windowEnd) }
-            }
+        fun discard() {
+            runBlocking { staging.clear(playlist.id) }
         }
 
         var programmes = 0
@@ -128,9 +123,9 @@ class EpgImporter @Inject constructor(
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) {
-                    // A cancelled sync leaves a half-written guide: remove it,
-                    // as the single-source import always did.
-                    rollback()
+                    // Nothing was swapped: drop the staged rows and keep the
+                    // guide the viewer already had.
+                    discard()
                     throw e
                 }
                 failures += e
@@ -140,12 +135,13 @@ class EpgImporter @Inject constructor(
         // One broken source must not throw away what the others wrote; only a
         // sync with nothing usable is a failure.
         if (failures.isNotEmpty() && programmes == 0 && notModified == 0) {
-            rollback()
+            discard()
             throw failures.first()
         }
 
         if (notModified == sources.size) {
             // The guide has not changed: keep the stored rows and validators.
+            discard()
             return EpgSyncResult(
                 programmes = 0,
                 channels = db.epgDao().epgChannelCount(playlist.id, now),
@@ -154,6 +150,13 @@ class EpgImporter @Inject constructor(
             )
         }
 
+        // Swap only when there is something to swap: an empty answer must not
+        // delete the guide the viewer already has.
+        if (programmes > 0) {
+            staging.swap(playlist.id, windowStart, windowEnd)
+        } else {
+            discard()
+        }
         db.epgDao().pruneBefore(windowStart)
         val stored = db.epgDao().programCount(playlist.id)
         db.playlistDao().updateEpgCount(playlist.id, stored)
