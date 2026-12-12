@@ -32,11 +32,13 @@ class LogoPackManager @Inject constructor(
 ) {
 
     suspend fun import(uri: Uri): LogoPackResult = withContext(Dispatchers.IO) {
+        // Extract into a staging folder and only swap when there is something to
+        // swap: the old version wiped the previous pack first, so a corrupt or
+        // empty ZIP left every channel without a logo.
+        val staging = File(context.filesDir, "logo-pack.staging")
+        staging.deleteRecursively()
+        staging.mkdirs()
         val directory = File(context.filesDir, "logo-pack").apply { mkdirs() }
-        directory.listFiles()?.forEach { it.delete() }
-        // The previous pack's paths are about to be deleted: forget them first,
-        // or a channel that the new pack does not match keeps a dead logo.
-        catalog.clearCustomLogoPaths()
 
         val saved = LinkedHashMap<String, File>()
         var totalBytes = 0L
@@ -50,7 +52,7 @@ class LogoPackManager @Inject constructor(
                     if (!entry.isDirectory && extension in IMAGE_EXTENSIONS &&
                         base.isNotBlank() && !name.startsWith(".") && !saved.containsKey(base)
                     ) {
-                        val target = File(directory, "$base.$extension")
+                        val target = File(staging, "$base.$extension")
                         FileOutputStream(target).use { out ->
                             val buffer = ByteArray(64 * 1024)
                             var entryBytes = 0L
@@ -75,6 +77,19 @@ class LogoPackManager @Inject constructor(
             }
         } ?: return@withContext LogoPackResult()
 
+        if (!installPack(staging, directory)) {
+            // Nothing usable in the file: the current pack stays exactly as it
+            // was, and so does every channel that points into it.
+            staging.deleteRecursively()
+            return@withContext LogoPackResult()
+        }
+        staging.deleteRecursively()
+        // The files now live in the target folder, so the map has to follow them.
+        saved.replaceAll { _, file -> File(directory, file.name) }
+        // Now the previous pack is obsolete. Forgetting the paths first means a
+        // channel the new pack does not match cannot keep a dead logo.
+        catalog.clearCustomLogoPaths()
+
         val channels = catalog.streamsOfKind(StreamKind.LIVE)
         val matched = LogoPackMatcher.match(
             logos = saved.keys.toList(),
@@ -94,4 +109,20 @@ class LogoPackManager @Inject constructor(
         const val MAX_FILE_BYTES = 2L * 1024 * 1024
         const val MAX_TOTAL_BYTES = 200L * 1024 * 1024
     }
+}
+
+/**
+ * Moves a validated staging folder over the live one.
+ *
+ * Returns false without touching [target] when staging holds no usable file — a
+ * corrupt or empty ZIP must not cost the viewer the logos they already have.
+ * Files are renamed inside the same filesystem, so nothing is copied.
+ */
+internal fun installPack(staging: File, target: File): Boolean {
+    val files = staging.listFiles()?.filter { it.isFile && it.length() > 0 }.orEmpty()
+    if (files.isEmpty()) return false
+    target.mkdirs()
+    target.listFiles()?.forEach { it.delete() }
+    files.forEach { it.renameTo(File(target, it.name)) }
+    return true
 }
