@@ -232,3 +232,20 @@ Suffix ranges are ignored rather than guessed. Tested over sockets and at the he
 **KSP flake.** Three normal builds died in `:app:kspDebugKotlin` with "Number of loaded
 files in snapshots differs" and passed on retry. `ksp.incremental=false` trades seconds
 for a build that is either green or red for a reason.
+
+### L8 (2026-12-12) The app module gets the harness, and the release runs under R8
+
+**P16, first slice.** Robolectric and merged resources are configured for `:app`. The
+first characterisation test pins the phone handoff bitmap (`qrBitmap` made internal):
+square at the asked size, white quiet zone at the corners, dark modules in between, and a
+size too small to scan clamped to 64 px. The app suite goes from 24 to 27 tests, all on
+the JVM.
+
+**P0, the release under R8.** `com.iptvplayer` 0.6.1 was rebuilt with every fix of this
+session, installed over the previous one (same sideload key, data kept) and opened: Live
+TV renders 15,296 channels, the guide screen works, no crash. That also exercises the
+v27 database on real data — the app cannot render the catalogue without opening it, and
+Room throws on a failed migration.
+
+Still waiting for a provider failure: the error overlay and the bounded reconnection are
+tested in the JVM but have not been observed on the device.
