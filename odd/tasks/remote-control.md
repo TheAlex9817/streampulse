@@ -47,7 +47,8 @@ the URL matches one.
 ### Security
 
 - The PIN is the secret: four digits, generated when the feature is enabled, shown on the
-  target, required on every request and compared in constant time.
+  target, required on every request and compared in constant time. **New PIN** in Settings
+  replaces it and restarts the server: shown to a guest once, it stops being a secret.
 - The server binds to the LAN address only while the toggle is on, like the phone editor.
 - No pairing database, no cloud, nothing leaves the network.
 - A wrong PIN is rate-limited per address (five tries, then a one-minute pause), so four

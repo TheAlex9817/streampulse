@@ -47,6 +47,8 @@ class SettingsViewModel @Inject constructor(
 
     fun setRemoteControl(enabled: Boolean) = update { remoteControl.setEnabled(enabled) }
 
+    fun regenerateRemotePin() = update { remoteControl.regeneratePin() }
+
     /** URL of the phone editor while it is listening; null when closed. */
     private val _channelEditorUrl = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val channelEditorUrl: StateFlow<String?> = _channelEditorUrl
