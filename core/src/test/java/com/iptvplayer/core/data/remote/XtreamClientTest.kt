@@ -50,6 +50,38 @@ class XtreamClientTest {
         server.enqueue(MockResponse().setBody(body))
     }
 
+    // ------------------------------------------------------------------ streams
+
+    @Test
+    fun `a large catalogue is streamed over http and parsed`() = runTest {
+        val rows = buildString {
+            append('[')
+            for (index in 1..15_000) {
+                if (index > 1) append(',')
+                append("{\"stream_id\":$index,\"name\":\"Channel $index\"}")
+            }
+            append(']')
+        }
+        enqueue(rows)
+
+        val streams = client.streams(endpoint, StreamKind.LIVE)
+
+        assertEquals(15_000, streams.size)
+        assertEquals("Channel 15000", streams.last().name)
+    }
+
+    @Test
+    fun `an error object instead of an array is a failure, not an empty catalogue`() = runTest {
+        // Treating it as empty would make the importer delete every stored stream.
+        enqueue("""{"user_info":{"auth":0}}""")
+        try {
+            client.streams(endpoint, StreamKind.LIVE)
+            throw AssertionError("an object is not a stream list")
+        } catch (expected: XtreamException) {
+            assertTrue(expected.message.orEmpty().contains("unexpected stream list"))
+        }
+    }
+
     // -------------------------------------------------------------- seriesInfo
 
     @Test

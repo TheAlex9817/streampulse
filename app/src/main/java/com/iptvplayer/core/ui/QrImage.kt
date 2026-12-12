@@ -34,7 +34,7 @@ fun QrImage(text: String, modifier: Modifier = Modifier, size: Dp = 260.dp) {
     )
 }
 
-private fun qrBitmap(text: String, size: Dp): android.graphics.Bitmap {
+internal fun qrBitmap(text: String, size: Dp): android.graphics.Bitmap {
     val px = size.value.toInt().coerceAtLeast(64)
     val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, px, px)
     val bitmap = androidx.core.graphics.createBitmap(px, px)

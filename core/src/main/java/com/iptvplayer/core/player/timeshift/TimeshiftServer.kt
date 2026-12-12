@@ -22,12 +22,11 @@ class TimeshiftServer(
     private val store: SegmentStore,
     private val upstreamUrl: String,
     private val firstSegmentWaitMs: Long = 6_000L,
+    /** Shared with the proxy: it writes the state, the server reads it. */
+    val window: LiveWindowMachine = LiveWindowMachine(),
 ) {
     private var socket: ServerSocket? = null
     private var port = 0
-
-    @Volatile
-    var upstreamFailed: Boolean = false
 
     /**
      * Whether this session already handed the player a playlist. The first one
@@ -60,15 +59,21 @@ class TimeshiftServer(
         client.use { connection ->
             val input = connection.getInputStream().bufferedReader()
             val requestLine = input.readLine().orEmpty()
+            val headers = HashMap<String, String>(8)
             while (true) {
                 val line = input.readLine() ?: break
                 if (line.isEmpty()) break
+                val colon = line.indexOf(':')
+                if (colon > 0) {
+                    headers[line.substring(0, colon).trim().lowercase()] =
+                        line.substring(colon + 1).trim()
+                }
             }
             val path = requestLine.split(' ').getOrNull(1)?.substringBefore('?')?.trimStart('/').orEmpty()
             val out = BufferedOutputStream(connection.getOutputStream())
             when {
                 path == "index.m3u8" -> servePlaylist(out)
-                path.startsWith("seg_") -> serveSegment(out, path)
+                path.startsWith("seg_") -> serveSegment(out, path, headers["range"])
                 else -> notFound(out)
             }
             out.flush()
@@ -77,13 +82,13 @@ class TimeshiftServer(
 
     private fun servePlaylist(out: BufferedOutputStream) {
         val deadline = System.currentTimeMillis() + firstSegmentWaitMs
-        while (!served && !ring.ready && !upstreamFailed && System.currentTimeMillis() < deadline) {
+        while (!served && !ring.ready && !window.isClosed && System.currentTimeMillis() < deadline) {
             Thread.sleep(50)
         }
         if (ring.size == 0) {
             // Nothing to serve: hand the player the real stream rather than a
             // broken window. One connection either way.
-            if (upstreamFailed) {
+            if (window.state == LiveWindow.Failed) {
                 out.write(
                     ("HTTP/1.1 302 Found\r\nLocation: $upstreamUrl\r\n" +
                         "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray(),
@@ -102,24 +107,45 @@ class TimeshiftServer(
         served = true
         // The upstream ended: close the window so the player drains it and stops
         // at the edge. A live window that never grows is a spinner forever.
-        val body = ring.playlist(closed = upstreamFailed).toByteArray()
+        val body = ring.playlist(closed = window.isClosed).toByteArray()
         head(out, body.size, "application/vnd.apple.mpegurl")
         out.write(body)
     }
 
-    private fun serveSegment(out: BufferedOutputStream, path: String) {
+    private fun serveSegment(out: BufferedOutputStream, path: String, range: String?) {
         val body = store.get(path)
         if (body == null) {
             notFound(out)
             return
         }
-        head(out, body.size, "video/mp2t")
-        out.write(body)
+        val start = rangeStart(range) ?: 0L
+        if (start >= body.size) {
+            // Beyond the segment: the player asked for bytes that are not here.
+            out.write(
+                ("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */${body.size}\r\n" +
+                    "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray(),
+            )
+            return
+        }
+        if (start == 0L) {
+            head(out, body.size, "video/mp2t")
+            out.write(body)
+            return
+        }
+        val slice = body.copyOfRange(start.toInt(), body.size)
+        out.write(
+            ("HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp2t\r\n" +
+                "Content-Range: bytes ${start}-${body.size - 1}/${body.size}\r\n" +
+                "Content-Length: ${slice.size}\r\nAccept-Ranges: bytes\r\n" +
+                "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray(),
+        )
+        out.write(slice)
     }
 
     private fun head(out: BufferedOutputStream, length: Int, type: String) {
         out.write(
             ("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: $length\r\n" +
+                "Accept-Ranges: bytes\r\n" +
                 "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray(),
         )
     }
@@ -127,4 +153,20 @@ class TimeshiftServer(
     private fun notFound(out: BufferedOutputStream) {
         out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray())
     }
+}
+
+/**
+ * The first byte a player asked for, from a `Range: bytes=N-` header.
+ *
+ * Only the "from N to the end" shape is honoured: it is the only one a media
+ * player sends for a segment it is resuming, and answering the wrong range is
+ * worse than ignoring the header.
+ */
+internal fun rangeStart(header: String?): Long? {
+    val value = header?.trim() ?: return null
+    if (!value.startsWith("bytes=", ignoreCase = true)) return null
+    val spec = value.substringAfter('=').substringBefore(',')
+    val start = spec.substringBefore('-').trim()
+    if (start.isEmpty()) return null
+    return start.toLongOrNull()?.takeIf { it >= 0 }
 }

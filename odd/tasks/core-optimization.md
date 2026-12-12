@@ -169,3 +169,100 @@ Still open, and why:
 - **Pull request**: the branch is pushed; opening one PR for the whole redesign
   contradicts the repo's chained-PR strategy, so the slice boundaries are the
   user's call.
+
+### L6 (2026-12-12) The harness, and the guide swap it unlocked
+
+**Harness.** Robolectric 4.18.1 + merged resources + the exported schemas as test
+assets: `:core` now opens a real Room database in memory on the JVM. The first test
+wrote a programme without its playlist and the database refused it with a foreign-key
+error — the harness was working before the feature was written.
+
+**EPG swap (parabola 7).** `epg_programs` is no longer cleared before the parse. New
+rows land in `epg_staging` and are swapped in one transaction when the sync finishes:
+
+- the old guide stays readable during the sync because no read query knows the table;
+- a cancelled or failed sync deletes only the staged rows;
+- a zero-programme answer never swaps, so a bad guide cannot erase a good one;
+- `epg_staging` is a declared entity (Room only creates/validates declared entities, so
+  a fresh install would otherwise lack it);
+- database v27 with `MIGRATION_26_27`, validated by `MigrationTestHelper` against the
+  exported v26 and v27 schemas.
+
+Evidence: `EpgStagingTest` (failed sync keeps the old rows, a finished sync replaces the
+window and keeps the history before it, an empty set swaps nothing),
+`EpgStagingMigrationTest` (v26 → v27 builds and validates), 393 core tests green, lint
+"No issues found".
+
+**P17 leftovers, checked one by one.** Two of the three "duplications" did not exist:
+
+- `programsInWindow` and `allProgramsInWindow` differ by `xmltvChannelId`; both are
+  called (the guide inspector and the repository). Not merged.
+- `XtreamUrls.decode` is a *query-string* decoder (`URLDecoder`, `+` is a space), which
+  is correct there; Enigma2's is a path/host percent decoder. Different jobs.
+- `M3uParser.readAll` was real: a test-only helper in production. Removed; the benchmark
+  collects the entries itself.
+
+**Still open:** streaming JSON in the import (memory win unmeasurable here, parsing
+regression risk), the rest of the timeshift state machine (changes what the player sees;
+needs the device), and more `:app` tests (the module has 24; the risky code is in
+`:core` and now has the harness).
+
+### L7 (2026-12-12) P6 and the rest of the range story
+
+**P6, streaming catalogue.** `get_live_streams` reads tens of megabytes. The client did
+`body.string()` → `parseToJsonElement` → list: three copies of the catalogue alive at
+once. Now `withBody` hands the response stream to
+`Json.decodeToSequence<JsonObject>`, so only the row list is materialised. The defensive
+`JsonObject` accessors are unchanged.
+
+A trap: the streaming decoder reads a lone object as one element, which would turn the
+panel's error answer into an empty catalogue and make the importer delete every stored
+stream. The first significant byte is checked (BOM and whitespace skipped) and pushed
+back; a non-array answer throws.
+
+Tests: one row of a 20,000-row catalogue read through a stream that throws past its first
+64 KB (lazy, not buffered); 15,000 rows end to end with mixed types; 15,000 rows over
+MockWebServer; an error object as a failure.
+
+**P8, Range requests.** The loopback server read and discarded the request headers and
+always answered from byte 0. Headers are read now: `Range: bytes=N-` → 206 with
+`Content-Range`, start past the end → 416, plain request → 200 with `Accept-Ranges`.
+Suffix ranges are ignored rather than guessed. Tested over sockets and at the header.
+
+**KSP flake.** Three normal builds died in `:app:kspDebugKotlin` with "Number of loaded
+files in snapshots differs" and passed on retry. `ksp.incremental=false` trades seconds
+for a build that is either green or red for a reason.
+
+### L8 (2026-12-12) The app module gets the harness, and the release runs under R8
+
+**P16, first slice.** Robolectric and merged resources are configured for `:app`. The
+first characterisation test pins the phone handoff bitmap (`qrBitmap` made internal):
+square at the asked size, white quiet zone at the corners, dark modules in between, and a
+size too small to scan clamped to 64 px. The app suite goes from 24 to 27 tests, all on
+the JVM.
+
+**P0, the release under R8.** `com.iptvplayer` 0.6.1 was rebuilt with every fix of this
+session, installed over the previous one (same sideload key, data kept) and opened: Live
+TV renders 15,296 channels, the guide screen works, no crash. That also exercises the
+v27 database on real data — the app cannot render the catalogue without opening it, and
+Room throws on a failed migration.
+
+Still waiting for a provider failure: the error overlay and the bounded reconnection are
+tested in the JVM but have not been observed on the device.
+
+### L9 (2026-12-12) The timeshift state machine, and why the device check needs a hand
+
+**State machine.** `upstreamFailed: Boolean` could not tell a stream the provider closed
+from one it never opened, so server and player treated both the same. `LiveWindowMachine`
+now has Connecting, Live, Ended, Failed and Stopped: Ended/Failed are terminal (a late
+exception after a clean EOF cannot rewrite it), a stopped session ignores late callbacks,
+the server serves ENDLIST when the window is closed and the 302 to the provider only when
+the upstream failed. Five machine tests plus the server's two outcomes (ENDLIST, 302). 407
+core tests green.
+
+**Why P0 is still blocked.** The Shield reaches the provider over `eth0` (192.168.1.13),
+which is the same interface adb uses. `svc wifi disable` does not cut the provider (Wi-Fi
+is not the route), and bringing `eth0` down would cut adb with no way to bring it back.
+Forcing the refusal needs either the Ethernet cable out for a minute, or permission to
+open the account's remaining concurrent connections from the host to make the panel
+refuse the app — the first is a manual step, the second spends the user's credentials.

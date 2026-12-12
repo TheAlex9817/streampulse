@@ -21,14 +21,17 @@ class TimeshiftServerTest {
     private fun portOf(server: TimeshiftServer): String =
         server.playlistUrl().removePrefix("http://127.0.0.1:").substringBefore('/')
 
-    private fun getBytes(url: String): Pair<Int, Int> {
+    private fun getBytes(url: String, range: String? = null): Triple<Int, Int, String?> {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = 2_000
         connection.readTimeout = 2_000
+        if (range != null) connection.setRequestProperty("Range", range)
         return try {
             val code = connection.responseCode
-            val size = connection.inputStream?.use { it.readBytes().size } ?: 0
-            code to size
+            // A 4xx has no input stream; reading it throws instead of returning.
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val size = stream?.use { it.readBytes().size } ?: 0
+            Triple(code, size, connection.getHeaderField("Content-Range"))
         } finally {
             connection.disconnect()
         }
@@ -71,7 +74,7 @@ class TimeshiftServerTest {
             assertTrue(body.contains("#EXT-X-MEDIA-SEQUENCE:0"))
             assertTrue(body.contains("seg_2.ts"))
 
-            val (segmentCode, segmentSize) = getBytes("http://127.0.0.1:${portOf(server)}/seg_2.ts")
+            val (segmentCode, segmentSize, _) = getBytes("http://127.0.0.1:${portOf(server)}/seg_2.ts")
             assertEquals(200, segmentCode)
             assertEquals(16, segmentSize)
         } finally {
@@ -119,10 +122,60 @@ class TimeshiftServerTest {
 
             // The provider closed the stream: the window drains and stops at the
             // edge, instead of a live playlist that never grows.
-            server.upstreamFailed = true
+            server.window.onUpstreamClosed()
             val (code, body) = get(server.playlistUrl())
             assertEquals(200, code)
             assertTrue(body.contains("#EXT-X-ENDLIST"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `a range request resumes the segment instead of restarting it`() {
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
+        val store = MemorySegmentStore()
+        val server = TimeshiftServer(ring, store, "http://upstream/live.ts", firstSegmentWaitMs = 100)
+        server.start()
+        try {
+            repeat(3) { n ->
+                ring.add(segment(n.toLong()))
+                store.put("seg_$n.ts", ByteArray(16) { it.toByte() })
+            }
+            val url = "http://127.0.0.1:${portOf(server)}/seg_2.ts"
+
+            val (code, size, contentRange) = getBytes(url, range = "bytes=4-")
+            assertEquals(206, code)
+            assertEquals(12, size)
+            assertEquals("bytes 4-15/16", contentRange)
+
+            // Past the end: the player asked for bytes that are not there.
+            assertEquals(416, getBytes(url, range = "bytes=99-").first)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `a refused upstream hands the player the real address`() {
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
+        val server = TimeshiftServer(ring, MemorySegmentStore(), "http://upstream/live.ts", 100)
+        server.start()
+        try {
+            // Nothing was published and the call failed: the player must be sent
+            // to the provider itself, the one live connection the app may hold.
+            server.window.onUpstreamFailed()
+            val connection = java.net.URL(server.playlistUrl()).openConnection()
+                as java.net.HttpURLConnection
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 2_000
+            connection.readTimeout = 2_000
+            try {
+                assertEquals(302, connection.responseCode)
+                assertEquals("http://upstream/live.ts", connection.getHeaderField("Location"))
+            } finally {
+                connection.disconnect()
+            }
         } finally {
             server.stop()
         }

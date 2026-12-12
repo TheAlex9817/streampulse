@@ -7,6 +7,7 @@ import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.di.DownloadClient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.decodeToSequence
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -109,29 +110,20 @@ class XtreamClient @Inject constructor(
             StreamKind.SERIES -> "get_series"
         }
         val extra = if (categoryId != null) mapOf("category_id" to categoryId) else emptyMap()
-        val body = apiCall(endpoint, action, extra, downloadClient)
-        // An error object is not an empty catalogue: treating it as one would
-        // make the importer delete every stored stream of this kind.
-        val list = body as? JsonArray
-            ?: throw XtreamException("The server returned an unexpected stream list")
-        return list.mapNotNull { it as? JsonObject }.mapNotNull { obj ->
-            val id = obj.string("stream_id")
-                ?: obj.string("series_id")
-                ?: obj.string("vod_id")
-                ?: return@mapNotNull null
-            val name = obj.string("name") ?: return@mapNotNull null
-            XtreamStreamInfo(
-                id = id,
-                name = name,
-                kind = kind,
-                categoryId = obj.string("category_id"),
-                iconUrl = sanitizeImageUrl(obj.string("stream_icon") ?: obj.string("cover")),
-                epgChannelId = obj.string("epg_channel_id"),
-                channelNumber = obj.int("num"),
-                containerExtension = obj.string("container_extension"),
-                supportsArchive = obj.bool("tv_archive"),
-                archiveDays = obj.int("tv_archive_duration") ?: 0,
-            )
+        val url = XtreamUrls.apiUrl(endpoint, action, extra)
+        // The catalogue is tens of megabytes: stream the array and keep only the
+        // rows, instead of a String plus a JSON tree plus the list.
+        return try {
+            downloadClient.withBody(
+                url = url,
+                unreachable = "Could not reach ${endpoint.baseUrl}",
+                invalidAddress = "The server address is not valid: ${endpoint.baseUrl}",
+            ) { body -> decodeStreams(json, body, kind).toList() }
+        } catch (e: kotlinx.serialization.SerializationException) {
+            // An error object instead of an array is not an empty catalogue:
+            // treating it as one would make the importer delete every stored
+            // stream of this kind.
+            throw XtreamException("The server returned an unexpected stream list", e)
         }
     }
 
@@ -335,4 +327,62 @@ internal object XtreamTimes {
             ).atZone(zone).toInstant().toEpochMilli()
         }.getOrNull()
     }
+}
+
+/**
+ * Reads a catalogue array element by element.
+ *
+ * [kotlinx.serialization.json.Json.decodeToSequence] decodes a top-level JSON
+ * array from the stream, so the body is never held whole; each element is still
+ * a [JsonObject] read through the same defensive accessors as the rest of the
+ * client, because panels disagree about types.
+ */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+internal fun decodeStreams(
+    json: kotlinx.serialization.json.Json,
+    input: java.io.InputStream,
+    kind: StreamKind,
+): Sequence<XtreamStreamInfo> {
+    // The streaming decoder is lenient enough to read a lone object as one
+    // element, which would turn an error answer into an empty catalogue and make
+    // the importer delete every stored stream. The first significant byte says
+    // whether this is a list at all, and it is pushed back for the decoder.
+    val pushback = java.io.PushbackInputStream(input, 4)
+    var first = pushback.read()
+    // A byte-order mark some panels prepend.
+    if (first == 0xEF) {
+        val next = pushback.read()
+        val third = pushback.read()
+        if (next == 0xBB && third == 0xBF) first = pushback.read()
+    }
+    while (first == ' '.code || first == '\n'.code || first == '\r'.code || first == '\t'.code) {
+        first = pushback.read()
+    }
+    if (first == -1) throw kotlinx.serialization.SerializationException("The stream list is empty")
+    pushback.unread(first)
+    if (first != '['.code) {
+        throw kotlinx.serialization.SerializationException("A stream list must be a JSON array")
+    }
+    return json.decodeToSequence<JsonObject>(pushback).mapNotNull { obj -> obj.toStreamInfo(kind) }
+}
+
+/** One catalogue row, or null when the panel did not send an id and a name. */
+internal fun JsonObject.toStreamInfo(kind: StreamKind): XtreamStreamInfo? {
+    val id = string("stream_id")
+        ?: string("series_id")
+        ?: string("vod_id")
+        ?: return null
+    val name = string("name") ?: return null
+    return XtreamStreamInfo(
+        id = id,
+        name = name,
+        kind = kind,
+        categoryId = string("category_id"),
+        iconUrl = sanitizeImageUrl(string("stream_icon") ?: string("cover")),
+        epgChannelId = string("epg_channel_id"),
+        channelNumber = int("num"),
+        containerExtension = string("container_extension"),
+        supportsArchive = bool("tv_archive"),
+        archiveDays = int("tv_archive_duration") ?: 0,
+    )
 }
