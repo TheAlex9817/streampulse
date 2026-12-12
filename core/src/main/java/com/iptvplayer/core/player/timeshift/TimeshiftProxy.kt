@@ -30,13 +30,15 @@ class TimeshiftProxy(
     private val storage: TimeshiftStorage,
     private val budgetBytes: Long,
     private val directory: File,
-    private val segmentBytes: Long = DEFAULT_SEGMENT_BYTES,
+    segmentBytes: Long = DEFAULT_SEGMENT_BYTES,
 ) {
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private var call: okhttp3.Call? = null
     private val sequence = AtomicLong(0)
-    private val ring = TimeshiftRing(budgetBytes, segmentSeconds = segmentBytes / 512_000.0)
+    // A cut on a packet boundary: see alignedSegmentBytes.
+    private val segmentSize: Long = alignedSegmentBytes(segmentBytes)
+    private val ring = TimeshiftRing(budgetBytes, segmentSeconds = segmentSize / 512_000.0)
     private val store: SegmentStore =
         if (storage == TimeshiftStorage.Ram) MemorySegmentStore() else DiskSegmentStore(directory)
     private var server: TimeshiftServer? = null
@@ -83,7 +85,7 @@ class TimeshiftProxy(
                     }
                     body.byteStream().use { input ->
                         val buffer = ByteArray(64 * 1024)
-                        val cutter = SegmentCutter(segmentBytes.toInt())
+                        val cutter = SegmentCutter(segmentSize.toInt())
                         while (isActive) {
                             val read = input.read(buffer)
                             if (read < 0) break
@@ -157,6 +159,9 @@ class TimeshiftProxy(
     }
 
     companion object {
+        /** A transport-stream packet. Cuts that ignore it start mid-header. */
+        const val TS_PACKET_BYTES = 188L
+
         /**
          * About one second of a 4 Mbps channel.
          *
@@ -166,4 +171,17 @@ class TimeshiftProxy(
          */
         const val DEFAULT_SEGMENT_BYTES = 524_288L
     }
+}
+
+/**
+ * Rounds a segment size down to a whole number of transport-stream packets.
+ *
+ * 524,288 is not a multiple of 188: every segment began and ended mid-packet,
+ * and nothing guaranteed a PAT/PMT at offset 0 for the player to resynchronise
+ * on. A packet boundary costs a few hundred bytes and makes each segment a
+ * valid stream on its own.
+ */
+internal fun alignedSegmentBytes(requested: Long): Long {
+    val packets = (requested / TimeshiftProxy.TS_PACKET_BYTES).coerceAtLeast(1L)
+    return packets * TimeshiftProxy.TS_PACKET_BYTES
 }
