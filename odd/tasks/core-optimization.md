@@ -266,3 +266,26 @@ is not the route), and bringing `eth0` down would cut adb with no way to bring i
 Forcing the refusal needs either the Ethernet cable out for a minute, or permission to
 open the account's remaining concurrent connections from the host to make the panel
 refuse the app — the first is a manual step, the second spends the user's credentials.
+
+### L10 (2026-12-12) P0 observed on the Shield
+
+Forcing a provider failure without touching the cable: the box reaches the provider over
+`eth0`, the same interface adb uses, so Wi-Fi off would not cut it and `eth0` down would
+cut adb too. Instead, `settings put global http_proxy 127.0.0.1:1` — OkHttp's default
+proxy selector honours it, the loopback window stops growing, and the setting is one
+command away from being cleared.
+
+Observed, in order:
+
+1. Picture froze with the buffering spinner while the loopback playlist stopped growing.
+2. `ExoPlaybackException: Source error` at 12:38:50, 12:39:03, 12:39:06, 12:39:11,
+   12:39:18, 12:39:29, 12:39:43, 12:39:56 — the backoff ladder, bounded, not a loop.
+3. The overlay: **"Playback failed — The stream could not be reached. Check the connection
+   or the provider."** with Retry / Try another source / Back.
+4. `settings put global http_proxy :0`, Retry, and the channel came back: new decoder line
+   in the log and a live frame (95:17, RAC 1-2 DEP).
+
+The proxy setting is cleared (`:0`). P0's two items are now seen on the device: the error
+overlay and the bounded reconnection. The buffering watchdog path (20 s stuck → reconnect)
+was not the one that fired here: the failure arrived as a source error, which the reconnect
+policy owns; both end in the same overlay.
