@@ -131,6 +131,15 @@ class RemoteControlManager @Inject constructor(
         apply(enabled, pin)
     }
 
+    /**
+     * Replaces the PIN. Shown to a guest once, it stops being a secret: this is
+     * the only way to revoke it without turning the feature off. The settings
+     * collector restarts the server with the new value.
+     */
+    suspend fun regeneratePin() {
+        settings.setRemoteControlPin("%04d".format(Random.nextInt(10_000)))
+    }
+
     private fun apply(enabled: Boolean, pin: String) {
         if (!enabled || pin.length != PIN_LENGTH) {
             stopLink()

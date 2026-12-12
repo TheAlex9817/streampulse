@@ -98,6 +98,7 @@ import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.ThemeMode
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.WindowWidth
+import com.iptvplayer.core.ui.components.PillButton
 import com.iptvplayer.core.ui.components.appChipColors
 import com.iptvplayer.core.ui.PinInputField
 import com.iptvplayer.core.ui.noMask
@@ -731,6 +732,10 @@ fun SettingsScreen(
                     text = stringResource(R.string.settings_remote_pin, remoteStatus.pin),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.primary,
+                )
+                PillButton(
+                    label = stringResource(R.string.settings_remote_new_pin),
+                    onClick = viewModel::regenerateRemotePin,
                 )
                 val url = remoteStatus.url
                 if (url == null) {

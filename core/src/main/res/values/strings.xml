@@ -514,6 +514,7 @@
     <string name="settings_remote_enable">Control from other devices</string>
     <string name="settings_remote_enable_summary">Other devices on this network can start channels and pause or skip on this one.</string>
     <string name="settings_remote_unavailable">On, but this device is not on a network. Connect it to the same Wi-Fi or cable as the controller.</string>
+    <string name="settings_remote_new_pin">New PIN</string>
     <string name="settings_remote_pin">PIN %1$s — enter it on the controller once.</string>
     <string name="remote_title">Remote</string>
     <string name="remote_devices">Devices</string>
