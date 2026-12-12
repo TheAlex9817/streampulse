@@ -42,6 +42,7 @@ fun RemoteScreen(viewModel: RemoteViewModel = hiltViewModel()) {
     val connected by viewModel.connected.collectAsStateWithLifecycle()
     val remoteState by viewModel.remoteState.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val refused by viewModel.refused.collectAsStateWithLifecycle()
     val nowPlaying by viewModel.nowPlaying.collectAsStateWithLifecycle()
 
     Column(
@@ -136,6 +137,13 @@ fun RemoteScreen(viewModel: RemoteViewModel = hiltViewModel()) {
                 PillButton(
                     label = stringResource(R.string.remote_disconnect),
                     onClick = viewModel::disconnect,
+                )
+            }
+            if (refused) {
+                Text(
+                    text = stringResource(R.string.remote_refused),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
                 )
             }
             if (error) {

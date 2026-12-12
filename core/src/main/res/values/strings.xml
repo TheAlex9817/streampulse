@@ -529,6 +529,7 @@
     <string name="remote_next">Next</string>
     <string name="remote_previous">Previous</string>
     <string name="remote_stop">Stop</string>
+    <string name="remote_refused">The other device does not have that channel.</string>
     <string name="remote_wrong_pin">Wrong PIN, or the device does not answer.</string>
     <string name="remote_connected">Connected to %1$s</string>
 </resources>
