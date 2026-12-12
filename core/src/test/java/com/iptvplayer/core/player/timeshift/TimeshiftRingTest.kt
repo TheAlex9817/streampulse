@@ -51,6 +51,16 @@ class TimeshiftRingTest {
     }
 
     @Test
+    fun `the target duration follows the real chunks`() {
+        // A channel that delivers a chunk every five seconds must declare five,
+        // not the two the segment size suggested.
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 2.0)
+        ring.add(segment(0, seconds = 5.0))
+        ring.add(segment(1, seconds = 5.0))
+        assertTrue(ring.playlist().contains("#EXT-X-TARGETDURATION:5"))
+    }
+
+    @Test
     fun `the same sequence never lands twice`() {
         val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 2.0)
         ring.add(segment(7))

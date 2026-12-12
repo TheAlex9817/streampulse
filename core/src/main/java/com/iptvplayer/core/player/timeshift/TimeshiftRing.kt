@@ -22,22 +22,28 @@ class TimeshiftRing(
     private val budgetBytes: Long,
     private val segmentSeconds: Double,
 ) {
+    // Mutated by the thread that copies the stream and read by every loopback
+    // request, so every access goes through the same lock. Without it the
+    // playlist render throws ConcurrentModificationException while a segment
+    // is being appended, which kills the process.
     private val segments = ArrayDeque<TimeshiftSegment>()
 
-    val size: Int get() = segments.size
+    val size: Int get() = synchronized(segments) { segments.size }
 
-    val totalBytes: Long get() = segments.sumOf { it.bytes }
+    val totalBytes: Long get() = synchronized(segments) { segments.sumOf { it.bytes } }
 
     /** Seconds of live that can be rewound right now. */
-    val windowSeconds: Double get() = segments.sumOf { it.seconds }
+    val windowSeconds: Double get() = synchronized(segments) { segments.sumOf { it.seconds } }
 
     /** True once there is enough for a player to open the playlist. */
-    val ready: Boolean get() = segments.size >= MIN_SEGMENTS
+    val ready: Boolean get() = synchronized(segments) { segments.size >= MIN_SEGMENTS }
 
     fun add(segment: TimeshiftSegment) {
-        if (segments.any { it.sequence == segment.sequence }) return
-        segments.addLast(segment)
-        evict()
+        synchronized(segments) {
+            if (segments.any { it.sequence == segment.sequence }) return
+            segments.addLast(segment)
+            evictLocked()
+        }
     }
 
     /**
@@ -48,22 +54,30 @@ class TimeshiftRing(
      * make the window flicker to nothing.
      */
     fun evict() {
-        while (totalBytes > budgetBytes && segments.size > 2) {
+        synchronized(segments) { evictLocked() }
+    }
+
+    private fun evictLocked() {
+        while (segments.sumOf { it.bytes } > budgetBytes && segments.size > 2) {
             segments.removeFirst()
         }
     }
 
-    fun oldest(): TimeshiftSegment? = segments.firstOrNull()
+    fun oldest(): TimeshiftSegment? = synchronized(segments) { segments.firstOrNull() }
 
-    fun all(): List<TimeshiftSegment> = segments.toList()
+    fun all(): List<TimeshiftSegment> = synchronized(segments) { segments.toList() }
 
     /** The HLS playlist a player reads, as a live window without an end list. */
-    fun playlist(): String {
+    fun playlist(): String = synchronized(segments) {
         val first = segments.first()
         return buildString {
             appendLine("#EXTM3U")
             appendLine("#EXT-X-VERSION:3")
-            appendLine("#EXT-X-TARGETDURATION:${ceil(segmentSeconds).toInt()}")
+            // The longest chunk really published, not a fixed guess: on a channel
+            // of another bitrate a fixed value makes the window lie about its
+            // length and the scrub bar drift.
+            val target = segments.maxOf { it.seconds }.coerceAtLeast(segmentSeconds)
+            appendLine("#EXT-X-TARGETDURATION:${ceil(target).toInt()}")
             appendLine("#EXT-X-MEDIA-SEQUENCE:${first.sequence}")
             segments.forEach { segment ->
                 appendLine("#EXTINF:${"%.3f".format(java.util.Locale.US, segment.seconds)},")

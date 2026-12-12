@@ -1,10 +1,13 @@
 package com.iptvplayer
 
+import com.iptvplayer.core.common.bestEffort
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
-import coil.ImageLoader
-import coil.ImageLoaderFactory
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.request.crossfade
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import okhttp3.OkHttpClient
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.remote.CertificatePolicy
@@ -24,7 +27,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltAndroidApp
-class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactory {
+class IptvApplication : Application(), Configuration.Provider, SingletonImageLoader.Factory {
 
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
@@ -112,7 +115,7 @@ class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactor
         appScope.launch { recordingSchedule.reschedulePending() }
 
         // The TV home row follows the channels the user pinned.
-        appScope.launch { runCatching { tvHomePublisher.publish() } }
+        appScope.launch { bestEffort { tvHomePublisher.publish() } }
 
         // Background refreshes follow the settings, wherever they are changed.
         appScope.launch {
@@ -142,14 +145,14 @@ class IptvApplication : Application(), Configuration.Provider, ImageLoaderFactor
      * handshake with the provider instead of two, which is what the first
      * screen of logos pays for.
      */
-    override fun newImageLoader(): ImageLoader =
-        ImageLoader.Builder(this)
-            .okHttpClient { httpClient }
+    override fun newImageLoader(context: android.content.Context): ImageLoader =
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { httpClient })) }
             .crossfade(true)
             .apply {
                 // Image failures are silent by design; the debug logger is the
                 // only way to see the status code behind a missing logo.
-                if (isDebuggable()) logger(coil.util.DebugLogger())
+                if (isDebuggable()) logger(coil3.util.DebugLogger())
             }
             .build()
 

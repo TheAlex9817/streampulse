@@ -1,5 +1,6 @@
 package com.iptvplayer.feature.player
 
+import com.iptvplayer.core.common.bestEffort
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -83,7 +84,7 @@ class PlayerViewModel @Inject constructor(
     private val streamSources: com.iptvplayer.core.data.repo.StreamSourceRepository,
     private val streamStats: com.iptvplayer.core.data.repo.StreamStatsRepository,
     private val accountRefresher: com.iptvplayer.core.account.AccountRefresher,
-    @ApplicationContext private val context: android.content.Context,
+    @param:ApplicationContext private val context: android.content.Context,
 ) : ViewModel() {
 
     private val streamRoute: PlayerRoute? = runCatching { savedStateHandle.toRoute<PlayerRoute>() }
@@ -126,7 +127,7 @@ class PlayerViewModel @Inject constructor(
     fun addSubtitle(uri: android.net.Uri) {
         // The picker grants a persistable read permission: keep it so the
         // subtitle still works after a restart.
-        runCatching {
+        bestEffort {
             context.contentResolver.takePersistableUriPermission(
                 uri,
                 android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,

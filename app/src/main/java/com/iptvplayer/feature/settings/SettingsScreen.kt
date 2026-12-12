@@ -1,15 +1,19 @@
 package com.iptvplayer.feature.settings
 
+import com.iptvplayer.core.common.bestEffort
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -76,13 +81,11 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iptvplayer.BuildConfig
@@ -96,6 +99,9 @@ import com.iptvplayer.core.data.prefs.ThemeMode
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.WindowWidth
 import com.iptvplayer.core.ui.components.appChipColors
+import com.iptvplayer.core.ui.PinInputField
+import com.iptvplayer.core.ui.noMask
+import com.iptvplayer.core.ui.passwordMask
 import com.iptvplayer.core.ui.QrImage
 import com.iptvplayer.core.ui.modifier.readableWidth
 import com.iptvplayer.core.ui.modifier.focusHighlight
@@ -106,8 +112,8 @@ import com.iptvplayer.core.ui.theme.AppSpacing
 
 @Composable
 fun SettingsScreen(
-    onOpenProfiles: () -> Unit = {},
     modifier: Modifier = Modifier,
+    onOpenProfiles: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -138,15 +144,10 @@ fun SettingsScreen(
                 modifier = Modifier.padding(top = 6.dp),
             )
             var lockedPin by remember { mutableStateOf("") }
-            OutlinedTextField(
+            PinInputField(
                 value = lockedPin,
-                onValueChange = { value ->
-                    if (value.length <= 8 && value.all { it.isDigit() }) lockedPin = value
-                },
-                singleLine = true,
+                onValueChange = { lockedPin = it },
                 isError = settingsPinWrong,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 modifier = Modifier.padding(top = 16.dp),
             )
             if (settingsPinWrong) {
@@ -173,7 +174,7 @@ fun SettingsScreen(
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
-                runCatching {
+                bestEffort {
                     val json = viewModel.exportBackupEncrypted()
                     context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
                 }
@@ -183,7 +184,7 @@ fun SettingsScreen(
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                runCatching {
+                bestEffort {
                     val json = context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return@launch
                     viewModel.importBackupMaybeEncrypted(json)
                 }
@@ -214,7 +215,7 @@ fun SettingsScreen(
     // themselves while they lay out, so the list stays correct when one of them
     // expands or a device-only section appears.
     val sectionOffsets = remember { mutableStateMapOf<String, Int>() }
-    val sectionTitles = remember {
+    val sectionTitles =
         listOf(
             R.string.settings_profiles,
             R.string.settings_parental_pin,
@@ -230,8 +231,7 @@ fun SettingsScreen(
             R.string.settings_vpn,
             R.string.settings_maintenance,
             R.string.settings_about,
-        ).map { context.getString(it) }
-    }
+        ).map { stringResource(it) }
 
     CompositionLocalProvider(LocalSectionOffsets provides sectionOffsets) {
         Row(modifier = modifier.fillMaxSize()) {
@@ -272,7 +272,7 @@ fun SettingsScreen(
                 onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) pin = it },
                 label = stringResource(R.string.settings_parental_pin_value),
                 modifier = Modifier.fillMaxWidth(),
-                visualTransformation = PasswordVisualTransformation(),
+                secure = true,
             )
             TextButton(onClick = {
                 when (val action = pinSaveAction(pin)) {
@@ -631,7 +631,8 @@ fun SettingsScreen(
             )
         }
 
-        SettingsSection(stringResource(R.string.settings_reminders)) {
+        val remindersHeaderFocus = remember { FocusRequester() }
+        SettingsSection(stringResource(R.string.settings_reminders), remindersHeaderFocus) {
             // Reminder notifications need the POST_NOTIFICATIONS runtime grant
             // from API 33 up; ask once per screen visit, when the user reaches
             // the reminders section, not on the app's first frame.
@@ -646,11 +647,26 @@ fun SettingsScreen(
                 }
             }
             val reminders by viewModel.reminders.collectAsStateWithLifecycle()
+            // Cancelling the last reminder removes the focused button; without
+            // this the D-pad jumped out of Settings to the shell.
+            var hadReminders by remember { mutableStateOf(false) }
+            LaunchedEffect(reminders) {
+                if (reminders.isNotEmpty()) {
+                    hadReminders = true
+                } else if (hadReminders) {
+                    hadReminders = false
+                    bestEffort { remindersHeaderFocus.requestFocus() }
+                }
+            }
             if (reminders.isEmpty()) {
                 Text(
                     text = stringResource(R.string.settings_reminders_empty),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    // Focusable on purpose: cancelling the last reminder removes
+                    // the focused button, and without a target here the D-pad
+                    // jumps back to the shell.
+                    modifier = Modifier.focusable(),
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -668,7 +684,7 @@ fun SettingsScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = TimeFormat.dayLabel(reminder.startUtc, context.resources) + " · " +
+                                    text = TimeFormat.dayLabel(reminder.startUtc) + " · " +
                                         TimeFormat.time(reminder.startUtc),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -702,8 +718,18 @@ fun SettingsScreen(
             )
         }
 
-        SettingsSection(stringResource(R.string.settings_recordings)) {
+        val recordingsHeaderFocus = remember { FocusRequester() }
+        SettingsSection(stringResource(R.string.settings_recordings), recordingsHeaderFocus) {
             val scheduled by viewModel.scheduledRecordings.collectAsStateWithLifecycle()
+            var hadScheduled by remember { mutableStateOf(false) }
+            LaunchedEffect(scheduled) {
+                if (scheduled.isNotEmpty()) {
+                    hadScheduled = true
+                } else if (hadScheduled) {
+                    hadScheduled = false
+                    bestEffort { recordingsHeaderFocus.requestFocus() }
+                }
+            }
             if (scheduled.isNotEmpty()) {
                 Text(
                     text = stringResource(R.string.settings_scheduled_recordings),
@@ -731,13 +757,21 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            if (
-                                item.status == RecordingStatus.PENDING ||
-                                item.status == RecordingStatus.RECORDING
-                            ) {
-                                TextButton(onClick = { viewModel.cancelScheduledRecording(item.id) }) {
-                                    Text(stringResource(R.string.recording_cancel))
-                                }
+                            // A missed or interrupted window used to sit there for
+                            // ever: only a pending one could be cancelled. Every
+                            // row can be removed now, with the verb that fits.
+                            TextButton(onClick = { viewModel.cancelScheduledRecording(item.id) }) {
+                                Text(
+                                    stringResource(
+                                        if (item.status == RecordingStatus.PENDING ||
+                                            item.status == RecordingStatus.RECORDING
+                                        ) {
+                                            R.string.recording_cancel
+                                        } else {
+                                            R.string.action_delete
+                                        },
+                                    ),
+                                )
                             }
                         }
                     }
@@ -745,7 +779,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
             }
             val recordings by viewModel.recordings.collectAsStateWithLifecycle()
-            if (recordings.isEmpty()) {
+            if (recordings.isEmpty() && scheduled.isEmpty()) {
                 Text(
                     text = stringResource(R.string.settings_recordings_empty),
                     style = MaterialTheme.typography.bodyMedium,
@@ -834,7 +868,7 @@ fun SettingsScreen(
                 onValueChange = viewModel::setBackupPassword,
                 label = stringResource(R.string.settings_backup_password),
                 modifier = Modifier.fillMaxWidth(),
-                visualTransformation = PasswordVisualTransformation(),
+                secure = true,
             )
             backupError?.let { message ->
                 Text(
@@ -999,7 +1033,7 @@ private fun SettingTextField(
     label: String,
     modifier: Modifier = Modifier,
     supportingText: String? = null,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
+    secure: Boolean = false,
 ) {
     // A television should not pop the keyboard just because the D-pad landed
     // on a field: the viewer confirms first (OK). Phones keep the normal flow.
@@ -1007,18 +1041,14 @@ private fun SettingTextField(
     var editing by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(editing) { if (editing) keyboard?.show() else keyboard?.hide() }
-    OutlinedTextField(
+    SettingFieldBody(
         value = value,
         onValueChange = onValueChange,
-        singleLine = true,
-        readOnly = isTv && !editing,
-        textStyle = MaterialTheme.typography.bodyLarge,
-        visualTransformation = visualTransformation,
-        label = { Text(text = label, style = MaterialTheme.typography.bodyMedium) },
-        supportingText = supportingText?.let { text ->
-            { Text(text = text, style = MaterialTheme.typography.bodySmall) }
-        },
-        // A supporting line rides below the input, so it reserves one more row.
+        label = label,
+        secure = secure,
+        supportingText = supportingText,
+        isTv = isTv,
+        editing = editing,
         modifier = modifier
             .height(if (supportingText == null) 64.dp else 88.dp)
             .onFocusChanged { state ->
@@ -1041,6 +1071,33 @@ private fun SettingTextField(
                     }
                 },
             ),
+    )
+}
+
+@Composable
+private fun SettingFieldBody(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    secure: Boolean,
+    supportingText: String?,
+    isTv: Boolean,
+    editing: Boolean,
+    modifier: Modifier,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        readOnly = isTv && !editing,
+        textStyle = MaterialTheme.typography.bodyLarge,
+        visualTransformation = if (secure) passwordMask() else noMask(),
+        label = { Text(text = label, style = MaterialTheme.typography.bodyMedium) },
+        supportingText = supportingText?.let { text ->
+            { Text(text = text, style = MaterialTheme.typography.bodySmall) }
+        },
+        // A supporting line rides below the input, so it reserves one more row.
+        modifier = modifier,
     )
 }
 
@@ -1094,6 +1151,7 @@ private fun SettingsRail(titles: List<String>, onPick: (String) -> Unit) {
 @Composable
 private fun SettingsSection(
     title: String,
+    headerFocus: FocusRequester? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Each section is one card of the design: a header the D-pad can open and
@@ -1298,12 +1356,14 @@ private fun SliderRow(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        val sliderState = remember {
+            SliderState(value = value, steps = 18, trackRange = 0.5f..10f)
+        }
+        sliderState.value = value
         Slider(
-            value = value,
+            state = sliderState,
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,
-            valueRange = 0.5f..10f,
-            steps = 18,
             modifier = Modifier.fillMaxWidth(),
         )
     }

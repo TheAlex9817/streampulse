@@ -1,5 +1,8 @@
+@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+
 package com.iptvplayer.feature.player
 
+import com.iptvplayer.core.common.bestEffort
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -69,6 +72,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -82,6 +86,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
@@ -101,6 +106,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.graphics.toColorInt
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -120,7 +126,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -184,7 +190,7 @@ fun PlayerScreen(
         // translucent (#0), which enableEdgeToEdge() produces. Paint an
         // opaque background while the player is on screen so its dialogs
         // can be constructed.
-        activity?.window?.decorView?.setBackgroundColor(android.graphics.Color.parseColor("#FF0A0D12"))
+        activity?.window?.decorView?.setBackgroundColor("#FF0A0D12".toColorInt())
         if (!isTv) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
@@ -197,7 +203,7 @@ fun PlayerScreen(
             controller?.show(WindowInsetsCompat.Type.systemBars())
             // Restore the translucent window background for the rest of the app.
             if (previousBackground != null) {
-                activity?.window?.decorView?.background = previousBackground
+                activity.window.decorView.background = previousBackground
             }
         }
     }
@@ -233,7 +239,7 @@ fun PlayerScreen(
     val latestBuffered by rememberUpdatedState(bufferedPosition)
     var seekPreview by remember { mutableStateOf<Long?>(null) }
     var volumePreview by remember { mutableStateOf<Float?>(null) }
-    var volume by remember { mutableStateOf(1f) }
+    var volume by remember { mutableFloatStateOf(1f) }
     val floating by viewModel.floating.collectAsStateWithLifecycle()
     val pickerQuery by viewModel.pickerQuery.collectAsStateWithLifecycle()
     val pickerResults by viewModel.pickerResults.collectAsStateWithLifecycle()
@@ -337,7 +343,7 @@ fun PlayerScreen(
     LaunchedEffect(controlsVisible) {
         if (!controlsVisible) {
             focusManager.clearFocus(force = true)
-            runCatching { playerFocus.requestFocus() }
+            bestEffort { playerFocus.requestFocus() }
         }
     }
 
@@ -346,14 +352,14 @@ fun PlayerScreen(
     LaunchedEffect(channelListOpen) {
         if (!channelListOpen && controlsVisible) {
             withFrameNanos { }
-            runCatching { mainControlFocus.requestFocus() }
+            bestEffort { mainControlFocus.requestFocus() }
         }
     }
 
     // The safe way to match the refresh rate (what Kodi does on start/stop):
     // pause video, change the mode, wait for the system to confirm it, resume.
     // Opt-in, because it blanks the screen for a moment on some TVs.
-    var requestedMode by remember { mutableStateOf(0) }
+    var requestedMode by remember { mutableIntStateOf(0) }
     LaunchedEffect(playback.info.frameRate, forceDisplayMode) {
         if (!forceDisplayMode) return@LaunchedEffect
         val fps = playback.info.frameRate
@@ -827,7 +833,7 @@ private fun PlayerOverlay(
     // Starting on "back" would make a stray OK leave the player.
     LaunchedEffect(mainControlFocus) {
         withFrameNanos { }
-        runCatching { mainControlFocus.requestFocus() }
+        bestEffort { mainControlFocus.requestFocus() }
     }
 
     // Send to TV: one button, one dialog, both Chromecast and DLNA.
@@ -858,9 +864,7 @@ private fun PlayerOverlay(
                 router: androidx.mediarouter.media.MediaRouter,
                 route: androidx.mediarouter.media.MediaRouter.RouteInfo,
             ) {
-                if (route.matchesSelector(selector) && !route.isDefault && !route.isDefaultOrBluetooth() &&
-                    route.name != "HDMI" && !route.name.contains("Built-in", ignoreCase = true)
-                ) {
+                if (route.isUsableCastRoute(selector)) {
                     castRoutes.add(route)
                 }
             }
@@ -1076,7 +1080,7 @@ private fun PlayerOverlay(
                 position = position,
                 buffered = bufferedPosition,
                 channelLine = listOfNotNull(
-                    stream?.let { channel ->
+                    stream.let { channel ->
                         channel.channelNumber?.let {
                             stringResource(R.string.player_channel_number, it)
                         }
@@ -1179,7 +1183,8 @@ private fun PlayerOverlay(
                                 tvOpen = false
                                 val url = stream?.streamUrl
                                 if (url.isNullOrBlank()) return@TextButton
-                                val title = stream?.name ?: "IPTV"
+                                // Non-null: the guard above only passes when the stream exists.
+                                val title = stream.name
                                 scope.launch {
                                     val controller = DlnaController(okhttp3.OkHttpClient())
                                     val ok = controller.setUri(dev, url, title)
@@ -1239,6 +1244,17 @@ private fun PlayerOverlay(
         }
     }
 }
+
+/**
+ * A route worth offering as a cast target: it matches the Cast selector, is not
+ * the default or the Bluetooth route, and is not the television's own HDMI input.
+ */
+@androidx.annotation.VisibleForTesting
+@android.annotation.SuppressLint("RestrictedApi")
+private fun androidx.mediarouter.media.MediaRouter.RouteInfo.isUsableCastRoute(
+    selector: androidx.mediarouter.media.MediaRouteSelector,
+): Boolean = matchesSelector(selector) && !isDefault && !isDefaultOrBluetooth() &&
+    name != "HDMI" && !name.contains("Built-in", ignoreCase = true)
 
 /** "S2 E5" for a normal season, "E5" for specials. */
 @Composable
@@ -1315,21 +1331,17 @@ private fun ProgrammePanel(
                 } else if (channelLine != null) {
                     MonoLabel(text = channelLine, color = MaterialTheme.colorScheme.primary)
                 }
-                Spacer(Modifier.weight(1f))
-                next?.let { upcoming ->
-                    // A guaranteed gap and a cap on the width: the two mono
-                    // labels used to meet and read "...2h 7mNext 23:00".
-                    MonoLabel(
-                        text = stringResource(
-                            R.string.player_next_programme,
-                            TimeFormat.time(upcoming.startUtc),
-                            upcoming.title,
-                        ),
-                        modifier = Modifier
-                            .padding(start = AppSpacing.Lg)
-                            .weight(0.5f, fill = false),
-                    )
-                }
+            }
+            // Its own line: sharing the row with the times left "Next …" on a
+            // 960 dp television, which says nothing at all.
+            next?.let { upcoming ->
+                MonoLabel(
+                    text = stringResource(
+                        R.string.player_next_programme,
+                        TimeFormat.time(upcoming.startUtc),
+                        upcoming.title,
+                    ),
+                )
             }
             if (now != null) {
                 LinearProgressIndicator(
@@ -1378,8 +1390,8 @@ private fun PlayerControls(
     onHardwareDecoding: (Boolean) -> Unit,
     videoSharpening: Boolean,
     onVideoSharpening: (Boolean) -> Unit,
-    compact: Boolean = false,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     var tracksOpen by remember { mutableStateOf(false) }
     var optionsOpen by remember { mutableStateOf(false) }
@@ -1894,7 +1906,7 @@ private fun PlayerErrorOverlay(
     val retryFocus = remember { FocusRequester() }
     LaunchedEffect(offline) {
         withFrameNanos { }
-        runCatching { retryFocus.requestFocus() }
+        bestEffort { retryFocus.requestFocus() }
     }
 
     Box(
@@ -2009,7 +2021,7 @@ private fun ChannelOverlay(
         withFrameNanos { }
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.index == currentIndex } }
             .first { it }
-        runCatching { currentItem.requestFocus() }
+        bestEffort { currentItem.requestFocus() }
     }
 
     Box(
@@ -2079,8 +2091,8 @@ private fun PickerRow(
     entry: PickerEntry,
     highlighted: Boolean,
     onClick: () -> Unit,
-    focusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
 ) {
     val shape = RoundedCornerShape(12.dp)
     Row(
@@ -2289,15 +2301,19 @@ private fun TimeshiftBar(
     // otherwise fight it and snap it back every 500 ms, and seeking on every
     // drag pixel hammers the player. The seek happens once, on release.
     var draggedValue by remember { mutableStateOf<Float?>(null) }
+    // The state-based slider works in 0..1 and the label keeps the real time.
+    val sliderState = remember { SliderState(value = 0f, steps = 0, trackRange = 0f..1f) }
+    sliderState.value =
+        ((draggedValue ?: position.coerceIn(0L, bufferedPosition).toFloat()) / max)
+            .coerceIn(0f, 1f)
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         Slider(
-            value = draggedValue ?: position.coerceIn(0L, bufferedPosition).toFloat(),
-            onValueChange = { draggedValue = it },
+            state = sliderState,
+            onValueChange = { fraction -> draggedValue = fraction * max },
             onValueChangeFinished = {
                 draggedValue?.let { onSeek(it.toLong()) }
                 draggedValue = null
             },
-            valueRange = 0f..max,
             // The design's scrub bar: emerald for what has played, a tonal track
             // for what is buffered.
             colors = SliderDefaults.colors(

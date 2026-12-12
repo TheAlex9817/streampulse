@@ -1,5 +1,6 @@
 package com.iptvplayer.core.work
 
+import com.iptvplayer.core.common.bestEffort
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -8,6 +9,8 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -85,10 +88,22 @@ class ReminderWorker @AssistedInject constructor(
         if (reminder.streamId > 0L) {
             builder.addAction(R.drawable.ic_notification, context.getString(R.string.reminder_watch), pending)
         }
-        NotificationManagerCompat.from(context).notify(reminder.id.toInt(), builder.build())
+        // From API 33 the notification is silently dropped unless the runtime
+        // grant is there; asking the system first is what lint wants and what
+        // keeps the worker from throwing into WorkManager.
+        val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            bestEffort {
+                NotificationManagerCompat.from(context).notify(reminder.id.toInt(), builder.build())
+            }
+        }
     }
 
-    private fun playUri(streamId: Long) = android.net.Uri.parse("iptvplayer://play/$streamId")
+    private fun playUri(streamId: Long) = "iptvplayer://play/$streamId".toUri()
 
     companion object {
         const val CHANNEL_ID = "reminders"
@@ -103,7 +118,7 @@ class ReminderWorker @AssistedInject constructor(
         }
 
         fun createChannel(context: Context) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            run {
                 val channel = NotificationChannel(
                     CHANNEL_ID,
                     context.getString(R.string.reminder_channel_name),

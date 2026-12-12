@@ -68,7 +68,7 @@ class TmdbClient @Inject constructor(
         runCatching {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
-                val root = json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
+                val root = json.parseToJsonElement(response.body.string()).jsonObject
                 val results = root["results"]?.jsonArray ?: return@use null
                 val candidates = results.mapNotNull { element ->
                     val obj = element as? JsonObject ?: return@mapNotNull null

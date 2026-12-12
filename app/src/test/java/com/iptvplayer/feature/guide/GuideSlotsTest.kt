@@ -63,7 +63,7 @@ class GuideSlotsTest {
 
         val slots = guideSlots(listOf(a, b), windowStart = 0L, windowEnd = 5 * hour)
 
-        slots.zipWithNext { left, right -> assertTrue(left.endUtc <= right.startUtc) }
+        slots.zipWithNext().forEach { (left, right) -> assertTrue(left.endUtc <= right.startUtc) }
         assertEquals(5 * hour, slots.last().endUtc)
     }
 
@@ -122,7 +122,7 @@ class GuideSlotsTest {
             assertTrue(slot.startUtc >= 0L)
             assertTrue(slot.endUtc <= 6 * hour)
         }
-        slots.zipWithNext { left, right -> assertEquals(left.endUtc, right.startUtc) }
+        slots.zipWithNext().forEach { (left, right) -> assertEquals(left.endUtc, right.startUtc) }
         assertEquals(0L, slots.first().startUtc)
         assertEquals(6 * hour, slots.last().endUtc)
     }

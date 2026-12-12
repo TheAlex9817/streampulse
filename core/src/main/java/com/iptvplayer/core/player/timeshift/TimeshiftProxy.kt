@@ -1,11 +1,13 @@
 package com.iptvplayer.core.player.timeshift
 
+import com.iptvplayer.core.common.bestEffort
 import com.iptvplayer.core.data.prefs.TimeshiftStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -30,7 +32,7 @@ class TimeshiftProxy(
     private val directory: File,
     private val segmentBytes: Long = DEFAULT_SEGMENT_BYTES,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private var call: okhttp3.Call? = null
     private val sequence = AtomicLong(0)
@@ -40,6 +42,8 @@ class TimeshiftProxy(
     private var server: TimeshiftServer? = null
     private val written = HashSet<String>()
     private var publishedSeconds = 0.0
+    private var startedAt = 0L
+    private var totalBytes = 0L
     private var onEdge: ((Double) -> Unit)? = null
 
     /**
@@ -49,15 +53,19 @@ class TimeshiftProxy(
      */
     fun start(url: String, onEdge: ((Double) -> Unit)? = null): String {
         stop()
+        // A cancelled scope cannot be reused: each stream gets a fresh one.
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         this.onEdge = onEdge
         publishedSeconds = 0.0
+        startedAt = System.currentTimeMillis()
+        totalBytes = 0L
         sequence.set(0)
         written.clear()
         store.clear()
         if (storage == TimeshiftStorage.Ram) {
             // Growing on disk one session and in memory the next would leave the
             // old files behind for good.
-            runCatching { directory.deleteRecursively() }
+            bestEffort { directory.deleteRecursively() }
         }
         val local = TimeshiftServer(ring, store, url)
         server = local
@@ -69,7 +77,7 @@ class TimeshiftProxy(
                 call = active
                 active.execute().use { response ->
                     val body = response.body
-                    if (!response.isSuccessful || body == null) {
+                    if (!response.isSuccessful) {
                         local.upstreamFailed = true
                         return@use
                     }
@@ -104,6 +112,7 @@ class TimeshiftProxy(
         call = null
         job?.cancel()
         job = null
+        scope.cancel()
         server?.stop()
         server = null
         store.clear()
@@ -116,12 +125,25 @@ class TimeshiftProxy(
         val name = "seg_$index.ts"
         store.put(name, chunk)
         written += name
+        // The duration of a chunk comes from the stream's average throughput,
+        // not from when this chunk landed: the reader delivers several at once
+        // after a stall, and per-chunk timing would call those half-second
+        // chunks. Timestamps inside the transport stream would be exact; this
+        // is the honest estimate this side can make without parsing it.
+        totalBytes += chunk.size
+        val elapsedSeconds = (System.currentTimeMillis() - startedAt) / 1000.0
+        val averageBps = if (elapsedSeconds > 2.0) totalBytes * 8.0 / elapsedSeconds else 0.0
+        val seconds = if (averageBps > 1_000) {
+            (segmentBytes * 8.0 / averageBps).coerceIn(0.4, 10.0)
+        } else {
+            segmentBytes / 512_000.0
+        }
         ring.add(
             TimeshiftSegment(
                 sequence = index,
                 name = name,
                 bytes = chunk.size.toLong(),
-                seconds = segmentBytes / 512_000.0,
+                seconds = seconds,
             ),
         )
         publishedSeconds += segmentBytes / 512_000.0

@@ -2,7 +2,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
@@ -11,12 +10,14 @@ plugins {
 
 android {
     namespace = "com.iptvplayer"
-    compileSdk = 36
+    compileSdk = 37
+    // Android now ships minor API levels: 37.2 is the platform, not 37.
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "com.iptvplayer"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 37
         versionCode = 24
         versionName = "0.6.1"
 
@@ -77,6 +78,8 @@ kotlin {
         jvmTarget.set(JvmTarget.JVM_17)
         freeCompilerArgs.addAll(
             "-opt-in=kotlin.RequiresOptIn",
+            // Hilt 2.61 reads Kotlin metadata up to 2.4; the compiler is 2.5.
+            "-Xmetadata-version=2.4.0",
         )
     }
 }
@@ -133,6 +136,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     // QR generation for the phone-to-TV playlist handoff.
     implementation(libs.zxing.core)
     // The logging interceptor is only used by the debug builds, but the module

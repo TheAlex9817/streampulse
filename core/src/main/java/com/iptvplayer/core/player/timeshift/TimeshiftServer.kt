@@ -1,5 +1,6 @@
 package com.iptvplayer.core.player.timeshift
 
+import com.iptvplayer.core.common.bestEffort
 import java.io.BufferedOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -41,7 +42,7 @@ class TimeshiftServer(
     }
 
     fun stop() {
-        runCatching { socket?.close() }
+        bestEffort { socket?.close() }
         socket = null
     }
 

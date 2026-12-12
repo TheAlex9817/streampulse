@@ -31,7 +31,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,6 +43,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.iptvplayer.core.R
 import com.iptvplayer.core.pip.LocalIsInPip
+import com.iptvplayer.core.ui.LocalWindowWidth
+import com.iptvplayer.core.ui.WindowWidth
 import com.iptvplayer.core.ui.components.AppPill
 import com.iptvplayer.core.ui.components.IconPill
 import com.iptvplayer.core.ui.components.PillButton
@@ -78,7 +79,9 @@ fun AppShell(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val isTv = LocalIsTv.current
-    val useDock = isTv || LocalConfiguration.current.screenWidthDp >= DOCK_MIN_WIDTH_DP
+    // The app's own width class, not Configuration.screenWidthDp: one source of
+    // truth for "is this a wide screen", shared with every other screen.
+    val useDock = isTv || LocalWindowWidth.current != WindowWidth.Compact
     // Playback and the multiview own the whole screen; in PiP the rail and the
     // system bars would eat the tiny window.
     val chromeHidden = currentDestination.isFullScreen() || LocalIsInPip.current

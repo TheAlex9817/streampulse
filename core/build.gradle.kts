@@ -2,7 +2,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
@@ -11,7 +10,9 @@ plugins {
 
 android {
     namespace = "com.iptvplayer.core"
-    compileSdk = 36
+    compileSdk = 37
+    // Android now ships minor API levels: 37.2 is the platform, not 37.
+    compileSdkMinor = 2
 
     defaultConfig {
         minSdk = 26
@@ -37,7 +38,11 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
-        freeCompilerArgs.addAll("-opt-in=kotlin.RequiresOptIn")
+        freeCompilerArgs.addAll(
+            "-opt-in=kotlin.RequiresOptIn",
+            // Hilt 2.61 reads Kotlin metadata up to 2.4; the compiler is 2.5.
+            "-Xmetadata-version=2.4.0",
+        )
     }
 }
 
@@ -60,6 +65,7 @@ dependencies {
     implementation(libs.compose.material.icons)
 
     implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.process)
 

@@ -27,7 +27,7 @@ data class LogoPackResult(val files: Int = 0, val matched: Int = 0)
  */
 @Singleton
 class LogoPackManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val catalog: CatalogRepository,
 ) {
 

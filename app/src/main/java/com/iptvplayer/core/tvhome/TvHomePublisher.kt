@@ -1,10 +1,12 @@
 package com.iptvplayer.core.tvhome
 
+import com.iptvplayer.core.common.bestEffort
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.BaseColumns
 import androidx.tvprovider.media.tv.ChannelLogoUtils
 import androidx.tvprovider.media.tv.PreviewChannel
@@ -30,12 +32,16 @@ import javax.inject.Singleton
  */
 @Singleton
 class TvHomePublisher @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val catalog: CatalogRepository,
 ) {
 
     private val mutex = Mutex()
 
+    // The tvprovider builder methods that set a preview program's fields are
+    // marked @RestrictTo inside the library, but they are the documented way to
+    // publish a preview channel: the platform contract, not an internal detail.
+    @android.annotation.SuppressLint("RestrictedApi")
     suspend fun publish() = mutex.withLock {
         withContext(Dispatchers.IO) {
         // The TV provider only exists on a television: a phone is a no-op.
@@ -53,20 +59,20 @@ class TvHomePublisher @Inject constructor(
             helper.publishDefaultChannel(
                 PreviewChannel.Builder()
                     .setDisplayName(CHANNEL_NAME)
-                    .setAppLinkIntentUri(Uri.parse(APP_LINK))
+                    .setAppLinkIntentUri(APP_LINK.toUri())
                     .setLogo(channelLogo())
                     .build(),
             )
         }.getOrNull() ?: return@withContext
 
-        runCatching {
+        bestEffort {
             ChannelLogoUtils.storeChannelLogo(context, channelId, channelLogo())
         }
 
         // No WHERE clauses are allowed on the TV provider: it already scopes the
         // query to this app, so every program returned is ours. Rebuild the row
         // from the current selection instead of trying to diff it.
-        runCatching {
+        bestEffort {
             context.contentResolver.query(
                 TvContractCompat.PreviewPrograms.CONTENT_URI,
                 arrayOf(BaseColumns._ID),
@@ -82,7 +88,7 @@ class TvHomePublisher @Inject constructor(
         }
 
         for (stream in selected) {
-            runCatching {
+            bestEffort {
                 helper.publishPreviewProgram(
                     PreviewProgram.Builder()
                         .setChannelId(channelId)
@@ -92,7 +98,7 @@ class TvHomePublisher @Inject constructor(
                         .setPosterArtUri(
                             stream.effectiveLogoUrl?.takeIf { it.startsWith("http") }?.let(Uri::parse),
                         )
-                        .setIntentUri(Uri.parse("$PLAY_LINK${stream.id}"))
+                        .setIntentUri("$PLAY_LINK${stream.id}".toUri())
                         .setInternalProviderId(stream.id.toString())
                         .setWeight(selected.indexOf(stream))
                         .build(),
@@ -106,7 +112,7 @@ class TvHomePublisher @Inject constructor(
         // The launcher icon is an adaptive icon (XML), which BitmapFactory
         // cannot decode: draw the TV row's logo instead.
         val size = 80
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val bitmap = androidx.core.graphics.createBitmap(size, size)
         val canvas = Canvas(bitmap)
         canvas.drawColor(0xFF0A84FF.toInt())
         val paint = Paint().apply {

@@ -18,8 +18,8 @@ import javax.inject.Singleton
  */
 @Singleton
 class IptvPlayerFactory @Inject constructor(
-    @ApplicationContext private val context: Context,
-    @PlaybackClient private val httpClient: OkHttpClient,
+    @param:ApplicationContext private val context: Context,
+    @param:PlaybackClient private val httpClient: OkHttpClient,
     private val userAgentHolder: UserAgentHolder,
     private val settingsRepository: SettingsRepository,
     private val certificatePolicy: CertificatePolicy,

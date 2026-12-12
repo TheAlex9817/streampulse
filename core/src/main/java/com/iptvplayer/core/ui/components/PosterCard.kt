@@ -40,7 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import com.iptvplayer.core.R
 import com.iptvplayer.core.ui.modifier.focusRing
 import com.iptvplayer.core.ui.theme.AppMotion
@@ -109,9 +109,8 @@ fun PosterCard(
             )
         } else {
             AsyncImage(
-                model = coil.request.ImageRequest.Builder(context)
+                model = coil3.request.ImageRequest.Builder(context)
                     .data(safeUrl)
-                    .crossfade(250)
                     .build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
@@ -134,7 +133,9 @@ fun PosterCard(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(horizontal = AppSpacing.Md, vertical = 10.dp),
+                // A little tighter than the card padding: a word like
+                // "Transparent" has to fit without breaking in two.
+                .padding(horizontal = 10.dp, vertical = 10.dp),
         ) {
             Text(
                 text = title,

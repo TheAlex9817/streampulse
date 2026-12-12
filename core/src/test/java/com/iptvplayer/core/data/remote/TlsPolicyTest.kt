@@ -72,7 +72,7 @@ class TlsPolicyTest {
 
         response.use {
             assertEquals(200, it.code)
-            assertEquals("secret", it.body?.string())
+            assertEquals("secret", it.body.string())
         }
     }
 

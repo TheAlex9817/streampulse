@@ -1,5 +1,6 @@
 package com.iptvplayer.core.editor
 
+import com.iptvplayer.core.common.bestEffort
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.sync.LanAddress
 import com.iptvplayer.core.data.model.StreamKind
@@ -76,7 +77,7 @@ class ChannelEditorServer @Inject constructor(
                 // A closed socket is the normal end of the session.
             } finally {
                 running = false
-                runCatching { socket.close() }
+                bestEffort { socket.close() }
             }
         }, "channel-editor").apply {
             isDaemon = true
@@ -87,7 +88,7 @@ class ChannelEditorServer @Inject constructor(
 
     fun stop() {
         running = false
-        runCatching { server?.close() }
+        bestEffort { server?.close() }
         server = null
     }
 

@@ -49,7 +49,7 @@ class ScheduledRecordingWorker @AssistedInject constructor(
     private val catalog: CatalogRepository,
     private val settings: SettingsRepository,
     private val scheduler: RecordingScheduler,
-    @PlaybackClient private val client: OkHttpClient,
+    @param:PlaybackClient private val client: OkHttpClient,
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +40,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,8 +52,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iptvplayer.core.R
 import com.iptvplayer.core.common.TimeFormat
@@ -211,7 +214,7 @@ fun GuideScreen(
  */
 @Composable
 private fun rememberNow(): Long {
-    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(30_000)
@@ -398,10 +401,15 @@ private fun GuideGrid(
             if (nowMinutes in 0f..windowMinutes) {
                 Box(
                     modifier = Modifier
-                        .offset(
-                            x = channelWidth + MinuteWidth * nowMinutes -
-                                with(density) { scroll.value.toDp() },
-                        )
+                        // The scroll value is read in the layout phase: the bar
+                        // follows the grid without recomposing on every pixel.
+                        .offset {
+                            IntOffset(
+                                x = channelWidth.roundToPx() +
+                                    (MinuteWidth * nowMinutes).roundToPx() - scroll.value,
+                                y = 0,
+                            )
+                        }
                         .width(2.dp)
                         .fillMaxHeight()
                         .background(MaterialTheme.colorScheme.primary),
@@ -461,6 +469,7 @@ private fun GuideChannelRow(
                 .fillMaxHeight()
                 .horizontalScroll(scroll),
         ) {
+            var startOffset = 0.dp
             row.slots.forEach { slot ->
                 val width = MinuteWidth * ((slot.endUtc - slot.startUtc) / 60_000f)
                 val program = slot.program
@@ -475,9 +484,12 @@ private fun GuideChannelRow(
                         program = program,
                         width = width,
                         scale = scale,
+                        scroll = scroll,
+                        startOffset = startOffset,
                         onClick = { onProgramClick(row.stream, program) },
                     )
                 }
+                startOffset += width
             }
         }
     }
@@ -488,6 +500,8 @@ private fun ProgramCell(
     program: EpgProgram,
     width: Dp,
     scale: Float,
+    scroll: ScrollState,
+    startOffset: Dp,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(AppRadius.Lg)
@@ -520,6 +534,7 @@ private fun ProgramCell(
             .clickable(onClick = onClick)
             .padding(horizontal = AppSpacing.Sm, vertical = 6.dp),
     ) {
+        Column(modifier = Modifier.pinToViewport(scroll, startOffset).fillMaxHeight()) {
         Text(
             text = program.title,
             style = MaterialTheme.typography.titleSmall.scaled(scale),
@@ -549,8 +564,32 @@ private fun ProgramCell(
                     .clip(AppRadius.PillShape),
             )
         }
+        }
     }
 }
+
+/**
+ * Keeps the text of a programme block at its visible left edge when the block
+ * started before the viewport.
+ *
+ * A guide scrolled to the current time shows the middle of every long
+ * programme, and the title lives at the block's start: off-screen, so the block
+ * read as an empty box. The scroll position is read in the layout phase, which
+ * moves the text without recomposing the grid on every pixel.
+ */
+private fun Modifier.pinToViewport(scroll: ScrollState, startOffset: Dp): Modifier =
+    this.layout { measurable, constraints ->
+        val shift = (scroll.value - startOffset.roundToPx()).coerceAtLeast(0)
+        val cap = (constraints.maxWidth - TitleKeepVisible.roundToPx()).coerceAtLeast(0)
+        val pinned = shift.coerceAtMost(cap)
+        val placeable = measurable.measure(
+            constraints.copy(maxWidth = (constraints.maxWidth - pinned).coerceAtLeast(0)),
+        )
+        layout(constraints.maxWidth, placeable.height) { placeable.place(pinned, 0) }
+    }
+
+/** How much of the title has to stay inside the block for the pin to make sense. */
+private val TitleKeepVisible = 56.dp
 
 /**
  * The inspector at the bottom of the screen: the programme the viewer selected,
