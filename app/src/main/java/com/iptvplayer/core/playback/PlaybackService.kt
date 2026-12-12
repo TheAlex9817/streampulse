@@ -191,12 +191,12 @@ class PlaybackService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "background-playback"
+        internal const val CHANNEL_ID = "background-playback"
         private const val NOTIFICATION_ID = 42
-        private const val ACTION_PREVIOUS = "com.iptvplayer.playback.PREVIOUS"
-        private const val ACTION_TOGGLE = "com.iptvplayer.playback.TOGGLE"
-        private const val ACTION_NEXT = "com.iptvplayer.playback.NEXT"
-        private const val EXTRA_TITLE = "title"
+        internal const val ACTION_PREVIOUS = "com.iptvplayer.playback.PREVIOUS"
+        internal const val ACTION_TOGGLE = "com.iptvplayer.playback.TOGGLE"
+        internal const val ACTION_NEXT = "com.iptvplayer.playback.NEXT"
+        internal const val EXTRA_TITLE = "title"
 
         fun start(context: Context, title: String) {
             val intent = Intent(context, PlaybackService::class.java).putExtra(EXTRA_TITLE, title)
