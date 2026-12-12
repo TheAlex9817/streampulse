@@ -57,18 +57,31 @@ the URL matches one.
 
 | Situation | Behaviour |
 |---|---|
-| Target unreachable | The controller shows "no responde" and keeps the device in the list; retry on demand |
-| Target asleep | The command wakes it: the player activity is started with the screen-on flags |
+| Target unreachable | The controller shows "wrong PIN, or the device does not answer" and disconnects; the device stays in the list and can be opened again |
+| Target playing while the app is in the background | Answers: the server lives with the process, and a command starts the player activity, which wakes the screen |
+| Target with the app killed or the phone in Doze | No answer. The process owns the server, so a phone that sleeps deeply stops listening; a TV on mains power does not. A foreground service would close this, at the cost of a permanent notification (not in this version) |
 | Two controllers | Last command wins; each controller sees the state it caused on the next poll |
-| Different playlists | Play by URL; the target uses its own row when it recognises the URL |
+| Different playlists | Play by URL; the target resolves it against its own rows and refuses a URL it does not have, instead of playing blind |
 | Multicast blocked by the router | v2: manual `ip:port` + PIN entry |
-| PIN wrong | 401 with the remaining attempts; the controller asks again |
+| PIN wrong | 401; after five wrong tries from one address, 429 until a minute passes (the right PIN waits too) |
 | Feature off | No server, no advertisement; the device disappears from the list |
 
 ## Slices
 
-1. **Protocol core** (this slice): models, server, client, PIN, rate limit, socket tests.
-2. **Discovery**: NSD advertiser and browser, with the service record.
-3. **App wiring**: Settings toggle, a Remote screen (list + controls + channel picker),
-   and the target side turning a command into playback.
-4. **Device pass**: Shield + phone on the same LAN, real commands, wake from sleep.
+1. **Protocol core** — done (#15): models, server, client, PIN, rate limit, socket tests.
+2. **Discovery** — done (#16): NSD advertiser and browser, service record with
+   `version=1` and `pin=required` (never the PIN).
+3. **Settings** — done (#17): the toggle and the PIN, both device-local and out of backups.
+4. **App wiring** — done (#20), on top of two fixes found on the device:
+   the target must not crash the process (#18) and the playback handle must be detached
+   when the player closes (#19). Settings toggle, Remote screen (devices, PIN, state,
+   previous/pause/resume/next/stop, send what I'm watching), target turning a command
+   into playback.
+5. **Device pass** — partially done, on the Shield alone:
+   - mDNS advertises the device; the Remote screen lists it and connects with the PIN.
+   - `/state` 401 without the PIN; pause, resume and next reach the real player; a remote
+     `play` changes the channel; the rate limit answers 429 for a minute and then 200.
+   - Closing the player reports an empty title and `playing:false`, and commands answer
+     `ok:false` instead of a fake success.
+   - **Pending**: two physical devices (phone as controller), and the phone-as-target
+     Doze case described above.
