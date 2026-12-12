@@ -309,3 +309,28 @@ Where the boundary is, honestly: `ChannelEditorServer` needs four repositories a
 socket, and the screens need a Compose UI harness (`ui-test-junit4` + Robolectric). Both
 are their own slices, not a missing test in this one. `TvHomePublisher` writes to the
 system TV provider, which Robolectric does not provide.
+
+### L12 (2026-12-12) The audit bugs
+
+Fixed in #9, after v0.7.1 (so a 0.7.2 would carry them):
+
+- **`TimeshiftProxy.written`** was a plain HashSet shared between the copy thread and the
+  caller — the same CME that killed the app through the ring, one object over. It is a
+  synchronized `SegmentLedger` now, with a six-thread test that captures any throwable.
+- **`ensureArtwork`** contains a failing resolver per item instead of aborting the rest.
+- **`GeneratedLogo`** compiles its three regexes once; **`minTouchTarget`** lost a
+  `composed` wrapper that held no state.
+- **Restore** clears watch history: it is not in the backup and pointed at the profiles
+  that just disappeared.
+
+Checked and left, with the reason:
+
+- `RecordingManager.start()` returns the file before the first byte, but **nothing in the
+  app calls it**; the early return has no observable effect today.
+- `DlnaDiscovery` fetches device descriptions serially inside the SSDP loop; a parallel
+  version needs a DLNA harness to be proven, not eyeballed.
+- `PcmDelayLine` allocates the output buffer per callback; removing it changes the audio
+  processor's API.
+- Favourites' unique key omits `kind`: adding it is a migration that can fail on existing
+  duplicate rows unless a dedupe runs first — its own slice.
+- `M3uParser` parses `user-agent`/`referrer` and drops them: cleanup, not a bug.
