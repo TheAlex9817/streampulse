@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">IPTV Player</string>
+    <string name="app_name">StreamPulse</string>
 
     <!-- Navigation -->
     <string name="nav_live">Live TV</string>
@@ -43,6 +43,12 @@
     <string name="live_radio">Radio</string>
     <string name="live_sort_quality">Best picture</string>
     <string name="live_no_guide">No programme information</string>
+    <string name="live_on_air">On air</string>
+    <string name="live_watch_now">Watch live</string>
+    <string name="live_add_multiview">Add to Multiview</string>
+    <string name="live_channel_line">CH %1$d · %2$s</string>
+    <string name="live_channels_count">%1$s channels</string>
+    <string name="live_programme_progress">%1$d%% · %2$s left</string>
     <string name="epg_map_title">Map EPG channel</string>
     <string name="epg_map_body">Pick the guide channel that matches “%1$s”.</string>
     <string name="epg_map_none">No guide imported for this playlist. Sync the guide first.</string>
@@ -82,6 +88,8 @@
     <string name="series_not_found">This series is no longer in the playlist.</string>
     <string name="series_episodes_count">%1$d episodes</string>
     <string name="series_season">Season %1$d</string>
+    <string name="series_episodes_title">Episodes</string>
+    <string name="series_play_first">Play first episode</string>
     <string name="series_episode_number">E%1$d</string>
     <string name="series_episode_label">S%1$d E%2$d</string>
     <string name="series_minutes">%1$d min</string>
@@ -110,6 +118,10 @@
     <string name="multiview_pick">Pick a channel</string>
     <string name="multiview_search">Search channels…</string>
     <string name="multiview_audio">Audio</string>
+    <string name="multiview_audio_active">Audio active</string>
+    <string name="multiview_muted">Muted</string>
+    <string name="multiview_signals">%1$d signals active</string>
+    <string name="multiview_layout">Grid layout</string>
     <string name="multiview_replace">Change channel</string>
     <string name="multiview_fullscreen">Full screen</string>
     <string name="multiview_remove">Remove</string>
@@ -157,6 +169,8 @@
     <string name="player_other_source">Try another source</string>
 
     <!-- Guide -->
+    <string name="catalog_item_count">%1$s titles</string>
+    <string name="guide_channel_column">Channel</string>
     <string name="guide_today">Today</string>
     <string name="guide_tomorrow">Tomorrow</string>
     <string name="guide_sync">Sync guide</string>
@@ -164,6 +178,8 @@
     <string name="guide_empty_title">No guide data</string>
     <string name="guide_empty_body">This playlist has no EPG source yet, or the guide has not been downloaded.</string>
     <string name="guide_empty_synced">The guide is empty. The provider may not publish programmes for these channels.</string>
+    <string name="guide_on_air">On air</string>
+    <string name="guide_now_indicator">Now · %1$s</string>
     <string name="guide_watch">Watch</string>
     <string name="guide_watch_catchup">Watch from start</string>
     <string name="guide_record">Record</string>
@@ -230,6 +246,9 @@
     <string name="search_kind_channel">Channel</string>
     <string name="search_kind_movie">Movie</string>
     <string name="search_kind_series">Series</string>
+    <string name="search_kind_programme">EPG</string>
+    <string name="search_filter_all">All (%1$d)</string>
+    <string name="search_filter_media">Movies and series</string>
 
     <!-- Relative time labels, resolved by core/common/TimeFormat -->
     <string name="time_today">Today</string>
@@ -244,7 +263,11 @@
     <string name="playlist_sync_guide">Sync guide</string>
     <string name="playlist_delete_title">Remove playlist?</string>
     <string name="playlist_delete_body">The channels and guide data of “%1$s” will be removed from this device.</string>
-    <string name="playlist_counts">%1$d live · %2$d movies · %3$d series</string>
+    <string name="playlist_counts">%1$s live · %2$s movies · %3$s series</string>
+    <string name="playlist_updated">Updated</string>
+    <string name="playlist_connections">Connections</string>
+    <string name="playlist_expires">Expires</string>
+    <string name="playlist_epg">EPG</string>
     <string name="playlist_epg_count">%1$d programmes in the guide</string>
     <string name="playlist_last_refresh">Updated %1$s</string>
     <string name="playlist_never_refreshed">Never updated</string>

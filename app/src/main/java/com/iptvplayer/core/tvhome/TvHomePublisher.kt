@@ -120,7 +120,7 @@ class TvHomePublisher @Inject constructor(
     }
 
     private companion object {
-        const val CHANNEL_NAME = "IPTV Player"
+        const val CHANNEL_NAME = "StreamPulse"
         const val APP_LINK = "iptvplayer://home"
         const val PLAY_LINK = "iptvplayer://play/"
     }

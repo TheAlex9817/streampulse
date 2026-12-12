@@ -8,15 +8,21 @@ import com.iptvplayer.core.data.prefs.AccentColor
  * The accents the viewer can pick, and the two derived colours the rest of the
  * app needs: what reads on top of the accent, and the container tint.
  *
+ * [AccentColor.Emerald] is the design system's own accent and the default: it is
+ * what the focus ring, the progress bars and the selected shell tab use. The
+ * rest are the alternatives that were already shipped, so a viewer who chose one
+ * keeps it.
+ *
  * Kept as pure functions so the contrast rule can be tested without a screen.
  */
 object AccentColors {
 
     fun color(accent: AccentColor, dark: Boolean): Color = when (accent) {
+        AccentColor.Emerald -> if (dark) Color(0xFF4EDEA3) else Color(0xFF1B7F5C)
         AccentColor.Azure -> if (dark) Color(0xFF0A84FF) else Color(0xFF0A63A8)
         AccentColor.Teal -> if (dark) Color(0xFF2DD4BF) else Color(0xFF0F766E)
         AccentColor.Mint -> if (dark) Color(0xFF6BD39A) else Color(0xFF157347)
-        AccentColor.Amber -> if (dark) Color(0xFFFFB454) else Color(0xFF9A5B00)
+        AccentColor.Amber -> if (dark) Color(0xFFFFB95F) else Color(0xFF9A5B00)
         AccentColor.Orange -> if (dark) Color(0xFFFF8A3D) else Color(0xFFB44600)
         AccentColor.Rose -> if (dark) Color(0xFFFF6B9A) else Color(0xFFB01E56)
         AccentColor.Red -> if (dark) Color(0xFFFF5A5A) else Color(0xFFB3261E)

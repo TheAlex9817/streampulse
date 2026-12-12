@@ -1,6 +1,7 @@
 package com.iptvplayer.feature.series
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,9 +9,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,9 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,16 +46,28 @@ import coil.compose.AsyncImage
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
+import com.iptvplayer.core.ui.components.IconPill
 import com.iptvplayer.core.ui.components.LoadingBox
-import com.iptvplayer.core.ui.modifier.tvFocusable
+import com.iptvplayer.core.ui.components.MonoLabel
+import com.iptvplayer.core.ui.components.MonoTag
+import com.iptvplayer.core.ui.components.PillButton
+import com.iptvplayer.core.ui.components.PillTone
+import com.iptvplayer.core.ui.modifier.focusRing
+import com.iptvplayer.core.ui.modifier.minTouchTarget
+import com.iptvplayer.core.ui.theme.AppRadius
+import com.iptvplayer.core.ui.theme.AppSpacing
+import com.iptvplayer.core.ui.theme.LocalIsTv
+import com.iptvplayer.core.ui.theme.monoStyle
 
 /**
- * One series: artwork, then seasons and episodes.
+ * One series: the artwork and its facts on the left, the episodes on the right.
  *
- * Flat M3U series have no episode tree, so they degrade to a single play action
- * instead of pretending to have episodes.
+ * The split is the design's 4/8 column layout on a television and a single column
+ * on a phone. Flat M3U series have no episode tree, so they degrade to a single
+ * play action instead of pretending to have episodes.
  */
 @Composable
 fun SeriesDetailScreen(
@@ -66,24 +78,22 @@ fun SeriesDetailScreen(
     viewModel: SeriesDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val overscan = if (LocalIsTv.current) 48.dp else 0.dp
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = overscan),
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(vertical = 12.dp),
         ) {
-            IconButton(
+            IconPill(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.action_back),
                 onClick = onBack,
-                modifier = Modifier.tvFocusable(
-                    CircleShape,
-                    borderColor = MaterialTheme.colorScheme.primary,
-                ),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.action_back),
-                )
-            }
+            )
         }
 
         when (val current = state) {
@@ -126,13 +136,17 @@ private fun SeriesBody(
     }
     var picked by remember(state.stream.id) { mutableStateOf<Int?>(null) }
     val season = picked ?: seasons.firstOrNull()
+    val wide = LocalIsTv.current || LocalWindowWidth.current.isExpanded
 
-    Column(modifier = modifier.fillMaxSize()) {
-        SeriesHeader(stream = state.stream, episodeCount = state.episodes.size)
-
-        when {
-            // Flat M3U series: the stream is the series.
-            state.episodes.isEmpty() && state.flat -> EmptyState(
+    when {
+        // Flat M3U series: the stream is the series.
+        state.episodes.isEmpty() && state.flat -> Column(modifier = modifier) {
+            SeriesSummary(
+                stream = state.stream,
+                episodeCount = 0,
+                onPlay = { onPlayStream(state.stream) },
+            )
+            EmptyState(
                 title = stringResource(R.string.series_flat_title),
                 message = stringResource(R.string.series_flat_body),
                 icon = Icons.Outlined.VideoLibrary,
@@ -140,9 +154,16 @@ private fun SeriesBody(
                 onAction = { onPlayStream(state.stream) },
                 modifier = Modifier.weight(1f),
             )
+        }
 
-            // Xtream series the provider publishes nothing for.
-            state.episodes.isEmpty() -> EmptyState(
+        // Xtream series the provider publishes nothing for.
+        state.episodes.isEmpty() -> Column(modifier = modifier) {
+            SeriesSummary(
+                stream = state.stream,
+                episodeCount = 0,
+                onPlay = { onPlayStream(state.stream) },
+            )
+            EmptyState(
                 title = stringResource(R.string.series_no_episodes_title),
                 message = stringResource(R.string.series_no_episodes_body),
                 icon = Icons.Outlined.VideoLibrary,
@@ -150,59 +171,119 @@ private fun SeriesBody(
                 onAction = onRefresh,
                 modifier = Modifier.weight(1f),
             )
+        }
 
-            else -> {
-                if (seasons.size > 1) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        else -> {
+            val visible = state.episodes.filter { it.season == season }
+            val first = visible.firstOrNull()
+            val summary: @Composable (Modifier) -> Unit = { summaryModifier ->
+                SeriesSummary(
+                    stream = state.stream,
+                    episodeCount = visible.size,
+                    season = season,
+                    onPlay = first?.let { episode -> { onPlayEpisode(episode) } },
+                    modifier = summaryModifier,
+                )
+            }
+            val episodes: @Composable (Modifier) -> Unit = { listModifier ->
+                Column(modifier = listModifier) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        items(seasons, key = { it }) { value ->
-                            FilterChip(
-                                selected = value == season,
-                                onClick = { picked = value },
-                                label = { Text(stringResource(R.string.series_season, value)) },
+                        Text(
+                            text = stringResource(R.string.series_episodes_title),
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        MonoLabel(text = stringResource(R.string.series_episodes_count, visible.size))
+                    }
+                    if (seasons.size > 1) {
+                        LazyRow(
+                            contentPadding = PaddingValues(vertical = AppSpacing.Sm),
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+                        ) {
+                            items(seasons, key = { it }) { value ->
+                                SeasonPill(
+                                    label = stringResource(R.string.series_season, value),
+                                    selected = value == season,
+                                    onClick = { picked = value },
+                                )
+                            }
+                        }
+                    }
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(vertical = AppSpacing.Sm),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+                    ) {
+                        items(visible, key = { it.id }) { episode ->
+                            EpisodeCard(
+                                episode = episode,
+                                featured = episode.id == first?.id,
+                                onClick = { onPlayEpisode(episode) },
                             )
                         }
                     }
                 }
-                val visible = state.episodes.filter { it.season == season }
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = 8.dp),
-                ) {
-                    items(visible, key = { it.id }) { episode ->
-                        EpisodeRow(episode = episode, onClick = { onPlayEpisode(episode) })
-                    }
+            }
+            if (wide) {
+                Row(modifier = modifier.fillMaxSize()) {
+                    summary(Modifier.width(360.dp))
+                    Spacer(Modifier.width(AppSpacing.Xl))
+                    episodes(Modifier.weight(1f))
+                }
+            } else {
+                Column(modifier = modifier.fillMaxSize()) {
+                    summary(Modifier.fillMaxWidth())
+                    episodes(Modifier.weight(1f))
                 }
             }
         }
     }
 }
 
+/**
+ * The left column of the design: artwork, the facts, the plot and one play
+ * action. The poster keeps its 2:3 ratio instead of the design's 16:9: provider
+ * series artwork is portrait, and cropping it to a video frame cuts the title.
+ */
 @Composable
-private fun SeriesHeader(
+private fun SeriesSummary(
     stream: Stream,
     episodeCount: Int,
+    onPlay: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    season: Int? = null,
 ) {
-    Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    val quality = com.iptvplayer.core.player.ChannelQuality.estimate(stream.displayName)
+    val shape = RoundedCornerShape(AppRadius.Xxl)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .padding(AppSpacing.Md),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.Md),
+    ) {
         Box(
             modifier = Modifier
-                .width(132.dp)
-                .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                .fillMaxWidth()
+                .heightIn(max = 240.dp)
+                .clip(RoundedCornerShape(AppRadius.Lg))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest),
             contentAlignment = Alignment.Center,
         ) {
-            // The icon covers both a blank URL and a dead one: the artwork
-            // must never reduce to an empty grey box.
+            // The icon covers both a blank URL and a dead one: the artwork must
+            // never reduce to an empty grey box.
             var artFailed by remember(stream.effectiveLogoUrl) { mutableStateOf(false) }
             if (stream.effectiveLogoUrl.isNullOrBlank() || artFailed) {
                 Icon(
                     imageVector = Icons.Outlined.VideoLibrary,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(48.dp),
                 )
             } else {
                 AsyncImage(
@@ -214,70 +295,186 @@ private fun SeriesHeader(
                 )
             }
         }
-        Spacer(Modifier.width(16.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stream.displayName,
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+        ) {
+            quality?.let { MonoTag(text = it) }
+            MonoLabel(
+                text = if (episodeCount > 0) {
+                    listOfNotNull(
+                        season?.let { stringResource(R.string.series_season, it) },
+                        stringResource(R.string.series_episodes_count, episodeCount),
+                    ).joinToString(" · ")
+                } else {
+                    stringResource(R.string.series_flat_title)
+                },
             )
-            if (episodeCount > 0) {
-                Text(
-                    text = stringResource(R.string.series_episodes_count, episodeCount),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
+        }
+        Text(
+            text = stream.displayName,
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (onPlay != null) {
+            PillButton(
+                label = stringResource(R.string.series_play_first),
+                icon = Icons.Filled.PlayArrow,
+                tone = PillTone.Primary,
+                onClick = onPlay,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
 
+/** One season of the switcher: a pill in the shell's language. */
 @Composable
-private fun EpisodeRow(
+private fun SeasonPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .minTouchTarget()
+            .clip(AppRadius.PillShape)
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+            )
+            .then(
+                if (selected) {
+                    Modifier
+                } else {
+                    Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppRadius.PillShape)
+                },
+            )
+            .focusRing(AppRadius.PillShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * One episode: the S01E01 badge, the name and the duration, the plot, and a play
+ * action. The first episode of the season is the loud one, because it is where a
+ * viewer starts.
+ */
+@Composable
+private fun EpisodeCard(
     episode: Episode,
+    featured: Boolean,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(AppRadius.Lg)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
-            .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
+            .minTouchTarget()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.series_episode_number, episode.episodeNumber) +
-                    "  ·  " + episode.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            .background(
+                if (featured) {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
             )
-            val detail = episode.plot
-                ?: episode.durationSeconds?.let { stringResource(R.string.series_minutes, it / 60) }
-            if (detail != null) {
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .focusRing(shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = AppSpacing.Md, vertical = 12.dp),
+    ) {
+        Text(
+            text = "S%02dE%02d".format(episode.season, episode.episodeNumber),
+            style = monoStyle(small = true),
+            color = if (featured) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier
+                .clip(RoundedCornerShape(AppRadius.Sm))
+                .background(
+                    if (featured) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                )
+                .padding(horizontal = AppSpacing.Sm, vertical = AppSpacing.Xs),
+        )
+        Spacer(Modifier.width(AppSpacing.Md))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = detail,
+                    text = episode.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                episode.durationSeconds?.let { seconds ->
+                    Spacer(Modifier.width(AppSpacing.Sm))
+                    MonoLabel(text = stringResource(R.string.series_minutes, seconds / 60))
+                }
+            }
+            episode.plot?.takeIf { it.isNotBlank() }?.let { plot ->
+                Text(
+                    text = plot,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
         }
-        Icon(
-            imageVector = Icons.Filled.PlayArrow,
-            contentDescription = stringResource(R.string.action_play),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Spacer(Modifier.width(AppSpacing.Sm))
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(
+                    if (featured) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                )
+                .then(
+                    if (featured) {
+                        Modifier
+                    } else {
+                        Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = stringResource(R.string.action_play),
+                tint = if (featured) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
 }

@@ -19,8 +19,9 @@ import java.util.Locale
 object TimeFormat {
 
     private val hourMinute = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
-    private val dayAndMonth = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
-    private val fullDay = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())
+    private val dayAndMonth = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+    private val dayMonthYear = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+    private val fullDay = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
 
     fun time(epochMillis: Long): String = localDateTime(epochMillis).format(hourMinute)
 
@@ -36,6 +37,9 @@ object TimeFormat {
             String.format(Locale.US, "%d:%02d", minutes, seconds)
         }
     }
+
+    /** "14 Oct 2027": a date the viewer can compare, year included. */
+    fun date(epochMillis: Long): String = localDateTime(epochMillis).format(dayMonthYear)
 
     /** "18:30 – 19:15" */
     fun range(startUtc: Long, endUtc: Long): String = "${time(startUtc)} – ${time(endUtc)}"

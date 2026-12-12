@@ -1,13 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- App mark: a play head with two pulse arcs and the amber live dot, drawn as
+     vectors so it stays crisp at every launcher density and tint.
+     The canvas is 108 dp (adaptive icon); the mark fits the 66 dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Play head. The stroke of the same colour rounds the three corners. -->
     <path
-        android:fillColor="#3EA6FF"
-        android:pathData="M30,32h48a6,6 0 0 1 6,6v32a6,6 0 0 1 -6,6h-48a6,6 0 0 1 -6,-6v-32a6,6 0 0 1 6,-6z" />
+        android:pathData="M32,35 L60,54 L32,73 Z"
+        android:fillColor="#4EDEA3"
+        android:strokeColor="#4EDEA3"
+        android:strokeWidth="4"
+        android:strokeLineJoin="round" />
+
+    <!-- The pulse: two arcs around the tip of the play head. -->
     <path
-        android:fillColor="#0A0D12"
-        android:pathData="M47,42l20,12 -20,12z" />
+        android:pathData="M66.1,42.5 A13,13 0 0 1 66.1,65.5"
+        android:strokeColor="#4EDEA3"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M69.4,36.3 A20,20 0 0 1 69.4,71.7"
+        android:strokeColor="#4EDEA3"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round" />
+
+    <!-- The live dot, in the amber the app uses for "on air". -->
+    <path
+        android:pathData="M72.5,31.5 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0"
+        android:fillColor="#FFB95F" />
 </vector>

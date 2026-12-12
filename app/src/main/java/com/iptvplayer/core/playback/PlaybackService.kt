@@ -41,7 +41,7 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        session = MediaSession(this, "IPTVPlayer").apply {
+        session = MediaSession(this, "StreamPulse").apply {
             setCallback(
                 object : MediaSession.Callback() {
                     override fun onPlay() = PlaybackHandle.actions?.play() ?: Unit

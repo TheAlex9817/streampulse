@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -27,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -61,6 +63,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.PlaylistType
+import com.iptvplayer.core.ui.components.PillButton
+import com.iptvplayer.core.ui.components.PillTone
+import com.iptvplayer.core.ui.theme.AppRadius
 
 @Composable
 fun AddPlaylistScreen(
@@ -107,14 +112,14 @@ fun AddPlaylistScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        OutlinedButton(
+        // The design leads with the phone hand-off: on a television, typing is
+        // the last resort.
+        PillButton(
+            label = stringResource(R.string.add_playlist_qr),
+            icon = Icons.Outlined.QrCode2,
             onClick = viewModel::startQrImport,
             modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(imageVector = Icons.Outlined.QrCode2, contentDescription = null)
-            Spacer(Modifier.size(8.dp))
-            Text(stringResource(R.string.add_playlist_qr))
-        }
+        )
 
         PlaylistField(
             value = state.url,
@@ -134,7 +139,10 @@ fun AddPlaylistScreen(
             }
         }
         TextButton(onClick = { fileLauncher.launch(arrayOf("text/*", "application/*", "*/*")) }) {
-            Text(stringResource(R.string.add_playlist_pick_file))
+            Text(
+                text = stringResource(R.string.add_playlist_pick_file),
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
 
         PlaylistField(
@@ -213,12 +221,13 @@ fun AddPlaylistScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.padding(top = 8.dp),
         ) {
-            Button(
-                onClick = viewModel::save,
+            PillButton(
+                label = stringResource(R.string.action_save),
+                icon = Icons.Filled.Add,
+                tone = PillTone.Primary,
                 enabled = state.url.isNotBlank() && !state.importing,
-            ) {
-                Text(stringResource(R.string.action_save))
-            }
+                onClick = viewModel::save,
+            )
             if (state.importing) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp))
                 Text(
@@ -259,6 +268,13 @@ private fun PlaylistField(
         singleLine = true,
         label = { Text(label) },
         supportingText = supportingText,
+        shape = AppRadius.MdShape,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+        ),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
         keyboardActions = KeyboardActions(
             onNext = { focusManager.moveFocus(FocusDirection.Down) },

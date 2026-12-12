@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,12 +44,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -62,7 +66,17 @@ import androidx.media3.ui.PlayerView
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.pip.LocalIsInPip
+import com.iptvplayer.core.ui.components.AppPill
+import com.iptvplayer.core.ui.components.IconPill
+import com.iptvplayer.core.ui.components.LiveBadge
+import com.iptvplayer.core.ui.components.MonoLabel
+import com.iptvplayer.core.ui.modifier.minTouchTarget
 import com.iptvplayer.core.ui.modifier.tvFocusable
+import com.iptvplayer.core.ui.theme.AppRadius
+import com.iptvplayer.core.ui.theme.AppSpacing
+import com.iptvplayer.core.ui.theme.LocalExtraColors
+import com.iptvplayer.core.ui.theme.LocalIsTv
+import com.iptvplayer.core.ui.theme.monoStyle
 import com.iptvplayer.feature.live.ChannelLogo
 
 /**
@@ -90,6 +104,12 @@ fun MultiviewScreen(
     var pickerOpen by remember { mutableStateOf(false) }
     var pickerTarget by remember { mutableStateOf<Int?>(null) }
     var swapSource by remember { mutableStateOf<Int?>(null) }
+    // The tile the D-pad is on. Its quick actions live in the bar above the grid:
+    // inside the tile they were unreachable, because the tile is itself a focus
+    // target and the D-pad jumped to the header instead of into its children.
+    // Starts on the first signal: the initial focus is granted before the tile's
+    // callback can report it, and the bar must exist from the first frame.
+    var focusedSlot by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(inPip) { viewModel.setPipMode(inPip) }
     LaunchedEffect(Unit) { viewModel.resumeAll() }
@@ -105,54 +125,55 @@ fun MultiviewScreen(
                     isActive = true,
                     inPip = true,
                     isSwapSource = false,
-                    onActivate = {},
                     onSwap = {},
                     onRemove = {},
                     onReplace = {},
                     onFullscreen = {},
+                    onActivate = {},
                 )
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
+                // Top bar: how many signals are running, and the grid presets as
+                // one pill so the switcher reads as a single control.
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = if (LocalIsTv.current) 48.dp else 12.dp,
+                            vertical = 12.dp,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(
+                    IconPill(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.action_back),
                         onClick = onBack,
-                        modifier = Modifier.tvFocusable(
-                            CircleShape,
-                            borderColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
+                    )
+                    Spacer(Modifier.width(AppSpacing.Md))
+                    Column {
+                        Text(
+                            text = stringResource(R.string.multiview_title),
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = Color.White,
+                        )
+                        MonoLabel(
+                            text = stringResource(R.string.multiview_signals, slots.size),
+                            color = Color.White.copy(alpha = 0.7f),
                         )
                     }
-                    Text(
-                        text = stringResource(R.string.multiview_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Color.White,
-                    )
                     Spacer(Modifier.weight(1f))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                    // Eleven presets do not fit 960 dp: the switcher scrolls
+                    // instead of wrapping a label onto two lines.
+                    AppPill(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         MultiviewLayout.entries.forEach { option ->
-                            FilterChip(
+                            LayoutPill(
+                                label = option.label,
                                 selected = option == layout,
                                 onClick = {
                                     swapSource = null
                                     viewModel.setLayout(option)
                                 },
-                                label = { Text(option.label) },
-                                modifier = Modifier.tvFocusable(
-                                    RoundedCornerShape(8.dp),
-                                    scale = 1f,
-                                    borderColor = MaterialTheme.colorScheme.primary,
-                                ),
                             )
                         }
                     }
@@ -203,6 +224,15 @@ fun MultiviewScreen(
                                     isActive = index == active,
                                     inPip = false,
                                     isSwapSource = swapSource == index,
+                                    // Only on gain: clearing on loss raced the next
+                                    // tile's gain and hid the bar for a frame.
+                                    onSwap = { swapSource = index },
+                                    onRemove = { viewModel.remove(index) },
+                                    onReplace = {
+                                        pickerTarget = index
+                                        pickerOpen = true
+                                    },
+                                    onFullscreen = { onFullscreen(slot.stream) },
                                     onActivate = {
                                         if (swapSource != null && swapSource != index) {
                                             viewModel.swap(swapSource!!, index)
@@ -213,13 +243,6 @@ fun MultiviewScreen(
                                             viewModel.setActive(index)
                                         }
                                     },
-                                    onSwap = { swapSource = index },
-                                    onRemove = { viewModel.remove(index) },
-                                    onReplace = {
-                                        pickerTarget = index
-                                        pickerOpen = true
-                                    },
-                                    onFullscreen = { onFullscreen(slot.stream) },
                                 )
                             } else {
                                 AddTile {
@@ -285,23 +308,25 @@ private fun PlayerTile(
     onReplace: () -> Unit,
     onFullscreen: () -> Unit,
 ) {
+    val shape = RoundedCornerShape(AppRadius.Lg)
+    val hud = LocalExtraColors.current.hud
+    // The quick actions belong to the signal being pointed at.
+    var focused by remember { mutableStateOf(false) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.Black)
-            .tvFocusable(
-                RoundedCornerShape(8.dp),
-                scale = 1f,
-                borderColor = MaterialTheme.colorScheme.primary,
-            )
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .then(
                 if (isActive) {
-                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
                 } else {
-                    Modifier
+                    Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
                 },
             )
+            .tvFocusable(shape, scale = 1f, borderColor = MaterialTheme.colorScheme.primary)
+            .onFocusChanged { focused = it.hasFocus }
             .clickable(onClick = onActivate),
     ) {
         AndroidView(
@@ -321,6 +346,55 @@ private fun PlayerTile(
             onRelease = { view -> view.player = null },
             modifier = Modifier.fillMaxSize(),
         )
+
+        // Top veil: the badges have to read over any frame.
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(80.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent),
+                    ),
+                ),
+        )
+
+        Row(
+            modifier = Modifier.align(Alignment.TopStart).padding(AppSpacing.Md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+        ) {
+            if (isActive) {
+                // Amber: the signal the room is listening to.
+                LiveBadge(label = stringResource(R.string.multiview_audio_active))
+            } else {
+                MutedBadge()
+            }
+        }
+
+        if (!inPip && (focused || isActive)) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(AppSpacing.Sm)
+                    .clip(AppRadius.PillShape)
+                    .background(hud)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppRadius.PillShape)
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                TileAction(Icons.Outlined.SwapHoriz, stringResource(R.string.multiview_swap), onSwap)
+                TileAction(Icons.Outlined.Edit, stringResource(R.string.multiview_replace), onReplace)
+                TileAction(
+                    Icons.Outlined.Fullscreen,
+                    stringResource(R.string.multiview_fullscreen),
+                    onFullscreen,
+                )
+                TileAction(Icons.Outlined.Close, stringResource(R.string.multiview_remove), onRemove)
+            }
+        }
+
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -330,52 +404,98 @@ private fun PlayerTile(
                         listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f)),
                     ),
                 )
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = AppSpacing.Md, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ChannelLogo(
                 url = slot.stream.effectiveLogoUrl,
                 contentDescription = null,
-                size = 26.dp,
+                size = 28.dp,
                 name = slot.stream.displayName,
             )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = slot.stream.displayName,
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Spacer(Modifier.width(AppSpacing.Sm))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = slot.stream.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                MonoLabel(
+                    text = slot.stream.channelNumber?.let {
+                        stringResource(R.string.player_channel_number, it)
+                    } ?: stringResource(R.string.live_on_air),
+                    color = Color.White.copy(alpha = 0.72f),
+                )
+            }
             if (isActive) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                     contentDescription = stringResource(R.string.multiview_audio),
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(20.dp),
                 )
-            }
-        }
-        if (!inPip) {
-            Row(
-                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                TileAction(Icons.Outlined.SwapHoriz, stringResource(R.string.multiview_swap), onSwap)
-                TileAction(Icons.Outlined.Edit, stringResource(R.string.multiview_replace), onReplace)
-                TileAction(Icons.Outlined.Fullscreen, stringResource(R.string.multiview_fullscreen), onFullscreen)
-                TileAction(Icons.Outlined.Close, stringResource(R.string.multiview_remove), onRemove)
             }
         }
         if (isSwapSource) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)),
+                    .border(3.dp, MaterialTheme.colorScheme.primary, shape),
             )
         }
     }
+}
+
+/** "Muted" in the tonal surface: the opposite of the amber audio badge. */
+@Composable
+private fun MutedBadge() {
+    Row(
+        modifier = Modifier
+            .clip(AppRadius.PillShape)
+            .background(LocalExtraColors.current.hud)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppRadius.PillShape)
+            .padding(horizontal = AppSpacing.Sm, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.VolumeOff,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.8f),
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = stringResource(R.string.multiview_muted),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.8f),
+        )
+    }
+}
+
+/** One preset of the grid switcher: mono, rounded, emerald when selected. */
+@Composable
+private fun LayoutPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text = label,
+        style = monoStyle(small = true),
+        maxLines = 1,
+        color = if (selected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        modifier = Modifier
+            .minTouchTarget()
+            .clip(AppRadius.PillShape)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+            )
+            .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+            .clickable(onClick = onClick)
+            .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
+    )
 }
 
 @Composable

@@ -138,8 +138,15 @@ import com.iptvplayer.core.player.ChannelNumberInput
 import kotlin.math.roundToInt
 import com.iptvplayer.core.player.StreamInfo
 import com.iptvplayer.core.ui.LocalWindowWidth
+import com.iptvplayer.core.ui.components.IconPill
+import com.iptvplayer.core.ui.components.LiveBadge
 import com.iptvplayer.core.ui.components.LoadingBox
+import com.iptvplayer.core.ui.components.MonoLabel
+import com.iptvplayer.core.ui.components.PillButton
+import com.iptvplayer.core.ui.components.PillTone
 import com.iptvplayer.core.ui.modifier.tvFocusable
+import com.iptvplayer.core.ui.theme.AppRadius
+import com.iptvplayer.core.ui.theme.AppSpacing
 import com.iptvplayer.core.ui.theme.LocalExtraColors
 import com.iptvplayer.core.ui.theme.LocalIsTv
 import com.iptvplayer.feature.live.ChannelLogo
@@ -595,10 +602,23 @@ fun PlayerScreen(
                 ) { it / 12 },
             exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(120)),
         ) {
+            val streamQuality = remember(playback.info) {
+                val info = playback.info
+                listOfNotNull(
+                    info.resolutionLabel?.takeIf { it.isNotBlank() },
+                    info.videoCodec?.takeIf { it.isNotBlank() },
+                    (info.bitrate.takeIf { it > 0 } ?: info.videoBitrate.toLong())
+                        .takeIf { it > 0 }
+                        // Locale.US: the telemetry uses a dot, like the rest of
+                        // the mono labels; a comma reads as a typo on a TV.
+                        ?.let { "%.1f Mbps".format(java.util.Locale.US, it / 1_000_000.0) },
+                ).joinToString(" · ").ifBlank { null }
+            }
             PlayerOverlay(
                 stream = stream,
                 episode = episode,
                 seriesTitle = seriesTitle,
+                streamQuality = streamQuality,
                 now = now,
                 next = next,
                 playing = playing,
@@ -748,6 +768,8 @@ private fun PlayerOverlay(
     stream: Stream?,
     episode: Episode?,
     seriesTitle: String?,
+    /** "1080p · HEVC · 4.3 Mbps", measured by the player, or null before it reports. */
+    streamQuality: String?,
     now: EpgProgram?,
     next: EpgProgram?,
     playing: Boolean,
@@ -847,11 +869,13 @@ private fun PlayerOverlay(
         discovering = false
     }
 
+    // The scrim is the tonal surface of the app, not pure black: the controls
+    // belong to the same palette as the shell they came from.
     val scrim = Brush.verticalGradient(
         colors = listOf(
-            Color.Black.copy(alpha = 0.72f),
+            MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f),
             Color.Transparent,
-            Color.Black.copy(alpha = 0.85f),
+            MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.95f),
         ),
     )
     Column(
@@ -864,137 +888,113 @@ private fun PlayerOverlay(
             .padding(horizontal = 24.dp, vertical = 16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
+            IconPill(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.action_back),
                 onClick = onBack,
-                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.action_back),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
+            )
+            Spacer(Modifier.width(AppSpacing.Sm))
             when {
                 stream != null -> {
-                    ChannelLogo(
-                        url = stream.effectiveLogoUrl,
-                        contentDescription = null,
-                        size = 36.dp,
-                        name = stream.displayName,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stream.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        stream.channelNumber?.let { number ->
-                            Surface(
-                                color = Color.White.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(6.dp),
-                            ) {
+                    // The header answers "what am I watching, at what quality":
+                    // the channel, its number and the picture the player
+                    // negotiated, all in one pill.
+                    Box(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier
+                                .clip(AppRadius.PillShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant,
+                                    AppRadius.PillShape,
+                                )
+                                .padding(horizontal = AppSpacing.Md, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ChannelLogo(
+                                url = stream.effectiveLogoUrl,
+                                contentDescription = null,
+                                size = 32.dp,
+                                name = stream.displayName,
+                            )
+                            Spacer(Modifier.width(AppSpacing.Sm))
+                            Column {
                                 Text(
-                                    text = stringResource(R.string.player_channel_number, number),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                    text = stream.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val channelLine = stream.channelNumber?.let {
+                                    stringResource(R.string.player_channel_number, it)
+                                }
+                                MonoLabel(
+                                    text = listOfNotNull(channelLine, streamQuality)
+                                        .joinToString(" · "),
                                 )
                             }
                         }
                     }
-                    // Escape hatch for a codec the built-in player cannot read.
-                    if (!compact) {
-                        IconButton(
-                            onClick = {
-                                stream?.let { ExternalPlayer.open(context, it.streamUrl, it.displayName) }
-                            },
-                            modifier = Modifier.tvFocusable(
-                                androidx.compose.foundation.shape.CircleShape,
-                                borderColor = MaterialTheme.colorScheme.primary,
-                            ),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                    Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm)) {
+                        // Escape hatch for a codec the built-in player cannot read.
+                        if (!compact) {
+                            IconPill(
+                                icon = Icons.AutoMirrored.Outlined.OpenInNew,
                                 contentDescription = stringResource(R.string.external_player_open),
-                                tint = MaterialTheme.colorScheme.onSurface,
+                                onClick = {
+                                    stream?.let {
+                                        ExternalPlayer.open(context, it.streamUrl, it.displayName)
+                                    }
+                                },
                             )
                         }
-                    }
-                    // Send to TV: one button opens one dialog with both
-                    // Chromecast routes and DLNA devices.
-                    IconButton(
-                        onClick = {
-                            tvOpen = true
-                            discovering = true
-                            castRoutes.clear()
-                            dlnaDevices.value = emptyList()
-                            scope.launch { discoverTargets() }
-                        },
-                        modifier = Modifier.tvFocusable(
-                            androidx.compose.foundation.shape.CircleShape,
-                            borderColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Cast,
+                        // Send to TV: one button opens one dialog with both
+                        // Chromecast routes and DLNA devices.
+                        IconPill(
+                            icon = Icons.Outlined.Cast,
                             contentDescription = stringResource(R.string.cast_send_to_tv),
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            onClick = {
+                                tvOpen = true
+                                discovering = true
+                                castRoutes.clear()
+                                dlnaDevices.value = emptyList()
+                                scope.launch { discoverTargets() }
+                            },
                         )
-                    }
-                    if (!compact) {
-                        IconButton(
-                            onClick = onAddFloating,
-                            modifier = Modifier.tvFocusable(
-                                androidx.compose.foundation.shape.CircleShape,
-                                borderColor = MaterialTheme.colorScheme.primary,
-                            ),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PictureInPictureAlt,
+                        if (!compact) {
+                            IconPill(
+                                icon = Icons.Outlined.PictureInPictureAlt,
                                 contentDescription = stringResource(R.string.player_floating),
-                                tint = MaterialTheme.colorScheme.onSurface,
+                                onClick = onAddFloating,
                             )
                         }
                     }
                 }
 
-                episode != null -> Column {
-                    seriesTitle?.let { name ->
-                        Text(
-                            text = name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                episode != null -> Box(modifier = Modifier.weight(1f)) {
+                    Column {
+                        seriesTitle?.let { name ->
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        MonoLabel(text = "${episodeLabel(episode)}  ·  ${episode.title}")
                     }
-                    Text(
-                        text = "${episodeLabel(episode)}  ·  ${episode.title}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.7f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
             if (compact) {
                 Box {
-                    IconButton(
+                    IconPill(
+                        icon = Icons.Outlined.MoreVert,
+                        contentDescription = stringResource(R.string.player_more),
                         onClick = { moreOpen = true },
-                        modifier = Modifier.tvFocusable(
-                            CircleShape,
-                            borderColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.MoreVert,
-                            contentDescription = stringResource(R.string.player_more),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    )
                     DropdownMenu(
                         expanded = moreOpen,
                         onDismissRequest = { moreOpen = false },
@@ -1038,27 +1038,19 @@ private fun PlayerOverlay(
                 }
             }
             if (!LocalIsTv.current) {
-                IconButton(
+                IconPill(
+                    icon = Icons.Outlined.PictureInPicture,
+                    contentDescription = stringResource(R.string.player_pip),
                     onClick = onEnterPip,
-                    modifier = Modifier.tvFocusable(
-                        CircleShape,
-                        borderColor = MaterialTheme.colorScheme.primary,
-                    ),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.PictureInPicture,
-                        contentDescription = stringResource(R.string.player_pip),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                )
             }
         }
 
         Spacer(Modifier.weight(1f))
 
-        // On a television the information and the seek bar keep a fixed
-        // measure and sit in the middle of the screen; on a phone they take
-        // the whole width.
+        // On a television the information and the seek bar keep a fixed measure
+        // and sit in the middle of the screen; on a phone they take the whole
+        // width.
         val wide = LocalWindowWidth.current.isExpanded
         val measure = Modifier
             .align(Alignment.CenterHorizontally)
@@ -1066,59 +1058,34 @@ private fun PlayerOverlay(
 
         // Programme information only means something while watching a channel.
         if (stream?.kind == StreamKind.LIVE) {
-            NowNextCard(
+            ProgrammePanel(
                 now = now,
                 next = next,
+                isLive = isLive,
+                position = position,
+                buffered = bufferedPosition,
+                onGoLive = onGoLive,
                 modifier = measure,
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(AppSpacing.Sm))
             TimeshiftBar(
                 position = position,
                 bufferedPosition = bufferedPosition,
                 onSeek = onSeek,
                 modifier = measure,
             )
-            if (isLive) {
-                val behind = bufferedPosition - position > LIVE_EDGE_MS
-                Row(modifier = measure, verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.weight(1f))
-                    TextButton(
-                        onClick = onGoLive,
-                        modifier = Modifier.tvFocusable(
-                            RoundedCornerShape(20.dp),
-                            borderColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    ) {
-                        Text(
-                            text = stringResource(
-                                if (behind) R.string.player_go_live else R.string.player_live,
-                            ),
-                            color = if (behind) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                Color.White.copy(alpha = 0.7f)
-                            },
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(AppSpacing.Md))
         }
 
-        // The controls live in a rounded pill. Round buttons floating on an
-        // open screen look unfinished, and every television player puts them
-        // in a translucent container: the shape of the container matches the
-        // shape of the buttons inside it. It hugs the buttons and sits in the
-        // middle of the screen, the way a television player does it.
+        // The transport dock: one translucent bar shaped like the shell pill, so
+        // the player looks built by the same hand as the rest of the app.
+        val dockShape = AppRadius.PillShape
         Surface(
-            // A dark fill would vanish into the black gradient at the bottom
-            // of the screen: the pill is a light veil with a thin edge, so it
-            // reads as a container over any frame.
-            color = OVERLAY_PANEL_COLOR,
-            shape = OVERLAY_PANEL_SHAPE,
+            color = LocalExtraColors.current.hud,
+            shape = dockShape,
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
-                .border(1.dp, OVERLAY_PANEL_BORDER, OVERLAY_PANEL_SHAPE),
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, dockShape),
         ) {
             PlayerControls(
                 playing = playing,
@@ -1150,7 +1117,7 @@ private fun PlayerOverlay(
                 onAspectRatio = onAspectRatio,
                 onInfo = onInfo,
                 compact = compact,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
     }
@@ -1254,64 +1221,84 @@ private fun episodeLabel(episode: Episode): String =
         stringResource(R.string.series_episode_number, episode.episodeNumber)
     }
 
+/**
+ * The programme bar of the design: what is on air, when it ends, what comes next
+ * and the way back to the live edge, in one translucent panel over the video.
+ */
 @Composable
-private fun NowNextCard(
+private fun ProgrammePanel(
     now: EpgProgram?,
     next: EpgProgram?,
+    isLive: Boolean,
+    position: Long,
+    buffered: Long,
+    onGoLive: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val extra = LocalExtraColors.current
+    val shape = RoundedCornerShape(AppRadius.Xl)
+    // Only while watching behind the live signal is "Go live" the loud action.
+    val behind = isLive && buffered - position > LIVE_EDGE_MS
     Surface(
-        // The same veil the control pill uses: two containers of the overlay
-        // that do not look like each other read as a mistake.
-        color = OVERLAY_PANEL_COLOR,
-        shape = OVERLAY_PANEL_SHAPE,
-        modifier = modifier.border(1.dp, OVERLAY_PANEL_BORDER, OVERLAY_PANEL_SHAPE),
+        color = extra.hud,
+        shape = shape,
+        modifier = modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = AppSpacing.Md, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(R.string.player_now),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = extra.live,
-                )
-                Spacer(Modifier.width(8.dp))
+                if (now != null) {
+                    LiveBadge(label = stringResource(R.string.live_on_air))
+                    Spacer(Modifier.width(AppSpacing.Sm))
+                }
                 Text(
                     text = now?.title ?: stringResource(R.string.player_no_guide),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                if (isLive) {
+                    Spacer(Modifier.width(AppSpacing.Sm))
+                    PillButton(
+                        label = stringResource(R.string.player_go_live),
+                        tone = if (behind) PillTone.Primary else PillTone.Tonal,
+                        onClick = onGoLive,
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (now != null) {
+                    MonoLabel(
+                        text = "${TimeFormat.range(now.startUtc, now.endUtc)}  ·  " +
+                            TimeFormat.duration(now.startUtc, now.endUtc),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                next?.let { upcoming ->
+                    MonoLabel(
+                        text = stringResource(
+                            R.string.player_next_programme,
+                            TimeFormat.time(upcoming.startUtc),
+                            upcoming.title,
+                        ),
+                    )
+                }
             }
             if (now != null) {
-                Text(
-                    text = "${TimeFormat.range(now.startUtc, now.endUtc)}  ·  ${TimeFormat.duration(now.startUtc, now.endUtc)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(
                     progress = { now.progressAt(System.currentTimeMillis()) },
-                    color = extra.live,
-                    trackColor = Color.White.copy(alpha = 0.2f),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp),
-                )
-            }
-            next?.let { upcoming ->
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = stringResource(
-                        R.string.player_next_programme,
-                        TimeFormat.time(upcoming.startUtc),
-                        upcoming.title,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                        .height(4.dp)
+                        .clip(AppRadius.PillShape),
                 )
             }
         }
@@ -1442,7 +1429,11 @@ private fun PlayerControls(
                 contentDescription = stringResource(
                     if (isRecording) R.string.recording_stop else R.string.recording_start,
                 ),
-                tint = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                tint = if (isRecording) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.tertiary
+                },
             )
         }
         // The stream's own tracks, not a guess: the list is what the decoder
@@ -1717,8 +1708,8 @@ private fun InfoPanel(
                 InfoRow(
                     label = stringResource(R.string.player_info_bitrate),
                     value = when {
-                        info.bitrate > 0 -> "%.2f Mbps".format(info.bitrate / 1_000_000.0)
-                        info.videoBitrate > 0 -> "%.2f Mbps".format(info.videoBitrate / 1_000_000.0)
+                        info.bitrate > 0 -> "%.2f Mbps".format(java.util.Locale.US, info.bitrate / 1_000_000.0)
+                        info.videoBitrate > 0 -> "%.2f Mbps".format(java.util.Locale.US, info.videoBitrate / 1_000_000.0)
                         else -> unknown
                     },
                 )
@@ -2228,10 +2219,12 @@ private fun TimeshiftBar(
             draggedValue = null
         },
         valueRange = 0f..max,
+        // The design's scrub bar: emerald for what has played, a tonal track for
+        // what is buffered. White was the last element of the old overlay.
         colors = SliderDefaults.colors(
-            thumbColor = Color.White,
-            activeTrackColor = Color.White,
-            inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+            thumbColor = MaterialTheme.colorScheme.primary,
+            activeTrackColor = MaterialTheme.colorScheme.primary,
+            inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
         ),
         modifier = modifier,
     )
@@ -2259,11 +2252,11 @@ private fun com.iptvplayer.core.player.AspectRatioMode.labelRes(): Int = when (t
  * A dark fill vanishes into the black gradient at the bottom of the screen, so
  * the panels carry a thin light edge that reads as a container over any frame.
  */
-private val OVERLAY_PANEL_COLOR = Color.Black.copy(alpha = 0.55f)
-private val OVERLAY_PANEL_BORDER = Color.White.copy(alpha = 0.16f)
+private val OVERLAY_PANEL_COLOR = Color(0xFF10141A).copy(alpha = 0.88f)
+private val OVERLAY_PANEL_BORDER = Color(0xFF3C4A42)
 
 /** One radius for every floating panel of the overlay. */
-private val OVERLAY_PANEL_SHAPE = RoundedCornerShape(20.dp)
+private val OVERLAY_PANEL_SHAPE = RoundedCornerShape(AppRadius.Xxl)
 
 /** The width of the seek bar, the measure that reads well from a sofa. */
 private val TIMESHIFT_WIDTH = 520.dp

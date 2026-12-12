@@ -11,7 +11,7 @@ enum class ThemeMode { Dark, Light, System }
  * Accent colours the viewer can pick for the app chrome. TV-first values: each
  * one has to stay legible over near-black surfaces and read from the sofa.
  */
-enum class AccentColor { Azure, Teal, Mint, Amber, Orange, Rose, Red, Violet, Sand, Mono }
+enum class AccentColor { Emerald, Azure, Teal, Mint, Amber, Orange, Rose, Red, Violet, Sand, Mono }
 
 /** Live stream container asked from an Xtream panel. */
 enum class OutputFormat { TS, HLS }
@@ -31,7 +31,7 @@ data class AppSettings(
     /** Optional TMDB key the viewer enters to fetch missing series artwork. */
     val tmdbApiKey: String = "",
     /** Colour of buttons, focus borders and the selected dock item. */
-    val primaryAccent: AccentColor = AccentColor.Azure,
+    val primaryAccent: AccentColor = AccentColor.Emerald,
     /** Second colour: programme times, badges and secondary highlights. */
     val secondaryAccent: AccentColor = AccentColor.Amber,
     val useHardwareDecoding: Boolean = true,

@@ -27,7 +27,7 @@ class SettingsRepository @Inject constructor(
         AppSettings(
             themeMode = prefs[KEY_THEME_MODE].toThemeMode(),
             tmdbApiKey = prefs[KEY_TMDB_KEY].orEmpty(),
-            primaryAccent = enumOrDefault(prefs[KEY_PRIMARY_ACCENT], AccentColor.Azure),
+            primaryAccent = enumOrDefault(prefs[KEY_PRIMARY_ACCENT], AccentColor.Emerald),
             secondaryAccent = enumOrDefault(prefs[KEY_SECONDARY_ACCENT], AccentColor.Amber),
             useHardwareDecoding = prefs[KEY_HARDWARE_DECODING] ?: true,
             lowLatencyMode = prefs[KEY_LOW_LATENCY] ?: false,

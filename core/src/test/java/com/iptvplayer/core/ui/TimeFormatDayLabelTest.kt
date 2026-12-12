@@ -39,7 +39,10 @@ class TimeFormatDayLabelTest {
         val lastWeek = today.minusDays(7)
         val epochMillis = noon(lastWeek)
         assertNull(TimeFormat.dayLabelRes(epochMillis))
-        val expected = lastWeek.format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))
+        // The app ships one language, so its dates stay in that language even on
+        // a device configured in another: a Spanish month inside an English
+        // screen reads as a bug.
+        val expected = lastWeek.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))
         assertEquals(expected, TimeFormat.dayLabel(epochMillis))
     }
 }

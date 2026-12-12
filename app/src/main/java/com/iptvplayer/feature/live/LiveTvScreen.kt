@@ -1,49 +1,59 @@
 package com.iptvplayer.feature.live
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import com.iptvplayer.core.ui.PinDialog
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.padding
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
@@ -51,19 +61,37 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.iptvplayer.core.R
+import com.iptvplayer.core.common.TimeFormat
+import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
-import com.iptvplayer.core.ui.components.CategoryChips
-import com.iptvplayer.core.ui.components.CategoryRail
-import com.iptvplayer.core.ui.components.CategoryRailWidth
+import com.iptvplayer.core.ui.LocalWindowWidth
+import com.iptvplayer.core.ui.PinDialog
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
-import com.iptvplayer.core.ui.components.FavouritesFilterChip
-import com.iptvplayer.core.ui.components.HeroBanner
+import com.iptvplayer.core.ui.components.LiveBadge
 import com.iptvplayer.core.ui.components.LoadingBox
+import com.iptvplayer.core.ui.components.MonoLabel
+import com.iptvplayer.core.ui.components.MonoTag
+import com.iptvplayer.core.ui.components.PillButton
+import com.iptvplayer.core.ui.components.PillTone
 import com.iptvplayer.core.ui.components.PlaylistChips
+import com.iptvplayer.core.ui.modifier.minTouchTarget
+import com.iptvplayer.core.ui.modifier.tvFocusable
+import com.iptvplayer.core.ui.theme.AppRadius
+import com.iptvplayer.core.ui.theme.AppSpacing
 import com.iptvplayer.core.ui.theme.LocalIsTv
+import kotlinx.coroutines.launch
 
+/**
+ * Live TV: a featured channel on top, the filters as one scrollable chip row, and
+ * the channels as a two-column grid of cards.
+ *
+ * The featured card follows the D-pad: whichever card has focus becomes the
+ * spotlight, the way a television home screen behaves. Nothing here decides what
+ * plays, which channel is on air, or how EPG is matched; the screen only renders
+ * the state the view model already publishes.
+ */
 @Composable
 fun LiveTvScreen(
     onOpenStream: (Stream, Long?) -> Unit,
@@ -74,9 +102,9 @@ fun LiveTvScreen(
 ) {
     val isTv = LocalIsTv.current
     val overscan = if (isTv) 48.dp else 0.dp
-    // A smaller vertical inset: only the top of the rail and of the chip stack
-    // would ever be clipped, and the list already scrolls past the bottom.
-    val verticalOverscan = if (isTv) 24.dp else 0.dp
+    // A smaller vertical inset: only the top of the chip stack would ever be
+    // clipped, and the grid already scrolls past the bottom.
+    val verticalOverscan = if (isTv) AppSpacing.Md else 0.dp
     val playlists by viewModel.playlistList.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
@@ -114,7 +142,7 @@ fun LiveTvScreen(
     var managingGroups by remember { mutableStateOf(false) }
     var longPressed by remember { mutableStateOf<Stream?>(null) }
     var availableChannels by remember { mutableStateOf<List<String>>(emptyList()) }
-    androidx.compose.runtime.LaunchedEffect(mappingStream) {
+    LaunchedEffect(mappingStream) {
         availableChannels = mappingStream?.let { viewModel.availableEpgChannels(it.playlistId) } ?: emptyList()
     }
 
@@ -239,149 +267,470 @@ fun LiveTvScreen(
             modifier = modifier.padding(horizontal = overscan, vertical = verticalOverscan),
         )
 
-        isTv -> Row(modifier = modifier.fillMaxSize().padding(horizontal = overscan, vertical = verticalOverscan)) {
-            CategoryRail(
-                categories = categories,
-                selectedId = filters.categoryId,
-                allLabel = allCategories,
-                onSelect = viewModel::selectCategory,
-                modifier = Modifier
-                    .width(CategoryRailWidth)
-                    .fillMaxHeight(),
+        else -> LiveContent(
+            channels = channels,
+            categories = categories,
+            playlists = playlists,
+            filters = filters,
+            tags = tags,
+            nowPlaying = nowPlaying,
+            channelCount = channelCount ?: 0,
+            favouriteUids = favouriteUids,
+            qualityLabels = qualityLabels,
+            lastPosition = lastPosition,
+            hasPin = hasPin,
+            lockedCount = lockedCategories,
+            allCategories = allCategories,
+            allPlaylists = allPlaylists,
+            onSelectCategory = viewModel::selectCategory,
+            onSelectTag = viewModel::selectTag,
+            onSelectPlaylist = viewModel::selectPlaylist,
+            onToggleFavourites = viewModel::toggleFavouritesOnly,
+            onToggleRadio = viewModel::toggleRadioOnly,
+            onToggleQualitySort = viewModel::toggleQualitySort,
+            onManageGroups = { managingGroups = true },
+            onUnlockGroups = {
+                pinWrong = false
+                pinPrompt = true
+            },
+            onChannelFocused = viewModel::onChannelFocused,
+            onChannelClick = openChannel,
+            onToggleFavourite = viewModel::toggleFavourite,
+            onMapEpg = { stream -> mappingStream = stream },
+            onManage = { stream -> managingStream = stream },
+            onLongPress = { stream -> longPressed = stream },
+            onOpenMultiview = onOpenMultiview,
+            modifier = modifier
+                .fillMaxSize()
+                .padding(horizontal = overscan, vertical = verticalOverscan),
+        )
+    }
+}
+
+@Composable
+private fun LiveContent(
+    channels: LazyPagingItems<Stream>,
+    categories: List<Category>,
+    playlists: List<com.iptvplayer.core.data.model.Playlist>,
+    filters: LiveFilters,
+    tags: List<String>,
+    nowPlaying: Map<String, EpgProgram>,
+    channelCount: Int,
+    favouriteUids: Set<String>,
+    qualityLabels: Map<Long, String>,
+    lastPosition: LiveTvViewModel.ChannelPosition?,
+    hasPin: Boolean,
+    lockedCount: Int,
+    allCategories: String,
+    allPlaylists: String,
+    onSelectCategory: (Long?) -> Unit,
+    onSelectTag: (String?) -> Unit,
+    onSelectPlaylist: (Long?) -> Unit,
+    onToggleFavourites: () -> Unit,
+    onToggleRadio: () -> Unit,
+    onToggleQualitySort: () -> Unit,
+    onManageGroups: () -> Unit,
+    onUnlockGroups: () -> Unit,
+    onChannelFocused: (Int, Long) -> Unit,
+    onChannelClick: (Stream) -> Unit,
+    onToggleFavourite: (Stream) -> Unit,
+    onMapEpg: (Stream) -> Unit,
+    onManage: (Stream) -> Unit,
+    onLongPress: (Stream) -> Unit,
+    onOpenMultiview: (Long?, Long?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // The spotlight follows focus, so it is held as state read by one composable:
+    // a D-pad move recomposes the banner, not the grid.
+    val focused = remember { mutableStateOf<Stream?>(null) }
+
+    Column(modifier = modifier) {
+        FeaturedSection(
+            paged = channels,
+            focused = focused,
+            nowPlaying = nowPlaying,
+            qualityLabels = qualityLabels,
+            onPlay = onChannelClick,
+            onAddToMultiview = { stream -> onOpenMultiview(stream.playlistId, stream.categoryId) },
+        )
+        LiveFilterRow(
+            categories = categories,
+            filters = filters,
+            tags = tags,
+            allCategories = allCategories,
+            count = channelCount,
+            hasPin = hasPin,
+            lockedCount = lockedCount,
+            onSelectCategory = onSelectCategory,
+            onSelectTag = onSelectTag,
+            onToggleFavourites = onToggleFavourites,
+            onToggleRadio = onToggleRadio,
+            onToggleQualitySort = onToggleQualitySort,
+            onUnlockGroups = onUnlockGroups,
+            onManageGroups = onManageGroups,
+            modifier = Modifier.padding(vertical = AppSpacing.Sm),
+        )
+        if (playlists.size > 1) {
+            PlaylistChips(
+                playlists = playlists,
+                selectedId = filters.playlistId,
+                allLabel = allPlaylists,
+                onSelect = onSelectPlaylist,
             )
-            VerticalDivider(modifier = Modifier.fillMaxHeight())
-            Column(modifier = Modifier.weight(1f)) {
+        }
+        ChannelGrid(
+            items = channels,
+            nowPlaying = nowPlaying,
+            favouriteUids = favouriteUids,
+            qualityLabels = qualityLabels,
+            lastPosition = lastPosition,
+            onChannelFocused = onChannelFocused,
+            onChannelClick = onChannelClick,
+            onToggleFavourite = onToggleFavourite,
+            onMapEpg = onMapEpg,
+            onManage = onManage,
+            onLongPress = onLongPress,
+            onFocused = { stream -> focused.value = stream },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/**
+ * The channel on top of the screen: what is on air right now on the channel the
+ * viewer is pointing at, with the two actions that matter from a sofa.
+ *
+ * Only the left panel is artwork: the panel is tonal, because a live channel does
+ * not ship a poster, and the logo on top of it is the real identifying asset.
+ */
+@Composable
+private fun FeaturedSection(
+    paged: LazyPagingItems<Stream>,
+    focused: androidx.compose.runtime.MutableState<Stream?>,
+    nowPlaying: Map<String, EpgProgram>,
+    qualityLabels: Map<Long, String>,
+    onPlay: (Stream) -> Unit,
+    onAddToMultiview: (Stream) -> Unit,
+) {
+    // peek() throws on an empty snapshot, so the guard is not optional: the grid
+    // composes before the first page arrives.
+    val channel = focused.value ?: if (paged.itemCount > 0) paged.peek(0) else null
+    channel ?: return
+    val program = channel.nowPlayingIn(nowPlaying)
+    val quality = qualityLabels[channel.id]
+        ?: com.iptvplayer.core.player.ChannelQuality.estimate(channel.displayName)?.let { "≈ $it" }
+    FeaturedChannelCard(
+        channel = channel,
+        program = program,
+        quality = quality,
+        onPlay = { onPlay(channel) },
+        onAddToMultiview = { onAddToMultiview(channel) },
+        modifier = Modifier.padding(top = AppSpacing.Sm),
+    )
+}
+
+@Composable
+private fun FeaturedChannelCard(
+    channel: Stream,
+    program: EpgProgram?,
+    quality: String?,
+    onPlay: () -> Unit,
+    onAddToMultiview: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isTv = LocalIsTv.current
+    val shape = RoundedCornerShape(AppRadius.Xxl)
+    val now = System.currentTimeMillis()
+    val panelWidth = if (isTv) 220.dp else 108.dp
+    val panelStart = MaterialTheme.colorScheme.surfaceContainerHighest
+    val panelEnd = MaterialTheme.colorScheme.surfaceContainerLow
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            // The artwork panel is painted, not laid out: a live channel has no
+            // poster, and drawing it lets the card take the height its text
+            // needs instead of reserving a fixed image box.
+            .drawBehind {
+                val width = panelWidth.toPx()
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(panelStart, panelEnd),
+                        endX = width,
+                    ),
+                    size = androidx.compose.ui.geometry.Size(width, size.height),
+                )
+            }
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(panelWidth)
+                .padding(AppSpacing.Md),
+            contentAlignment = Alignment.Center,
+        ) {
+            ChannelLogo(
+                url = channel.effectiveLogoUrl,
+                contentDescription = channel.displayName,
+                name = channel.displayName,
+                size = if (isTv) 96.dp else 56.dp,
+            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = AppSpacing.Lg, vertical = AppSpacing.Md),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+            ) {
+                // "On air" is a claim about a programme: without one, the badge
+                // would be lying about the channel.
+                if (program != null) {
+                    LiveBadge(label = stringResource(R.string.live_on_air))
+                }
+                quality?.let { MonoTag(text = it) }
+            }
+            val number = channel.manualNumber ?: channel.channelNumber
+            MonoLabel(
+                text = if (number != null) {
+                    stringResource(R.string.live_channel_line, number, channel.displayName)
+                } else {
+                    channel.displayName
+                },
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = program?.title ?: stringResource(R.string.live_no_guide),
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            program?.description?.takeIf { it.isNotBlank() }?.let { description ->
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (program != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    FavouritesFilterChip(
-                        selected = filters.favouritesOnly,
-                        onToggle = viewModel::toggleFavouritesOnly,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                    )
-                    FilterChip(
-                        selected = filters.radioOnly,
-                        onClick = viewModel::toggleRadioOnly,
-                        label = { Text(stringResource(R.string.live_radio)) },
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                    FilterChip(
-                        selected = filters.sortByQuality,
-                        onClick = viewModel::toggleQualitySort,
-                        label = { Text(stringResource(R.string.live_sort_quality)) },
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                    if (hasPin && lockedCategories > 0 && categories.none { it.locked }) {
-                        FilterChip(
-                            selected = false,
-                            onClick = {
-                                pinWrong = false
-                                pinPrompt = true
-                            },
-                            label = { Text(stringResource(R.string.parental_locked_groups)) },
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    MultiviewButton {
-                        onOpenMultiview(filters.playlistId, filters.categoryId)
-                    }
-                    IconButton(onClick = { managingGroups = true }) {
-                        Icon(
-                            imageVector = Icons.Outlined.Tune,
-                            contentDescription = stringResource(R.string.manage_groups_open),
-                        )
-                    }
-                }
-                TagChips(tags = tags, selected = filters.tag, onSelect = viewModel::selectTag)
-                if (playlists.size > 1) {
-                    PlaylistChips(
-                        playlists = playlists,
-                        selectedId = filters.playlistId,
-                        allLabel = allPlaylists,
-                        onSelect = viewModel::selectPlaylist,
+                    MonoLabel(text = TimeFormat.range(program.startUtc, program.endUtc))
+                    MonoLabel(
+                        text = stringResource(
+                            R.string.live_programme_progress,
+                            (program.progressAt(now) * 100).toInt(),
+                            TimeFormat.duration(now, program.endUtc),
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                ChannelList(
-                    items = channels,
-                    nowPlaying = nowPlaying,
-                    favouriteUids = favouriteUids,
-                    qualityLabels = qualityLabels,
-                    lastPosition = lastPosition,
-                    onChannelFocused = viewModel::onChannelFocused,
-                    onChannelClick = openChannel,
-                    onToggleFavourite = viewModel::toggleFavourite,
-                    onMapEpg = { stream -> mappingStream = stream },
-                    onManage = { stream -> managingStream = stream },
-                    onLongPress = { stream -> longPressed = stream },
-                    modifier = Modifier.weight(1f),
+                LinearProgressIndicator(
+                    progress = { program.progressAt(now) },
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(AppRadius.PillShape),
+                )
+            }
+            Spacer(Modifier.height(AppSpacing.Xs))
+            Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm)) {
+                PillButton(
+                    label = stringResource(R.string.live_watch_now),
+                    icon = Icons.Outlined.LiveTv,
+                    tone = PillTone.Primary,
+                    onClick = onPlay,
+                )
+                PillButton(
+                    label = stringResource(R.string.live_add_multiview),
+                    icon = Icons.Outlined.GridView,
+                    onClick = onAddToMultiview,
                 )
             }
         }
+    }
+}
 
-        else -> Column(modifier = modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            ) {
-                FavouritesFilterChip(
+/**
+ * One scrollable row of filters: favourites, radio, best picture, the locked
+ * groups and every category, with the size of the list at the end.
+ */
+@Composable
+private fun LiveFilterRow(
+    categories: List<Category>,
+    filters: LiveFilters,
+    tags: List<String>,
+    allCategories: String,
+    count: Int,
+    hasPin: Boolean,
+    lockedCount: Int,
+    onSelectCategory: (Long?) -> Unit,
+    onSelectTag: (String?) -> Unit,
+    onToggleFavourites: () -> Unit,
+    onToggleRadio: () -> Unit,
+    onToggleQualitySort: () -> Unit,
+    onUnlockGroups: () -> Unit,
+    onManageGroups: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LazyRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+            contentPadding = PaddingValues(end = AppSpacing.Md),
+        ) {
+            item(key = "all") {
+                FilterPill(
+                    label = allCategories,
+                    selected = filters.categoryId == null && !filters.favouritesOnly && filters.tag == null,
+                    onClick = { onSelectCategory(null) },
+                )
+            }
+            item(key = "favourites") {
+                FilterPill(
+                    label = stringResource(R.string.favourite_filter),
                     selected = filters.favouritesOnly,
-                    onToggle = viewModel::toggleFavouritesOnly,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    icon = Icons.Outlined.StarBorder,
+                    onClick = onToggleFavourites,
                 )
-                FilterChip(
+            }
+            item(key = "radio") {
+                FilterPill(
+                    label = stringResource(R.string.live_radio),
                     selected = filters.radioOnly,
-                    onClick = viewModel::toggleRadioOnly,
-                    label = { Text(stringResource(R.string.live_radio)) },
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    onClick = onToggleRadio,
                 )
-                Spacer(Modifier.weight(1f))
-                MultiviewButton {
-                    onOpenMultiview(filters.playlistId, filters.categoryId)
-                }
-                IconButton(onClick = { managingGroups = true }) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = stringResource(R.string.manage_groups_open),
+            }
+            item(key = "quality") {
+                FilterPill(
+                    label = stringResource(R.string.live_sort_quality),
+                    selected = filters.sortByQuality,
+                    onClick = onToggleQualitySort,
+                )
+            }
+            // The parental gate is a real action, not a filter: it belongs beside
+            // the list it unlocks.
+            if (hasPin && lockedCount > 0 && categories.none { it.locked }) {
+                item(key = "locked") {
+                    FilterPill(
+                        label = stringResource(R.string.parental_locked_groups),
+                        selected = false,
+                        onClick = onUnlockGroups,
                     )
                 }
             }
-            TagChips(tags = tags, selected = filters.tag, onSelect = viewModel::selectTag)
-            if (playlists.size > 1) {
-                PlaylistChips(
-                    playlists = playlists,
-                    selectedId = filters.playlistId,
-                    allLabel = allPlaylists,
-                    onSelect = viewModel::selectPlaylist,
+            items(tags, key = { "tag-$it" }) { tag ->
+                FilterPill(
+                    label = "#$tag",
+                    selected = tag == filters.tag,
+                    onClick = { onSelectTag(if (tag == filters.tag) null else tag) },
                 )
             }
-            CategoryChips(
-                categories = categories,
-                selectedId = filters.categoryId,
-                allLabel = allCategories,
-                onSelect = viewModel::selectCategory,
-            )
-            ChannelList(
-                items = channels,
-                nowPlaying = nowPlaying,
-                favouriteUids = favouriteUids,
-                qualityLabels = qualityLabels,
-                lastPosition = lastPosition,
-                onChannelFocused = viewModel::onChannelFocused,
-                onChannelClick = openChannel,
-                onToggleFavourite = viewModel::toggleFavourite,
-                onMapEpg = { stream -> mappingStream = stream },
-                onManage = { stream -> managingStream = stream },
-                onLongPress = { stream -> longPressed = stream },
-                modifier = Modifier.weight(1f),
+            items(categories, key = { "cat-${it.id}" }) { category ->
+                FilterPill(
+                    label = category.customName ?: category.name,
+                    selected = category.id == filters.categoryId,
+                    onClick = { onSelectCategory(category.id) },
+                )
+            }
+        }
+        Spacer(Modifier.width(AppSpacing.Md))
+        MonoLabel(text = stringResource(R.string.live_channels_count, "%,d".format(java.util.Locale.US, count)))
+        Spacer(Modifier.width(AppSpacing.Sm))
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(AppRadius.PillShape)
+                .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+                .clickable(onClick = onManageGroups),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Tune,
+                contentDescription = stringResource(R.string.manage_groups_open),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
             )
         }
     }
 }
 
+/** A filter chip of the design: 40 dp tall, emerald when selected. */
 @Composable
-private fun ChannelList(
+private fun FilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+) {
+    Row(
+        modifier = Modifier
+            .minTouchTarget()
+            .clip(AppRadius.PillShape)
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+            )
+            .then(
+                if (selected) {
+                    Modifier
+                } else {
+                    Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppRadius.PillShape)
+                },
+            )
+            .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+            .clickable(onClick = onClick)
+            .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.secondary
+                },
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ChannelGrid(
     items: LazyPagingItems<Stream>,
     nowPlaying: Map<String, EpgProgram>,
     favouriteUids: Set<String>,
@@ -393,6 +742,7 @@ private fun ChannelList(
     onMapEpg: (Stream) -> Unit,
     onManage: (Stream) -> Unit,
     onLongPress: (Stream) -> Unit,
+    onFocused: (Stream) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val refresh = items.loadState.refresh
@@ -412,26 +762,33 @@ private fun ChannelList(
         )
 
         else -> {
-            val listState = rememberLazyListState()
+            // The design is a two-column grid for the 10-foot layout; a phone
+            // keeps one column, where the same card has room for its telemetry.
+            val wide = LocalIsTv.current || LocalWindowWidth.current.isExpanded
+            val columns = if (wide) 2 else 1
+            val gridState = rememberLazyGridState()
             val target = remember { FocusRequester() }
             var restored by remember { mutableStateOf(false) }
             // Coming back from the player must land on the channel that was
             // playing, not on whatever happens to be first. The scroll and the
-            // id live in the ViewModel because this screen is disposed while
-            // the player is on top.
+            // id live in the ViewModel because this screen is disposed while the
+            // player is on top.
             LaunchedEffect(items.itemCount, lastPosition?.id) {
                 val saved = lastPosition ?: return@LaunchedEffect
                 if (restored) return@LaunchedEffect
                 val loaded = items.itemSnapshotList.items.any { it?.id == saved.id }
                 if (!loaded) return@LaunchedEffect
-                runCatching { listState.scrollToItem(saved.index) }
+                runCatching { gridState.scrollToItem(saved.index) }
                 withFrameNanos { }
                 if (runCatching { target.requestFocus() }.isSuccess) restored = true
             }
-            LazyColumn(
-                state = listState,
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(columns),
                 modifier = modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = 8.dp),
+                contentPadding = PaddingValues(top = AppSpacing.Xs, bottom = AppSpacing.Lg),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
             ) {
                 items(count = items.itemCount, key = items.itemKey { it.id }) { index ->
                     val stream = items[index]
@@ -450,7 +807,10 @@ private fun ChannelList(
                                     .estimate(stream.displayName)
                                     ?.let { "≈ $it" },
                             focusRequester = if (lastPosition?.id == stream.id) target else null,
-                            onFocused = { onChannelFocused(index, stream.id) },
+                            onFocused = {
+                                onChannelFocused(index, stream.id)
+                                onFocused(stream)
+                            },
                         )
                     }
                 }
@@ -458,39 +818,6 @@ private fun ChannelList(
         }
     }
 }
-
-
-@Composable
-private fun MultiviewButton(onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
-        Icon(
-            imageVector = Icons.Outlined.GridView,
-            contentDescription = stringResource(R.string.multiview_open),
-        )
-    }
-}
-
-/** Chips of the user's own tags; empty until a channel is tagged. */
-@Composable
-private fun TagChips(tags: List<String>, selected: String?, onSelect: (String) -> Unit) {
-    if (tags.isEmpty()) return
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        tags.forEach { tag ->
-            FilterChip(
-                selected = tag == selected,
-                onClick = { onSelect(tag) },
-                label = { Text("#$tag") },
-            )
-        }
-    }
-}
-
 
 /**
  * The user's extra URLs for a channel: what the player tries after the

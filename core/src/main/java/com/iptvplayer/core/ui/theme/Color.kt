@@ -3,48 +3,66 @@ package com.iptvplayer.core.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * App palette. Designed TV-first: very dark surfaces (less eye strain and a
- * better contrast against video) plus a high-legibility blue accent that reads
- * well from across a living room.
+ * The app palette, taken verbatim from the exported design system.
+ *
+ * Two rules keep the interface coherent:
+ * - The neutrals are tonal, never pure black. Surfaces climb from
+ *   [SurfaceLowest] to [SurfaceHighest] so an elevated card is a lighter slab
+ *   instead of a border on a void.
+ * - Colour carries meaning, not decoration. [Emerald] is focus and progress,
+ *   [Amber] is "live" and "audio active", [Coral] is recording and errors.
  */
 internal object Palette {
-    // Primary accent (Apple-style vibrant blue)
-    val Azure = Color(0xFF0A84FF)
-    val AzureDeep = Color(0xFF0040DD)
-    val AzureSoft = Color(0xFF64B5FF)
+    // Brand: emerald.
+    val Emerald = Color(0xFF4EDEA3)
+    val EmeraldOn = Color(0xFF003824)
+    val EmeraldContainer = Color(0xFF10B981)
+    val EmeraldOnContainer = Color(0xFF00422B)
+    val EmeraldDeep = Color(0xFF006C49)
 
-    // Secondary: amber for time / programme data
-    val Amber = Color(0xFFFFB454)
-    val AmberDeep = Color(0xFF5C3B10)
+    // Live and audio badges.
+    val Amber = Color(0xFFFFB95F)
+    val AmberOn = Color(0xFF472A00)
+    val AmberContainer = Color(0xFFEE9800)
+    val AmberOnContainer = Color(0xFF5B3800)
 
-    // Tertiary: violet for EPG / metadata
-    val Violet = Color(0xFFA78BFA)
-    val VioletDeep = Color(0xFF3B2E63)
+    // Recording, destructive and alert states.
+    val Coral = Color(0xFFFFB3AF)
+    val CoralOn = Color(0xFF650911)
+    val CoralContainer = Color(0xFFFC7C78)
+    val CoralOnContainer = Color(0xFF711419)
 
-    // Live / recording reds
-    val Live = Color(0xFFFF5A5A)
-    val LiveDeep = Color(0xFF5A1E1E)
+    val ErrorSoft = Color(0xFF93000A)
+    val ErrorOnSoft = Color(0xFFFFDAD6)
 
-    val Green = Color(0xFF6BD39A)
-    val GreenDeep = Color(0xFF123B27)
+    // Tonal dark surfaces, darkest to lightest.
+    val SurfaceLowest = Color(0xFF0A0E14)
+    val Night = Color(0xFF10141A)
+    val SurfaceLow = Color(0xFF181C22)
+    val SurfaceContainer = Color(0xFF1C2026)
+    val SurfaceHigh = Color(0xFF262A31)
+    val SurfaceHighest = Color(0xFF31353C)
+    val SurfaceBright = Color(0xFF353940)
 
-    // Dark neutrals (Apple TV: near-black with subtle elevation)
-    val Ink = Color(0xFF000000)
-    val Night = Color(0xFF0A0A0A)
-    val NightSoft = Color(0xFF1C1C1E)
-    val Slate = Color(0xFF2C2C2E)
-    val SlateHigh = Color(0xFF3A3A3C)
-    val Outline = Color(0xFF38383A)
-    val OutlineSoft = Color(0xFF2C2C2E)
-    val TextPrimary = Color(0xFFFFFFFF)
-    val TextSecondary = Color(0xFFEBEBF5) // 60% in Apple's spec, approximated
+    val OnSurface = Color(0xFFDFE2EB)
+    val SurfaceVariant = Color(0xFF3C4A42)
+    val OnSurfaceVariant = Color(0xFFBBCABF)
+    val Outline = Color(0xFF86948A)
+    val OutlineVariant = Color(0xFF3C4A42)
+    val InverseSurface = Color(0xFFDFE2EB)
+    val InverseOnSurface = Color(0xFF2D3137)
 
-    // Light neutrals (light theme for phones)
-    val Paper = Color(0xFFF6F8FC)
-    val PaperSoft = Color(0xFFFFFFFF)
-    val PaperSlate = Color(0xFFE4E9F2)
-    val InkText = Color(0xFF10151C)
-    val InkSecondary = Color(0xFF4A5364)
-    val OutlineLight = Color(0xFFB9C2D0)
-    val AzureOnLight = Color(0xFF0A63A8)
+    /** Only for content letterboxing and the scrim behind video. */
+    val Black = Color(0xFF000000)
+
+    // Light surfaces for phones: the same green-tinted neutrals, inverted.
+    val Paper = Color(0xFFF2F6F4)
+    val PaperSoft = Color(0xFFFBFDFC)
+    val PaperSlate = Color(0xFFE1E9E5)
+    val InkText = Color(0xFF121915)
+    val InkSecondary = Color(0xFF41544B)
+    val OutlineLight = Color(0xFFB4C2BB)
+    val EmeraldOnLight = Color(0xFF1B7F5C)
+    val AmberOnLight = Color(0xFF8A5200)
+    val CoralOnLight = Color(0xFFA3272C)
 }
