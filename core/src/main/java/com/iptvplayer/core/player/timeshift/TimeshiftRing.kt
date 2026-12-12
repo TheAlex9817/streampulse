@@ -28,12 +28,14 @@ class TimeshiftRing(
     // is being appended, which kills the process.
     private val segments = ArrayDeque<TimeshiftSegment>()
 
+    // The longest chunk this ring ever published. The HLS target duration must
+    // not shrink while a client holds the playlist: it saw a 5 and would reject
+    // a reload that says 1.
+    private var longest = 0.0
+
     val size: Int get() = synchronized(segments) { segments.size }
 
     val totalBytes: Long get() = synchronized(segments) { segments.sumOf { it.bytes } }
-
-    /** Seconds of live that can be rewound right now. */
-    val windowSeconds: Double get() = synchronized(segments) { segments.sumOf { it.seconds } }
 
     /** True once there is enough for a player to open the playlist. */
     val ready: Boolean get() = synchronized(segments) { segments.size >= MIN_SEGMENTS }
@@ -41,6 +43,7 @@ class TimeshiftRing(
     fun add(segment: TimeshiftSegment) {
         synchronized(segments) {
             if (segments.any { it.sequence == segment.sequence }) return
+            if (segment.seconds > longest) longest = segment.seconds
             segments.addLast(segment)
             evictLocked()
         }
@@ -67,8 +70,14 @@ class TimeshiftRing(
 
     fun all(): List<TimeshiftSegment> = synchronized(segments) { segments.toList() }
 
-    /** The HLS playlist a player reads, as a live window without an end list. */
-    fun playlist(): String = synchronized(segments) {
+    /**
+     * The HLS playlist a player reads.
+     *
+     * [closed] marks the window as finished: the upstream is gone, so the player
+     * plays out what is left and stops at the edge instead of buffering forever
+     * against a live edge that no longer moves.
+     */
+    fun playlist(closed: Boolean = false): String = synchronized(segments) {
         val first = segments.first()
         return buildString {
             appendLine("#EXTM3U")
@@ -76,13 +85,14 @@ class TimeshiftRing(
             // The longest chunk really published, not a fixed guess: on a channel
             // of another bitrate a fixed value makes the window lie about its
             // length and the scrub bar drift.
-            val target = segments.maxOf { it.seconds }.coerceAtLeast(segmentSeconds)
+            val target = longest.coerceAtLeast(segmentSeconds)
             appendLine("#EXT-X-TARGETDURATION:${ceil(target).toInt()}")
             appendLine("#EXT-X-MEDIA-SEQUENCE:${first.sequence}")
             segments.forEach { segment ->
                 appendLine("#EXTINF:${"%.3f".format(java.util.Locale.US, segment.seconds)},")
                 appendLine(segment.name)
             }
+            if (closed) appendLine("#EXT-X-ENDLIST")
         }
     }
 

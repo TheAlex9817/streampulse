@@ -52,5 +52,4 @@ class FavouriteRepository @Inject constructor(
         }
     }
 
-    suspend fun deleteForPlaylist(playlistId: Long) = dao.deleteForPlaylist(playlistId)
 }

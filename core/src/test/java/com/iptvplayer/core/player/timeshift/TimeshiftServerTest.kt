@@ -1,0 +1,142 @@
+package com.iptvplayer.core.player.timeshift
+
+import java.net.HttpURLConnection
+import java.net.URL
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The loopback end, over real sockets.
+ *
+ * The proxy is the only way the player reaches a live channel, so its contract
+ * is worth a test: a playlist is served only when the window can actually be
+ * moved in, and a segment named in a playlist can be fetched.
+ */
+class TimeshiftServerTest {
+
+    private fun segment(n: Long) =
+        TimeshiftSegment(sequence = n, name = "seg_$n.ts", bytes = 1_000, seconds = 1.0)
+
+    private fun portOf(server: TimeshiftServer): String =
+        server.playlistUrl().removePrefix("http://127.0.0.1:").substringBefore('/')
+
+    private fun getBytes(url: String): Pair<Int, Int> {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 2_000
+        connection.readTimeout = 2_000
+        return try {
+            val code = connection.responseCode
+            val size = connection.inputStream?.use { it.readBytes().size } ?: 0
+            code to size
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun get(url: String): Pair<Int, String> {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 2_000
+        connection.readTimeout = 2_000
+        return try {
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }
+                .orEmpty()
+            code to body
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    @Test
+    fun `the playlist waits until the window can be moved in`() {
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
+        val store = MemorySegmentStore()
+        val server = TimeshiftServer(ring, store, "http://upstream/live.ts", firstSegmentWaitMs = 100)
+        server.start()
+        try {
+            // One segment is not a window: a player that opens it cannot seek.
+            ring.add(segment(0))
+            store.put("seg_0.ts", ByteArray(16))
+            assertEquals(503, get(server.playlistUrl()).first)
+
+            ring.add(segment(1))
+            ring.add(segment(2))
+            store.put("seg_1.ts", ByteArray(16))
+            store.put("seg_2.ts", ByteArray(16))
+
+            val (code, body) = get(server.playlistUrl())
+            assertEquals(200, code)
+            assertTrue(body.contains("#EXT-X-MEDIA-SEQUENCE:0"))
+            assertTrue(body.contains("seg_2.ts"))
+
+            val (segmentCode, segmentSize) = getBytes("http://127.0.0.1:${portOf(server)}/seg_2.ts")
+            assertEquals(200, segmentCode)
+            assertEquals(16, segmentSize)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `a reload after the window shrinks still serves the channel`() {
+        val ring = TimeshiftRing(budgetBytes = 3_000L, segmentSeconds = 1.0)
+        val store = MemorySegmentStore()
+        val server = TimeshiftServer(ring, store, "http://upstream/live.ts", firstSegmentWaitMs = 100)
+        server.start()
+        try {
+            repeat(3) { n ->
+                ring.add(segment(n.toLong()))
+                store.put("seg_$n.ts", ByteArray(16))
+            }
+            assertEquals(200, get(server.playlistUrl()).first)
+
+            // A tighter budget evicts down to two segments mid-session. The
+            // player is already reading: an error here would stop the channel.
+            ring.add(TimeshiftSegment(sequence = 3, name = "seg_3.ts", bytes = 3_000, seconds = 1.0))
+            store.put("seg_3.ts", ByteArray(16))
+            val (code, body) = get(server.playlistUrl())
+            assertEquals(200, code)
+            assertTrue(body.contains("seg_3.ts"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `an ended upstream closes the playlist instead of freezing the edge`() {
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
+        val store = MemorySegmentStore()
+        val server = TimeshiftServer(ring, store, "http://upstream/live.ts", firstSegmentWaitMs = 100)
+        server.start()
+        try {
+            repeat(3) { n ->
+                ring.add(segment(n.toLong()))
+                store.put("seg_$n.ts", ByteArray(16))
+            }
+            assertEquals(200, get(server.playlistUrl()).first)
+
+            // The provider closed the stream: the window drains and stops at the
+            // edge, instead of a live playlist that never grows.
+            server.upstreamFailed = true
+            val (code, body) = get(server.playlistUrl())
+            assertEquals(200, code)
+            assertTrue(body.contains("#EXT-X-ENDLIST"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `an unknown path is a 404`() {
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
+        val server = TimeshiftServer(ring, MemorySegmentStore(), "http://upstream/live.ts")
+        server.start()
+        try {
+            assertEquals(404, get("http://127.0.0.1:${portOf(server)}/nope").first)
+        } finally {
+            server.stop()
+        }
+    }
+}

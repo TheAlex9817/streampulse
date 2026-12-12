@@ -14,6 +14,9 @@ import com.iptvplayer.core.data.model.Profile
 import com.iptvplayer.core.data.model.Reminder
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.ArrowAction
+import com.iptvplayer.core.data.prefs.AccentColor
+import com.iptvplayer.core.data.prefs.PlaybackEngine
+import com.iptvplayer.core.data.prefs.TimeshiftStorage
 import com.iptvplayer.core.data.prefs.OutputFormat
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.prefs.ThemeMode
@@ -103,6 +106,25 @@ data class BackupSettings(
     val nightMode: Boolean = false,
     val videoSharpening: Boolean = false,
     val recordingStorage: String = "INTERNAL",
+    // Added later. Device references (last playlist, profile or channel id) are
+    // deliberately absent: they point at rows that may not survive a restore.
+    val tmdbApiKey: String = "",
+    val primaryAccent: String = "Emerald",
+    val secondaryAccent: String = "Amber",
+    val timeshiftEnabled: Boolean = true,
+    val timeshiftStorage: String = "Disk",
+    val timeshiftMb: Int = 256,
+    val syncOnWifiOnly: Boolean = false,
+    val multiviewLayout: String = "2x2",
+    val multiviewChannels: String = "",
+    val guideTextScale: Float = 1f,
+    val lockSettings: Boolean = false,
+    val resumeLastChannel: Boolean = false,
+    val playbackEngine: String = "Media3",
+    val tunneledPlayback: Boolean = false,
+    val forceDisplayMode: Boolean = false,
+    val liveTargetOffsetMs: Int = 0,
+    val floatingSdCap: Boolean = false,
 )
 
 @Serializable
@@ -226,6 +248,23 @@ class BackupManager @Inject constructor(
             nightMode = settingsSnapshot.nightMode,
             videoSharpening = settingsSnapshot.videoSharpening,
             recordingStorage = settingsSnapshot.recordingStorage.name,
+            tmdbApiKey = settingsSnapshot.tmdbApiKey,
+            primaryAccent = settingsSnapshot.primaryAccent.name,
+            secondaryAccent = settingsSnapshot.secondaryAccent.name,
+            timeshiftEnabled = settingsSnapshot.timeshiftEnabled,
+            timeshiftStorage = settingsSnapshot.timeshiftStorage.name,
+            timeshiftMb = settingsSnapshot.timeshiftMb,
+            syncOnWifiOnly = settingsSnapshot.syncOnWifiOnly,
+            multiviewLayout = settingsSnapshot.multiviewLayout,
+            multiviewChannels = settingsSnapshot.multiviewChannels,
+            guideTextScale = settingsSnapshot.guideTextScale,
+            lockSettings = settingsSnapshot.lockSettings,
+            resumeLastChannel = settingsSnapshot.resumeLastChannel,
+            playbackEngine = settingsSnapshot.playbackEngine.name,
+            tunneledPlayback = settingsSnapshot.tunneledPlayback,
+            forceDisplayMode = settingsSnapshot.forceDisplayMode,
+            liveTargetOffsetMs = settingsSnapshot.liveTargetOffsetMs,
+            floatingSdCap = settingsSnapshot.floatingSdCap,
         )
 
         val profileList = profiles.observeAll().first()
@@ -361,6 +400,23 @@ class BackupManager @Inject constructor(
             settings.setNightMode(s.nightMode)
             settings.setVideoSharpening(s.videoSharpening)
             settings.setRecordingStorage(enumOrDefault(s.recordingStorage, RecordingStorage.INTERNAL))
+            settings.setTmdbApiKey(s.tmdbApiKey)
+            settings.setPrimaryAccent(enumOrDefault(s.primaryAccent, AccentColor.Emerald))
+            settings.setSecondaryAccent(enumOrDefault(s.secondaryAccent, AccentColor.Amber))
+            settings.setTimeshiftEnabled(s.timeshiftEnabled)
+            settings.setTimeshiftStorage(enumOrDefault(s.timeshiftStorage, TimeshiftStorage.Disk))
+            settings.setTimeshiftMb(s.timeshiftMb)
+            settings.setSyncOnWifiOnly(s.syncOnWifiOnly)
+            settings.setMultiviewLayout(s.multiviewLayout)
+            settings.setMultiviewChannels(s.multiviewChannels)
+            settings.setGuideTextScale(s.guideTextScale)
+            settings.setLockSettings(s.lockSettings)
+            settings.setResumeLastChannel(s.resumeLastChannel)
+            settings.setPlaybackEngine(enumOrDefault(s.playbackEngine, PlaybackEngine.Media3))
+            settings.setTunneledPlayback(s.tunneledPlayback)
+            settings.setForceDisplayMode(s.forceDisplayMode)
+            settings.setLiveTargetOffset(s.liveTargetOffsetMs)
+            settings.setFloatingSdCap(s.floatingSdCap)
         }
 
         if (failures.isNotEmpty()) {

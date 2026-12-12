@@ -6,6 +6,8 @@ import org.junit.Test
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import java.time.Instant
+import java.util.Locale
+import java.util.TimeZone
 
 class CatchupTemplateTest {
 
@@ -110,5 +112,21 @@ class CatchupTemplateTest {
         val twoDaysAgo = now - 2 * 86_400_000L
         assertEquals(false, CatchupTemplate.isAvailable(stream("http://x/{utc}", days = 1), program(twoDaysAgo), now))
         assertTrue(CatchupTemplate.isAvailable(stream("http://x/{utc}", days = 7), program(twoDaysAgo), now))
+    }
+
+    @Test
+    fun `time parts use ascii digits under an arabic locale`() {
+        val previousLocale = Locale.getDefault()
+        val previousZone = TimeZone.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG"))
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            // A provider template is a URL fragment, not prose: it must stay ASCII.
+            assertEquals("18", expand("{start-hour}"))
+            assertEquals("30", expand("{start-min}"))
+        } finally {
+            Locale.setDefault(previousLocale)
+            TimeZone.setDefault(previousZone)
+        }
     }
 }

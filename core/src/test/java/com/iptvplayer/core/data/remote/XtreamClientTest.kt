@@ -28,7 +28,10 @@ class XtreamClientTest {
     fun setUp() {
         server = MockWebServer()
         server.start()
-        client = XtreamClient(OkHttpClient())
+        // In a test both roles share one client: the timeout difference is the
+        // only thing that separates them in production.
+        val http = OkHttpClient()
+        client = XtreamClient(http, http)
     }
 
     @After

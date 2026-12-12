@@ -105,7 +105,20 @@ class IptvPlayer(
                         )
                     }
                 }
-                Player.STATE_ENDED -> _state.update { it.copy(status = PlaybackStatus.Ended) }
+                Player.STATE_ENDED -> {
+                    _state.update { it.copy(status = PlaybackStatus.Ended) }
+                    // A live stream only ends when its upstream is gone: the
+                    // proxy closes the window and the player drains it. Open a
+                    // new connection instead of leaving the viewer at the last
+                    // frame, once per cooldown.
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (current?.kind == StreamKind.LIVE && !isCasting.value &&
+                        StallDetector.canRecover(now, lastStallRecoveryMs)
+                    ) {
+                        lastStallRecoveryMs = now
+                        reconnectLive()
+                    }
+                }
                 else -> Unit
             }
         }
@@ -394,6 +407,8 @@ class IptvPlayer(
 
     /** Last position seen by the watchdog, to tell "moving" from "stuck". */
     private var watchdogPositionMs = 0L
+    private var bufferingSinceMs = 0L
+    private val recoveryBudget = RecoveryBudget()
 
     /** Last time the watchdog re-prepared the stream, for the cooldown. */
     private var lastStallRecoveryMs = 0L
@@ -410,6 +425,15 @@ class IptvPlayer(
             if (released) return
             val now = android.os.SystemClock.elapsedRealtime()
             val position = exoPlayer.currentPosition
+            val buffering = exoPlayer.playbackState == androidx.media3.common.Player.STATE_BUFFERING
+            if (!buffering) {
+                bufferingSinceMs = 0L
+            } else if (bufferingSinceMs == 0L) {
+                bufferingSinceMs = now
+            }
+            recoveryBudget.onTick(now, exoPlayer.isPlaying, buffering)
+            val stuck = !isCasting.value &&
+                StallDetector.isStuckBuffering(now, bufferingSinceMs, position, watchdogPositionMs)
             val stalled = !isCasting.value && StallDetector.isStalled(
                 nowMs = now,
                 lastFrameMs = lastFrameRenderMs,
@@ -420,15 +444,30 @@ class IptvPlayer(
                 hasVideo = exoPlayer.videoSize.height > 0,
             )
             watchdogPositionMs = position
-            if (stalled && StallDetector.canRecover(now, lastStallRecoveryMs) && current != null) {
+            if ((stalled || stuck) && StallDetector.canRecover(now, lastStallRecoveryMs) && current != null) {
                 lastStallRecoveryMs = now
                 // Re-preparing restarts the frame clock; without this the next
                 // tick would see the same old timestamp and retry in a loop.
                 lastFrameRenderMs = now
+                bufferingSinceMs = 0L
                 if (com.iptvplayer.core.BuildConfig.DEBUG) {
-                    android.util.Log.d("IPTVMetrics", "picture frozen: re-preparing the source")
+                    android.util.Log.d(
+                        "IPTVMetrics",
+                        if (stuck) "buffering stuck: reconnecting" else "picture frozen: re-preparing",
+                    )
                 }
-                retry()
+                if (recoveryBudget.canRecover()) {
+                    recoveryBudget.recordRecovery()
+                    reconnectLive()
+                } else {
+                    // Out of attempts: an error the viewer can act on beats a
+                    // spinner that never ends.
+                    if (_state.value.status !is PlaybackStatus.Failed) {
+                        _state.update {
+                            it.copy(status = PlaybackStatus.Failed(STREAM_STOPPED_MESSAGE), error = null)
+                        }
+                    }
+                }
             }
             mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
         }
@@ -480,37 +519,14 @@ class IptvPlayer(
         alternatives: List<String> = emptyList(),
     ) {
         if (released) return
+        recoveryBudget.reset()
         // Episodes and bare URLs follow the global decoder setting.
         softwareOnly = !settings.useHardwareDecoding
         mainHandler.removeCallbacks(reconnect)
         networkRetries = 0
         // A new stream gets a new ring. The old one is dropped: its segments
         // belong to the channel that is gone.
-        timeshift?.stop()
-        timeshift = null
-        timeshiftUri = null
-        _state.update { it.copy(timeshiftEdgeMs = 0) }
-        if (kind == StreamKind.LIVE && settings.timeshiftEnabled) {
-            // The player reads the loopback playlist from the first frame: the
-            // upstream connection belongs to the proxy, which is what makes a
-            // panel with a single connection work.
-            val proxy = com.iptvplayer.core.player.timeshift.TimeshiftProxy(
-                client = httpClient,
-                storage = settings.timeshiftStorage,
-                budgetBytes = settings.timeshiftMb.toLong() * 1024L * 1024L,
-                directory = java.io.File(context.cacheDir, "timeshift"),
-            )
-            timeshift = proxy
-            timeshiftUri = runCatching {
-                proxy.start(url) { seconds ->
-                    mainHandler.post {
-                        if (timeshift === proxy) {
-                            _state.update { it.copy(timeshiftEdgeMs = (seconds * 1000).toLong()) }
-                        }
-                    }
-                }
-            }.getOrNull()
-        }
+        timeshiftUri = startTimeshift(url, kind)
         current = Playable(url, kind)
         attempts = PlaybackLadder.build(
             primaryUrl = url,
@@ -520,6 +536,54 @@ class IptvPlayer(
         attemptIndex = 0
         this.startPositionMs = startPositionMs.coerceAtLeast(0L)
         prepare(attempts.first())
+    }
+
+    /**
+     * Opens the loopback window for [url] and returns the playlist the player
+     * should read, or null when timeshift does not apply.
+     *
+     * The upstream connection belongs to the proxy, which is what makes a panel
+     * with a single connection work: the player reads this device, never the
+     * provider.
+     */
+    private fun startTimeshift(url: String, kind: StreamKind): String? {
+        timeshift?.stop()
+        timeshift = null
+        _state.update { it.copy(timeshiftEdgeMs = 0) }
+        if (kind != StreamKind.LIVE || !settings.timeshiftEnabled) return null
+        val proxy = com.iptvplayer.core.player.timeshift.TimeshiftProxy(
+            client = httpClient,
+            storage = settings.timeshiftStorage,
+            budgetBytes = settings.timeshiftMb.toLong() * 1024L * 1024L,
+            directory = java.io.File(context.cacheDir, "timeshift"),
+        )
+        timeshift = proxy
+        return runCatching {
+            proxy.start(url) { seconds ->
+                mainHandler.post {
+                    if (timeshift === proxy) {
+                        _state.update { it.copy(timeshiftEdgeMs = (seconds * 1000).toLong()) }
+                    }
+                }
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * A live channel that reaches the end of its window has lost its upstream:
+     * the proxy closed the playlist instead of serving a frozen edge. Rebuild
+     * the window, which opens a new connection, and replay the source.
+     *
+     * Rate-limited by the caller, so a provider that is really gone cannot spin.
+     */
+    private fun reconnectLive() {
+        val playable = current ?: return
+        if (playable.kind != StreamKind.LIVE || timeshift == null) {
+            retry()
+            return
+        }
+        timeshiftUri = startTimeshift(playable.url, playable.kind)
+        prepare(attempts.getOrNull(attemptIndex))
     }
 
     private var timeshift: com.iptvplayer.core.player.timeshift.TimeshiftProxy? = null
@@ -672,6 +736,7 @@ class IptvPlayer(
     /** Manual retry from the error overlay: replay the source that just failed. */
     fun retry() {
         if (released || current == null) return
+        recoveryBudget.reset()
         prepare(attempts.getOrNull(attemptIndex))
     }
 
@@ -682,6 +747,7 @@ class IptvPlayer(
      */
     fun retryNextSource() {
         if (released || current == null) return
+        recoveryBudget.reset()
         attemptIndex = nextAttemptIndex(attempts.size, attemptIndex)
         prepare(attempts.getOrNull(attemptIndex))
     }
@@ -720,10 +786,12 @@ class IptvPlayer(
                 decoderName = null,
             )
         }
-        val attemptUrl = timeshiftUri ?: attempt?.url ?: source.url
+        // The proxy is an HLS playlist, never the upstream container: the
+        // ladder's hint belongs to the URL it was built for.
+        val opening = playbackSource(timeshiftUri, attempt, source.url)
         val item = MediaItem.Builder()
-            .setUri(attemptUrl)
-            .apply { attempt?.mimeHint?.let { setMimeType(it) } }
+            .setUri(opening.url)
+            .apply { opening.mimeHint?.let { setMimeType(it) } }
             .apply {
                 if (source.kind == StreamKind.LIVE && settings.liveTargetOffsetMs > 0) {
                     // Smaller offset: closer to live, more rebuffer risk;
@@ -956,6 +1024,10 @@ internal fun PlaybackException.toUserMessage(trustsUnknownCertificates: Boolean 
  * The sentence of a failure, out of the exception so it can be tested: the
  * exception itself reaches for the clock of the system when it is built.
  */
+/** The provider went quiet for longer than the recovery budget allows. */
+internal const val STREAM_STOPPED_MESSAGE =
+    "The provider stopped sending video. Try again or pick another source."
+
 internal fun playbackErrorMessage(
     errorCode: Int,
     message: String?,

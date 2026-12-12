@@ -1,5 +1,7 @@
 package com.iptvplayer.core.player
 
+import androidx.media3.common.MimeTypes
+
 /** One thing to try: a URL plus the container hint, when there is one. */
 data class PlaybackAttempt(val url: String, val mimeHint: String?)
 
@@ -28,4 +30,22 @@ object PlaybackLadder {
             .map { PlaybackAttempt(it, null) }
         return primary + extra
     }
+}
+
+/**
+ * What the player should open for one ladder attempt.
+ *
+ * When the loopback proxy serves the channel, the URL is its HLS playlist and
+ * the MIME type has to say so. The ladder's hint describes the upstream URL;
+ * handing it over makes Media3 parse the playlist as MPEG-TS, which fails the
+ * first attempt of every channel and leaves the reconnect policy to clean up.
+ */
+fun playbackSource(
+    proxyUri: String?,
+    attempt: PlaybackAttempt?,
+    fallbackUrl: String,
+): PlaybackAttempt = if (proxyUri != null) {
+    PlaybackAttempt(proxyUri, MimeTypes.APPLICATION_M3U8)
+} else {
+    attempt ?: PlaybackAttempt(fallbackUrl, null)
 }

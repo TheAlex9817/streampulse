@@ -62,4 +62,45 @@ class StallDetectorTest {
         assertFalse(StallDetector.canRecover(now, lastRecoveryMs = now - 1_000L))
         assertTrue(StallDetector.canRecover(now, lastRecoveryMs = now - 30_000L))
     }
+
+    @Test
+    fun `buffering with the position standing still is stuck after the timeout`() {
+        assertTrue(
+            StallDetector.isStuckBuffering(
+                nowMs = now,
+                bufferingSinceMs = now - StallDetector.BUFFER_TIMEOUT_MS,
+                positionMs = 42_000L,
+                previousPositionMs = 42_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun `a slow start inside the timeout is not stuck`() {
+        assertFalse(
+            StallDetector.isStuckBuffering(
+                nowMs = now,
+                bufferingSinceMs = now - 3_000L,
+                positionMs = 42_000L,
+                previousPositionMs = 42_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun `buffering that is still advancing is not stuck`() {
+        assertFalse(
+            StallDetector.isStuckBuffering(
+                nowMs = now,
+                bufferingSinceMs = now - StallDetector.BUFFER_TIMEOUT_MS,
+                positionMs = 43_000L,
+                previousPositionMs = 42_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun `not buffering is never stuck`() {
+        assertFalse(StallDetector.isStuckBuffering(now, 0L, 42_000L, 42_000L))
+    }
 }

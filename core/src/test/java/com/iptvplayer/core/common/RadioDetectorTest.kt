@@ -28,4 +28,19 @@ class RadioDetectorTest {
     fun `a word containing radio is not the radio label`() {
         assertFalse(RadioDetector.isRadio("Radioland TV", null, "http://host/tv.ts"))
     }
+
+    @Test
+    fun `a container that cannot carry radio wins over the label`() {
+        // The doc promises this: a music TV channel in a "Radio" group is video.
+        assertFalse(RadioDetector.isRadio("Radio Clasica TV", "Radio", "http://host/chan.mp4"))
+        assertFalse(RadioDetector.isRadio("Radio Hits TV", null, "http://host/chan.mkv"))
+        assertFalse(RadioDetector.isRadio("Radio Hits TV", "Radio", "http://host/chan.mov"))
+    }
+
+    @Test
+    fun `an ambiguous container keeps the label`() {
+        // HLS and MPEG-TS carry audio-only radio stations, so the label decides.
+        assertTrue(RadioDetector.isRadio("Radio Marca", null, "http://host/radio.m3u8"))
+        assertTrue(RadioDetector.isRadio("Radio Marca", "Radio", "http://host/radio.ts"))
+    }
 }

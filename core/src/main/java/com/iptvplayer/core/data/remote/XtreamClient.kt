@@ -1,7 +1,10 @@
 package com.iptvplayer.core.data.remote
 
+import com.iptvplayer.core.common.panelInt
+import com.iptvplayer.core.common.panelLong
 import com.iptvplayer.core.common.sanitizeImageUrl
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.di.DownloadClient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -25,7 +28,19 @@ import javax.inject.Singleton
 @Singleton
 class XtreamClient @Inject constructor(
     private val client: OkHttpClient,
+    // The catalogue answers are tens of megabytes on a slow box: the 45-second
+    // API client times out halfway through them, and the import fails as a
+    // whole. Same connection pool, no short call timeout.
+    @DownloadClient private val downloadClient: OkHttpClient,
 ) {
+
+    /**
+     * The panel's own time zone, as reported in the login answer.
+     *
+     * EPG strings come in the panel's local time, not UTC: reading them as UTC
+     * shifted every programme by the panel's offset. One panel, one zone.
+     */
+    private val panelZones = java.util.concurrent.ConcurrentHashMap<String, java.time.ZoneId>()
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -40,6 +55,7 @@ class XtreamClient @Inject constructor(
             ?: throw XtreamException("Unexpected response from the server")
         val userInfo = root["user_info"] as? JsonObject
         val serverInfo = root["server_info"] as? JsonObject
+        zoneOf(serverInfo?.string("timezone"))?.let { panelZones[endpoint.baseUrl] = it }
 
         val status = userInfo?.string("status")
         val auth = userInfo?.string("auth")?.lowercase()
@@ -64,8 +80,6 @@ class XtreamClient @Inject constructor(
                 ?.mapNotNull { it.stringOrNull() }
                 ?.filter { it.isNotBlank() }
                 .orEmpty(),
-            serverTimezone = serverInfo?.string("timezone"),
-            serverProtocol = serverInfo?.string("server_protocol"),
         )
     }
 
@@ -80,7 +94,6 @@ class XtreamClient @Inject constructor(
             XtreamCategory(
                 id = id,
                 name = obj.string("category_name")?.ifBlank { null } ?: "Unnamed",
-                parentId = obj.int("parent_id"),
             )
         }
     }
@@ -96,7 +109,7 @@ class XtreamClient @Inject constructor(
             StreamKind.SERIES -> "get_series"
         }
         val extra = if (categoryId != null) mapOf("category_id" to categoryId) else emptyMap()
-        val body = apiCall(endpoint, action, extra)
+        val body = apiCall(endpoint, action, extra, downloadClient)
         // An error object is not an empty catalogue: treating it as one would
         // make the importer delete every stored stream of this kind.
         val list = body as? JsonArray
@@ -118,7 +131,6 @@ class XtreamClient @Inject constructor(
                 containerExtension = obj.string("container_extension"),
                 supportsArchive = obj.bool("tv_archive"),
                 archiveDays = obj.int("tv_archive_duration") ?: 0,
-                directSource = obj.string("direct_source"),
             )
         }
     }
@@ -170,13 +182,14 @@ class XtreamClient @Inject constructor(
             action = "get_short_epg",
             extra = mapOf("stream_id" to streamId, "limit" to limit.toString()),
         ) as? JsonObject ?: return emptyList()
+        val zone = panelZones[endpoint.baseUrl] ?: java.time.ZoneOffset.UTC
         return (root["epg_listings"] as? JsonArray).orEmpty().mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
             val title = obj.string("title")?.let(::decodeMaybeBase64) ?: return@mapNotNull null
             val start = obj.long("start_timestamp")?.times(1000)
-                ?: XtreamTimes.parse(obj.string("start"))
+                ?: XtreamTimes.parse(obj.string("start"), zone)
             val end = obj.long("stop_timestamp")?.times(1000)
-                ?: XtreamTimes.parse(obj.string("end"))
+                ?: XtreamTimes.parse(obj.string("end"), zone)
             if (start == null || end == null || end <= start) return@mapNotNull null
             XtreamShortEpgEntry(
                 title = title,
@@ -240,6 +253,7 @@ class XtreamClient @Inject constructor(
         endpoint: XtreamEndpoint,
         action: String?,
         extra: Map<String, String> = emptyMap(),
+        client: OkHttpClient = this.client,
     ): JsonElement {
         val url = XtreamUrls.apiUrl(endpoint, action, extra)
         val body = client.getBody(
@@ -286,9 +300,9 @@ private fun JsonElement?.stringOrNull(): String? =
 
 private fun JsonObject.string(key: String): String? = this[key].stringOrNull()
 
-private fun JsonObject.int(key: String): Int? = string(key)?.toDoubleOrNull()?.toInt()
+private fun JsonObject.int(key: String): Int? = panelInt(string(key))
 
-private fun JsonObject.long(key: String): Long? = string(key)?.toDoubleOrNull()?.toLong()
+private fun JsonObject.long(key: String): Long? = panelLong(string(key))
 
 private fun JsonObject.bool(key: String): Boolean =
     string(key)?.let { it == "1" || it.equals("true", ignoreCase = true) } ?: false
@@ -296,9 +310,15 @@ private fun JsonObject.bool(key: String): Boolean =
 private fun JsonElement?.asObjectArray(): List<JsonObject> =
     (this as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
 
+/** A panel time-zone name, or null when it is missing or not one we understand. */
+internal fun zoneOf(name: String?): java.time.ZoneId? =
+    name?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { runCatching { java.time.ZoneId.of(it) }.getOrNull() }
+
 /** Parses the `yyyy-MM-dd HH:mm:ss` timestamps Xtream uses when no epoch is sent. */
 internal object XtreamTimes {
-    fun parse(value: String?): Long? {
+    /** [zone] is the panel's, because the strings carry no offset of their own. */
+    fun parse(value: String?, zone: java.time.ZoneId = java.time.ZoneOffset.UTC): Long? {
         if (value.isNullOrBlank()) return null
         val parts = value.trim().split(' ', 'T')
         val date = parts.getOrNull(0)?.split('-') ?: return null
@@ -312,7 +332,7 @@ internal object XtreamTimes {
                 time?.getOrNull(0)?.toInt() ?: 0,
                 time?.getOrNull(1)?.toInt() ?: 0,
                 time?.getOrNull(2)?.toInt() ?: 0,
-            ).toInstant(ZoneOffset.UTC).toEpochMilli()
+            ).atZone(zone).toInstant().toEpochMilli()
         }.getOrNull()
     }
 }
