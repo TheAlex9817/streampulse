@@ -1,5 +1,6 @@
 package com.iptvplayer.core.bench
 
+import com.iptvplayer.core.data.parser.M3uEntry
 import com.iptvplayer.core.data.parser.M3uParser
 import com.iptvplayer.core.data.parser.XmltvParser
 import org.junit.Test
@@ -32,7 +33,7 @@ class BenchmarkTest {
         val input = buildM3u(CHANNELS)
         val bytes = input.toByteArray(StandardCharsets.UTF_8)
         time("M3uParser.readAll($CHANNELS ch)") {
-            M3uParser.readAll(ByteArrayInputStream(bytes))
+            parseAll(bytes)
         }
     }
 
@@ -102,4 +103,11 @@ class BenchmarkTest {
         private const val WARMUP = 3
         private const val ITERATIONS = 5
     }
+}
+
+/** The parser streams by design; this collects the entries for the measurement. */
+private fun parseAll(bytes: ByteArray): List<M3uEntry> {
+    val entries = ArrayList<M3uEntry>()
+    M3uParser().parse(ByteArrayInputStream(bytes)) { entries += it }
+    return entries
 }

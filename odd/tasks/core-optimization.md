@@ -127,3 +127,45 @@ Deferred, with the reason:
   verified, and shipping it blind is exactly what the skill forbids.
 - **Robolectric / JVM-Room harness** (item 7): replaced for now by pure functions and ports
   (`planWrites`, `SegmentCutter`, `playbackSource`) that are testable without Android.
+
+### L5 (2026-12-12) The pending list, worked through
+
+Completed, each with its test or its build evidence:
+
+| Item | What was done | Commit |
+|------|---------------|--------|
+| Release | `:app:assembleRelease` green (R8, 5.8 MB) | — |
+| Records: EOF | A stream that dies is `INTERRUPTED`, not `COMPLETED` (`reachedWindowEnd`) | `c06e197` |
+| Records: rename | A failed rename no longer reports a path that does not exist | `c06e197` |
+| Records: stop | `stop()` clears the cancelled call instead of keeping it | `c06e197` |
+| Sync period | `refreshPeriodHours()` clamps 1..168 before WorkManager sees it | `18a6056` |
+| Archive | A flag without a duration is no archive (`catchupDaysOf`) | `18a6056` |
+| Backup | 17 missing settings added, mapped both ways, coverage test by reflection | `86e9938` |
+| Logo pack | Stage, validate, swap: a bad ZIP no longer wipes the current logos | `3ed53e6` |
+| Xtream time | Guide strings read in the panel's zone, cached from the login answer | `4417a50` |
+| Theme | `ColorScheme`/`ExtraColors` remembered by (dark, accents) | `276a557` |
+| Catalogue | `ArtworkQueue`: page N no longer re-queries N pages; bounded set | `276a557` |
+| Panel numbers | One `panelInt`/`panelLong`; the OTC parser no longer drops `"3.0"` | `d1f9a81` |
+| Zip | Ignored in `.gitignore` | `987d195` |
+| Branch | `feat/ui-redesign` pushed to origin | — |
+| Segment cut | Aligned to 188-byte TS packets | `780d4d2` |
+| Eviction grace | A segment survives one reload before it is deleted (404 -> fatal error) | `cdb6abe` |
+
+Still open, and why:
+
+- **EPG stage-then-swap**: needs a `generation` column (a Room migration that
+  touches every guide query) or a temp table over raw SQL. Either one can make
+  the guide disappear for every user if a predicate is wrong, and this machine
+  cannot run the Room path. It stays out until a Robolectric harness or a device
+  is available.
+- **Streaming JSON in the import**: a rewrite of the parse path for a 15k
+  catalogue. The gain is memory, which cannot be measured here, and a parsing
+  regression would break every playlist.
+- **Timeshift state machine, range requests, eviction grace**: they change what
+  the player sees and need the device.
+- **Robolectric/JVM-Room harness**: adding the dependency and wiring the
+  importer's collaborators is its own change; it is the enabler for the two
+  items above.
+- **Pull request**: the branch is pushed; opening one PR for the whole redesign
+  contradicts the repo's chained-PR strategy, so the slice boundaries are the
+  user's call.

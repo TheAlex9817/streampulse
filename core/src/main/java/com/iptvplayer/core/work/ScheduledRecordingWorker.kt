@@ -92,23 +92,24 @@ class ScheduledRecordingWorker @AssistedInject constructor(
         val file = uniqueFile(File(directory, RecordingPlan.fileName(row.channelName, row.startUtc)))
         val temp = File(directory, "${file.name}.part")
         val capture = withContext(Dispatchers.IO) { capture(stream.streamUrl, temp, row.endUtc) }
+        // Moving the capture into place is part of the result, not a detail.
+        val stored = capture.bytes > 0L && temp.renameTo(file)
 
         val status = when {
             capture.bytes <= 0L -> {
                 temp.delete()
                 RecordingStatus.INTERRUPTED
             }
-            capture.completed -> {
-                temp.renameTo(file)
-                RecordingStatus.COMPLETED
-            }
-            else -> {
-                // Stopped early but something was captured: keep it, flagged.
-                temp.renameTo(file)
+            !stored -> {
+                // The rename failed: there is no file to point the list at.
+                temp.delete()
                 RecordingStatus.INTERRUPTED
             }
+            capture.completed -> RecordingStatus.COMPLETED
+            // Stopped early but something was captured: keep it, flagged.
+            else -> RecordingStatus.INTERRUPTED
         }
-        dao.setStatus(id, status, if (capture.bytes > 0L) file.absolutePath else null)
+        dao.setStatus(id, status, if (stored && capture.bytes > 0L) file.absolutePath else null)
         scheduleNext(row)
         return Result.success()
     }
@@ -138,7 +139,12 @@ class ScheduledRecordingWorker @AssistedInject constructor(
                         while (job?.isActive != false && System.currentTimeMillis() < endUtc) {
                             val read = input.read(buffer)
                             if (read < 0) {
-                                completed = true
+                                // The stream ended. That is only "completed" if
+                                // the window had already closed.
+                                completed = RecordingPlan.reachedWindowEnd(
+                                    System.currentTimeMillis(),
+                                    endUtc,
+                                )
                                 break
                             }
                             out.write(buffer, 0, read)

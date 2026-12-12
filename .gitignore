@@ -11,3 +11,6 @@ local.properties
 *.hprof
 .kotlin
 .atl
+
+# Design source dropped in the repo root by the redesign; not part of the build.
+/stitch_redise_o_moderno_iptv.zip
