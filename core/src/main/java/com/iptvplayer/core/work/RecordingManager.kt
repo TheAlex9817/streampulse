@@ -149,7 +149,11 @@ class RecordingManager @Inject constructor(
         val j = job
         job = null
         j?.cancel()
+        // The coroutine's finally only clears the call while it is still the
+        // current job, and by now it is not: clear it here or a dead call lives
+        // until the next recording.
         call?.cancel()
+        call = null
         _isRecording.value = false
     }
 

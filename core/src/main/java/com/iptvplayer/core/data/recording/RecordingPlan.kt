@@ -77,6 +77,14 @@ object RecordingPlan {
         return next
     }
 
+    /**
+     * Whether a capture that stopped now stopped because its window closed.
+     *
+     * A stream that dies five minutes into a one-hour window is not a completed
+     * recording: the guide would show a full episode that is not there.
+     */
+    fun reachedWindowEnd(nowUtc: Long, endUtc: Long): Boolean = nowUtc >= endUtc
+
     /** A stable, filesystem-safe name for the capture of [channelName] at [startUtc]. */
     fun fileName(channelName: String, startUtc: Long): String {
         val safe = channelName.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('_').take(40)
