@@ -357,3 +357,11 @@ All in #10, each with the harness it needed:
   `#EXTVLCOPT` branch disappeared with them, since the generic `#` skip already covers it.
 
 417 core + 34 app tests, lint clean.
+
+### L14 (2026-12-12) The Compose harness
+
+`ui-test-junit4` through the Compose BOM, `ui-test-manifest` on debug and Robolectric
+NATIVE graphics: `:app` can now drive composables with real semantics on the JVM. Two
+tests prove it on the pieces every screen is built from — `EmptyState` renders its copy,
+`PillTab` shows its label and reports the click. The app suite is 36. The screens still
+need their own tests; the plumbing no longer stands in the way.
