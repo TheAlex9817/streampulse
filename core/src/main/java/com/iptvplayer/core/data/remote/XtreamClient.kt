@@ -32,6 +32,14 @@ class XtreamClient @Inject constructor(
     @DownloadClient private val downloadClient: OkHttpClient,
 ) {
 
+    /**
+     * The panel's own time zone, as reported in the login answer.
+     *
+     * EPG strings come in the panel's local time, not UTC: reading them as UTC
+     * shifted every programme by the panel's offset. One panel, one zone.
+     */
+    private val panelZones = java.util.concurrent.ConcurrentHashMap<String, java.time.ZoneId>()
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -45,6 +53,7 @@ class XtreamClient @Inject constructor(
             ?: throw XtreamException("Unexpected response from the server")
         val userInfo = root["user_info"] as? JsonObject
         val serverInfo = root["server_info"] as? JsonObject
+        zoneOf(serverInfo?.string("timezone"))?.let { panelZones[endpoint.baseUrl] = it }
 
         val status = userInfo?.string("status")
         val auth = userInfo?.string("auth")?.lowercase()
@@ -171,13 +180,14 @@ class XtreamClient @Inject constructor(
             action = "get_short_epg",
             extra = mapOf("stream_id" to streamId, "limit" to limit.toString()),
         ) as? JsonObject ?: return emptyList()
+        val zone = panelZones[endpoint.baseUrl] ?: java.time.ZoneOffset.UTC
         return (root["epg_listings"] as? JsonArray).orEmpty().mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
             val title = obj.string("title")?.let(::decodeMaybeBase64) ?: return@mapNotNull null
             val start = obj.long("start_timestamp")?.times(1000)
-                ?: XtreamTimes.parse(obj.string("start"))
+                ?: XtreamTimes.parse(obj.string("start"), zone)
             val end = obj.long("stop_timestamp")?.times(1000)
-                ?: XtreamTimes.parse(obj.string("end"))
+                ?: XtreamTimes.parse(obj.string("end"), zone)
             if (start == null || end == null || end <= start) return@mapNotNull null
             XtreamShortEpgEntry(
                 title = title,
@@ -298,9 +308,15 @@ private fun JsonObject.bool(key: String): Boolean =
 private fun JsonElement?.asObjectArray(): List<JsonObject> =
     (this as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
 
+/** A panel time-zone name, or null when it is missing or not one we understand. */
+internal fun zoneOf(name: String?): java.time.ZoneId? =
+    name?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { runCatching { java.time.ZoneId.of(it) }.getOrNull() }
+
 /** Parses the `yyyy-MM-dd HH:mm:ss` timestamps Xtream uses when no epoch is sent. */
 internal object XtreamTimes {
-    fun parse(value: String?): Long? {
+    /** [zone] is the panel's, because the strings carry no offset of their own. */
+    fun parse(value: String?, zone: java.time.ZoneId = java.time.ZoneOffset.UTC): Long? {
         if (value.isNullOrBlank()) return null
         val parts = value.trim().split(' ', 'T')
         val date = parts.getOrNull(0)?.split('-') ?: return null
@@ -314,7 +330,7 @@ internal object XtreamTimes {
                 time?.getOrNull(0)?.toInt() ?: 0,
                 time?.getOrNull(1)?.toInt() ?: 0,
                 time?.getOrNull(2)?.toInt() ?: 0,
-            ).toInstant(ZoneOffset.UTC).toEpochMilli()
+            ).atZone(zone).toInstant().toEpochMilli()
         }.getOrNull()
     }
 }
