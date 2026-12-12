@@ -175,6 +175,7 @@ class IptvPlayer(
                         videoHeight = video?.height ?: state.info.videoHeight,
                         videoCodec = video?.sampleMimeType?.let { codecName(it) },
                         videoBitrate = video?.averageBitrate?.takeIf { it > 0 } ?: 0,
+                        bitrate = declaredVideoBitrate(video),
                         videoPeakBitrate = video?.peakBitrate?.takeIf { it > 0 } ?: 0,
                         audioCodec = audio?.sampleMimeType?.let { codecName(it) },
                         audioChannels = audio?.channelCount ?: 0,
@@ -279,15 +280,10 @@ class IptvPlayer(
     }
 
     private val analyticsListener = object : AnalyticsListener {
-        override fun onBandwidthEstimate(
-            eventTime: AnalyticsListener.EventTime,
-            totalLoadTimeMs: Int,
-            totalBytesLoaded: Long,
-            bitrateEstimate: Long,
-        ) {
-            if (bitrateEstimate <= 0) return
-            _state.update { it.copy(info = it.info.copy(bitrate = bitrateEstimate)) }
-        }
+        // The bandwidth estimate is how fast the bytes arrive (on the loopback
+        // proxy: hundreds of Mbps), not what the channel costs. It is not shown
+        // and it is not stored: the bitrate comes from the format, and when the
+        // panel does not declare one, the app says nothing instead of a lie.
 
         // The real numbers behind "it stutters": which decoder is running and
         // how many frames the display never got.
