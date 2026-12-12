@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CompletableDeferred
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -71,7 +73,7 @@ class RecordingManager @Inject constructor(
         }
     }
 
-    fun start(stream: Stream): File {
+    suspend fun start(stream: Stream): File? {
         stop()
         val dir = recordingDirectory(context, storage)
         val safe = stream.displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(40)
@@ -84,6 +86,9 @@ class RecordingManager @Inject constructor(
         // LAZY: the job is stored in `job` before the body can run, so the
         // finally block below always sees `job === self` and cannot leave
         // isRecording stuck on a recording that already finished.
+        // The caller gets the file only once there are bytes on disk: returning
+        // it earlier let the list show a recording that aborted a second later.
+        val ready = CompletableDeferred<Boolean>()
         val started = scope.launch(start = CoroutineStart.LAZY) {
             val self = coroutineContext[Job]
             var copied = false
@@ -93,6 +98,7 @@ class RecordingManager @Inject constructor(
                 call = active
                 active.execute().use { response ->
                     val body = if (response.isSuccessful) response.body else null
+                    if (body == null) ready.complete(false)
                     if (body != null) {
                         FileOutputStream(temp).use { out ->
                             body.byteStream().use { input ->
@@ -104,14 +110,17 @@ class RecordingManager @Inject constructor(
                                     if (n < 0) break
                                     out.write(buf, 0, n)
                                     out.flush()
+                                    if (!ready.isCompleted) ready.complete(true)
                                 }
                             }
                         }
                         copied = true
                     }
                 }
+                if (!ready.isCompleted) ready.complete(copied)
                 if (copied) publish(temp, file) else temp.delete()
             } catch (e: CancellationException) {
+                if (!ready.isCompleted) ready.complete(false)
                 // The viewer stopped the recording: what was captured is a valid
                 // recording, so it is kept.
                 publish(temp, file)
@@ -121,6 +130,7 @@ class RecordingManager @Inject constructor(
                 // is already cancelled by then: that is a deliberate stop, not
                 // a failure. Anything else is a real error and the partial file
                 // stays hidden.
+                if (!ready.isCompleted) ready.complete(false)
                 if (!isActive) publish(temp, file) else temp.delete()
             } finally {
                 // Only the still-current job may clear the shared fields, so a
@@ -133,6 +143,13 @@ class RecordingManager @Inject constructor(
         }
         job = started
         started.start()
+        val established = withTimeoutOrNull(START_TIMEOUT_MS) { ready.await() } ?: false
+        if (!established) {
+            // The provider refused, or answered too slowly to call it a start.
+            stop()
+            temp.delete()
+            return null
+        }
         return file
     }
 
@@ -167,3 +184,6 @@ class RecordingManager @Inject constructor(
 
     fun delete(file: File): Boolean = file.delete()
 }
+
+/** How long [RecordingManager.start] waits for the provider to send a byte. */
+private const val START_TIMEOUT_MS = 15_000L

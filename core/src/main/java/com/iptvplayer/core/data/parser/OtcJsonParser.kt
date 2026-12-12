@@ -54,8 +54,6 @@ object OtcJsonParser {
                     tvgId = obj.string("epg_id"),
                     logoUrl = obj.string("icon"),
                     channelNumber = obj.int("number"),
-                    userAgent = obj.string("user_agent"),
-                    referrer = obj.string("referrer"),
                     catchupSource = obj.string("archive_source") ?: defaultArchiveSource,
                     catchupDays = obj.int("archive_days") ?: defaultArchiveDays,
                     catchupType = obj.string("archive_type") ?: defaultArchiveType,
