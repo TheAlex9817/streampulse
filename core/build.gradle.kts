@@ -30,6 +30,19 @@ android {
         buildConfig = true
     }
 
+    sourceSets {
+        // Room's migration tests read the exported schemas from the test assets.
+        getByName("test").assets.srcDir("$projectDir/schemas")
+    }
+
+    testOptions {
+        unitTests {
+            // Robolectric needs the merged resources to build an Application and
+            // a framework SQLite for the Room tests.
+            isIncludeAndroidResources = true
+        }
+    }
+
     ksp {
         arg("room.schemaLocation", "$projectDir/schemas")
     }
@@ -103,6 +116,9 @@ dependencies {
     implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.room.testing)
+    testImplementation(libs.androidx.test.core)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.okhttp.tls)
