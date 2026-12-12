@@ -50,6 +50,7 @@ import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
 import com.iptvplayer.core.ui.components.IconPill
+import com.iptvplayer.core.ui.components.chipFocusColor
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.components.MonoLabel
 import com.iptvplayer.core.ui.components.MonoTag
@@ -351,7 +352,7 @@ private fun SeasonPill(label: String, selected: Boolean, onClick: () -> Unit) {
                     Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppRadius.PillShape)
                 },
             )
-            .focusRing(AppRadius.PillShape)
+            .focusRing(AppRadius.PillShape, color = chipFocusColor(selected))
             .clickable(onClick = onClick)
             .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
         verticalAlignment = Alignment.CenterVertically,

@@ -47,6 +47,10 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Tv
 import androidx.mediarouter.app.MediaRouteButton
@@ -414,6 +418,9 @@ fun PlayerScreen(
 
     val handleKey: (KeyEvent) -> Boolean = handler@{ event ->
         if (event.type != KeyEventType.KeyDown) return@handler false
+        // A failed playback puts a dialog on top: the D-pad belongs to its
+        // buttons, not to the OSD behind it. Back still falls through.
+        if (failed && !inPip && event.key != Key.Back) return@handler false
         interaction++
         // Digits feed the channel-number OSD unless a dialog owns the input.
         if (!channelListOpen && !infoOpen) {
@@ -650,6 +657,8 @@ fun PlayerScreen(
                 bufferedPosition = bufferedPosition,
                 onSeek = viewModel::seekTo,
                 isLive = playback.isLive,
+                seekable = playback.seekable,
+                timeshiftEdgeMs = playback.timeshiftEdgeMs,
                 onGoLive = viewModel::goLive,
                 mainControlFocus = mainControlFocus,
                 onBack = onBack,
@@ -703,6 +712,7 @@ fun PlayerScreen(
                     (status as? com.iptvplayer.core.player.PlaybackStatus.Failed)?.message.orEmpty()
                 },
                 hint = accountHint,
+                offline = !com.iptvplayer.core.common.Connectivity.isOnline(context),
                 onRetry = viewModel::retry,
                 onNextSource = viewModel::retryNextSource,
                 onBack = onBack,
@@ -797,6 +807,8 @@ private fun PlayerOverlay(
     bufferedPosition: Long,
     onSeek: (Long) -> Unit,
     isLive: Boolean,
+    seekable: Boolean,
+    timeshiftEdgeMs: Long,
     onGoLive: () -> Unit,
     mainControlFocus: FocusRequester,
     onBack: () -> Unit,
@@ -895,10 +907,11 @@ private fun PlayerOverlay(
             )
             Spacer(Modifier.width(AppSpacing.Sm))
             when {
-                stream != null -> {
-                    // The header answers "what am I watching, at what quality":
-                    // the channel, its number and the picture the player
-                    // negotiated, all in one pill.
+                // A live channel is already named by the zap banner, so repeating
+                // it here put two copies of the same channel on screen. The
+                // quality moves to the panel below; a film or an episode keeps
+                // its title here because nothing else identifies it.
+                stream != null && stream.kind != StreamKind.LIVE -> {
                     Box(modifier = Modifier.weight(1f)) {
                         Row(
                             modifier = Modifier
@@ -927,48 +940,8 @@ private fun PlayerOverlay(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                val channelLine = stream.channelNumber?.let {
-                                    stringResource(R.string.player_channel_number, it)
-                                }
-                                MonoLabel(
-                                    text = listOfNotNull(channelLine, streamQuality)
-                                        .joinToString(" · "),
-                                )
+                                MonoLabel(text = streamQuality.orEmpty())
                             }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm)) {
-                        // Escape hatch for a codec the built-in player cannot read.
-                        if (!compact) {
-                            IconPill(
-                                icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                                contentDescription = stringResource(R.string.external_player_open),
-                                onClick = {
-                                    stream?.let {
-                                        ExternalPlayer.open(context, it.streamUrl, it.displayName)
-                                    }
-                                },
-                            )
-                        }
-                        // Send to TV: one button opens one dialog with both
-                        // Chromecast routes and DLNA devices.
-                        IconPill(
-                            icon = Icons.Outlined.Cast,
-                            contentDescription = stringResource(R.string.cast_send_to_tv),
-                            onClick = {
-                                tvOpen = true
-                                discovering = true
-                                castRoutes.clear()
-                                dlnaDevices.value = emptyList()
-                                scope.launch { discoverTargets() }
-                            },
-                        )
-                        if (!compact) {
-                            IconPill(
-                                icon = Icons.Outlined.PictureInPictureAlt,
-                                contentDescription = stringResource(R.string.player_floating),
-                                onClick = onAddFloating,
-                            )
                         }
                     }
                 }
@@ -985,6 +958,44 @@ private fun PlayerOverlay(
                             )
                         }
                         MonoLabel(text = "${episodeLabel(episode)}  ·  ${episode.title}")
+                    }
+                }
+
+                else -> Spacer(Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm)) {
+                if (stream != null) {
+                    // Escape hatch for a codec the built-in player cannot read.
+                    if (!compact) {
+                        IconPill(
+                            icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                            contentDescription = stringResource(R.string.external_player_open),
+                            onClick = {
+                                stream.let {
+                                    ExternalPlayer.open(context, it.streamUrl, it.displayName)
+                                }
+                            },
+                        )
+                    }
+                    // Send to TV: one button opens one dialog with both
+                    // Chromecast routes and DLNA devices.
+                    IconPill(
+                        icon = Icons.Outlined.Cast,
+                        contentDescription = stringResource(R.string.cast_send_to_tv),
+                        onClick = {
+                            tvOpen = true
+                            discovering = true
+                            castRoutes.clear()
+                            dlnaDevices.value = emptyList()
+                            scope.launch { discoverTargets() }
+                        },
+                    )
+                    if (!compact) {
+                        IconPill(
+                            icon = Icons.Outlined.PictureInPictureAlt,
+                            contentDescription = stringResource(R.string.player_floating),
+                            onClick = onAddFloating,
+                        )
                     }
                 }
             }
@@ -1061,19 +1072,36 @@ private fun PlayerOverlay(
             ProgrammePanel(
                 now = now,
                 next = next,
-                isLive = isLive,
+                isLive = isLive && seekable,
                 position = position,
                 buffered = bufferedPosition,
+                channelLine = listOfNotNull(
+                    stream?.let { channel ->
+                        channel.channelNumber?.let {
+                            stringResource(R.string.player_channel_number, it)
+                        }
+                    },
+                    streamQuality,
+                ).joinToString(" · ").ifBlank { null },
                 onGoLive = onGoLive,
                 modifier = measure,
             )
-            Spacer(Modifier.height(AppSpacing.Sm))
-            TimeshiftBar(
-                position = position,
-                bufferedPosition = bufferedPosition,
-                onSeek = onSeek,
-                modifier = measure,
-            )
+            // No DVR window, no scrub bar: a live MPEG-TS stream cannot be
+            // moved in time, and a bar that snaps back is a lie.
+            if (seekable) {
+                Spacer(Modifier.height(AppSpacing.Sm))
+                TimeshiftBar(
+                    position = position,
+                    bufferedPosition = bufferedPosition,
+                    behindMs = if (timeshiftEdgeMs > 0) {
+                        (timeshiftEdgeMs - position).coerceAtLeast(0L)
+                    } else {
+                        null
+                    },
+                    onSeek = onSeek,
+                    modifier = measure,
+                )
+            }
             Spacer(Modifier.height(AppSpacing.Md))
         }
 
@@ -1232,6 +1260,7 @@ private fun ProgrammePanel(
     isLive: Boolean,
     position: Long,
     buffered: Long,
+    channelLine: String?,
     onGoLive: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1271,20 +1300,34 @@ private fun ProgrammePanel(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // One fact per slot: the times when there is a guide, the
+                // channel and its picture when there is not. The number is what
+                // is left of the programme, not its total length: at 22:09 a
+                // programme that ends at 23:00 has 51 minutes to go.
                 if (now != null) {
                     MonoLabel(
                         text = "${TimeFormat.range(now.startUtc, now.endUtc)}  ·  " +
-                            TimeFormat.duration(now.startUtc, now.endUtc),
+                            stringResource(
+                                R.string.player_remaining,
+                                TimeFormat.duration(System.currentTimeMillis(), now.endUtc),
+                            ),
                     )
+                } else if (channelLine != null) {
+                    MonoLabel(text = channelLine, color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.weight(1f))
                 next?.let { upcoming ->
+                    // A guaranteed gap and a cap on the width: the two mono
+                    // labels used to meet and read "...2h 7mNext 23:00".
                     MonoLabel(
                         text = stringResource(
                             R.string.player_next_programme,
                             TimeFormat.time(upcoming.startUtc),
                             upcoming.title,
                         ),
+                        modifier = Modifier
+                            .padding(start = AppSpacing.Lg)
+                            .weight(0.5f, fill = false),
                     )
                 }
             }
@@ -1837,68 +1880,101 @@ private fun channelLabel(channels: Int): String = when (channels) {
 private fun PlayerErrorOverlay(
     message: String,
     hint: String?,
+    offline: Boolean,
     onRetry: () -> Unit,
     onNextSource: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val text = message.ifBlank { stringResource(R.string.state_error) }
+    val text = if (offline) {
+        stringResource(R.string.player_no_network_body)
+    } else {
+        message.ifBlank { stringResource(R.string.state_error) }
+    }
+    // The D-pad must land here, or a remote user is stuck on a dead screen.
+    val retryFocus = remember { FocusRequester() }
+    LaunchedEffect(offline) {
+        withFrameNanos { }
+        runCatching { retryFocus.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.7f)),
+            .background(Color.Black.copy(alpha = 0.7f))
+            .clickable(enabled = false) {},
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(AppRadius.Xxl),
+            color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 520.dp)
+                .widthIn(max = 620.dp)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(24.dp),
+                .padding(AppSpacing.Lg),
         ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Text(
-                    text = stringResource(R.string.player_error_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+            Column(modifier = Modifier.padding(AppSpacing.Lg)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+                ) {
+                    Icon(
+                        imageVector = if (offline) Icons.Outlined.WifiOff else Icons.Outlined.Warning,
+                        contentDescription = null,
+                        tint = if (offline) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                    )
+                    Text(
+                        text = if (offline) {
+                            stringResource(R.string.player_no_network_title)
+                        } else {
+                            stringResource(R.string.player_error_title)
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 Text(
                     text = text,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
+                    modifier = Modifier.padding(top = AppSpacing.Sm),
                 )
-                if (hint != null) {
+                if (hint != null && !offline) {
                     Text(
                         text = hint,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 8.dp),
+                        modifier = Modifier.padding(top = AppSpacing.Sm),
                     )
                 }
                 Row(
-                    modifier = Modifier.padding(top = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = AppSpacing.Lg),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
                 ) {
-                    TextButton(
+                    PillButton(
+                        label = stringResource(R.string.action_retry),
+                        icon = Icons.Outlined.Refresh,
+                        tone = PillTone.Primary,
+                        focusRequester = retryFocus,
                         onClick = onRetry,
-                        modifier = Modifier.tvFocusable(RoundedCornerShape(20.dp), borderColor = MaterialTheme.colorScheme.primary),
-                    ) {
-                        Text(stringResource(R.string.action_retry))
+                    )
+                    // Another source only helps when the network is there.
+                    if (!offline) {
+                        PillButton(
+                            label = stringResource(R.string.player_other_source),
+                            icon = Icons.Outlined.SwapHoriz,
+                            onClick = onNextSource,
+                        )
                     }
-                    TextButton(
-                        onClick = onNextSource,
-                        modifier = Modifier.tvFocusable(RoundedCornerShape(20.dp), borderColor = MaterialTheme.colorScheme.primary),
-                    ) {
-                        Text(stringResource(R.string.player_other_source))
-                    }
-                    TextButton(
+                    PillButton(
+                        label = stringResource(R.string.action_back),
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
                         onClick = onBack,
-                        modifier = Modifier.tvFocusable(RoundedCornerShape(20.dp), borderColor = MaterialTheme.colorScheme.primary),
-                    ) {
-                        Text(stringResource(R.string.action_back))
-                    }
+                    )
                 }
             }
         }
@@ -2204,6 +2280,8 @@ private fun TimeshiftBar(
     bufferedPosition: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    /** How far the picture is from the newest second kept locally; null without a ring. */
+    behindMs: Long? = null,
 ) {
     if (bufferedPosition <= 0L) return
     val max = bufferedPosition.coerceAtLeast(1L).toFloat()
@@ -2211,23 +2289,38 @@ private fun TimeshiftBar(
     // otherwise fight it and snap it back every 500 ms, and seeking on every
     // drag pixel hammers the player. The seek happens once, on release.
     var draggedValue by remember { mutableStateOf<Float?>(null) }
-    Slider(
-        value = draggedValue ?: position.coerceIn(0L, bufferedPosition).toFloat(),
-        onValueChange = { draggedValue = it },
-        onValueChangeFinished = {
-            draggedValue?.let { onSeek(it.toLong()) }
-            draggedValue = null
-        },
-        valueRange = 0f..max,
-        // The design's scrub bar: emerald for what has played, a tonal track for
-        // what is buffered. White was the last element of the old overlay.
-        colors = SliderDefaults.colors(
-            thumbColor = MaterialTheme.colorScheme.primary,
-            activeTrackColor = MaterialTheme.colorScheme.primary,
-            inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
-        ),
-        modifier = modifier,
-    )
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Slider(
+            value = draggedValue ?: position.coerceIn(0L, bufferedPosition).toFloat(),
+            onValueChange = { draggedValue = it },
+            onValueChangeFinished = {
+                draggedValue?.let { onSeek(it.toLong()) }
+                draggedValue = null
+            },
+            valueRange = 0f..max,
+            // The design's scrub bar: emerald for what has played, a tonal track
+            // for what is buffered.
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        if (behindMs != null) {
+            // The "-02:14" of the design: how far the picture is from the newest
+            // second this device has already received.
+            Spacer(Modifier.width(AppSpacing.Md))
+            MonoLabel(
+                text = "-" + TimeFormat.clock(behindMs),
+                color = if (behindMs < 10_000) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.secondary
+                },
+            )
+        }
+    }
 }
 
 /** A row of the player picker: a channel or an episode, already formatted. */

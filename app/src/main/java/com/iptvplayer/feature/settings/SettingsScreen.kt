@@ -523,6 +523,51 @@ fun SettingsScreen(
                     bufferSeconds?.let(viewModel::setBufferSeconds)
                 },
             )
+            SwitchRow(
+                title = stringResource(R.string.settings_timeshift),
+                summary = stringResource(R.string.settings_timeshift_summary),
+                checked = settings.timeshiftEnabled,
+                onCheckedChange = viewModel::setTimeshiftEnabled,
+            )
+            if (settings.timeshiftEnabled) {
+                OptionRow(
+                    title = stringResource(R.string.settings_timeshift_storage),
+                    summary = stringResource(R.string.settings_timeshift_storage_summary),
+                    options = listOf(
+                        com.iptvplayer.core.data.prefs.TimeshiftStorage.Disk to
+                            stringResource(R.string.settings_timeshift_disk),
+                        com.iptvplayer.core.data.prefs.TimeshiftStorage.Ram to
+                            stringResource(R.string.settings_timeshift_ram),
+                    ),
+                    selected = settings.timeshiftStorage,
+                    onSelect = viewModel::setTimeshiftStorage,
+                )
+                OptionRow(
+                    title = stringResource(R.string.settings_timeshift_size),
+                    summary = stringResource(R.string.settings_timeshift_size_summary),
+                    options = listOf(
+                        128 to stringResource(R.string.settings_megabytes, 128),
+                        256 to stringResource(R.string.settings_megabytes, 256),
+                        512 to stringResource(R.string.settings_megabytes, 512),
+                        1024 to stringResource(R.string.settings_megabytes, 1024),
+                    ),
+                    selected = settings.timeshiftMb,
+                    onSelect = viewModel::setTimeshiftMb,
+                )
+            }
+            OptionRow(
+                title = stringResource(R.string.settings_live_rewind),
+                summary = stringResource(R.string.settings_live_rewind_summary),
+                options = listOf(
+                    0 to stringResource(R.string.settings_live_rewind_off),
+                    32 to stringResource(R.string.settings_megabytes, 32),
+                    64 to stringResource(R.string.settings_megabytes, 64),
+                    128 to stringResource(R.string.settings_megabytes, 128),
+                    256 to stringResource(R.string.settings_megabytes, 256),
+                ),
+                selected = settings.liveRewindMb.coerceIn(0, 512),
+                onSelect = viewModel::setLiveRewind,
+            )
             SettingTextField(
                 value = audioLanguage ?: settings.preferredAudioLanguage,
                 onValueChange = {

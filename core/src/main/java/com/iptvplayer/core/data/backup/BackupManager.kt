@@ -77,6 +77,7 @@ data class BackupSettings(
     val themeMode: String,
     val useHardwareDecoding: Boolean,
     val bufferSizeMs: Int,
+    val liveRewindMb: Int = 64,
     val lowLatencyMode: Boolean,
     val userAgent: String,
     val outputFormat: String,
@@ -201,6 +202,7 @@ class BackupManager @Inject constructor(
             themeMode = settingsSnapshot.themeMode.name,
             useHardwareDecoding = settingsSnapshot.useHardwareDecoding,
             bufferSizeMs = settingsSnapshot.bufferSizeMs,
+            liveRewindMb = settingsSnapshot.liveRewindMb,
             lowLatencyMode = settingsSnapshot.lowLatencyMode,
             userAgent = settingsSnapshot.userAgent,
             outputFormat = settingsSnapshot.outputFormat.name,
@@ -335,6 +337,7 @@ class BackupManager @Inject constructor(
             settings.setThemeMode(backupThemeMode(s.themeMode))
             settings.setHardwareDecoding(s.useHardwareDecoding)
             settings.setBufferSize(s.bufferSizeMs)
+            settings.setLiveRewind(s.liveRewindMb)
             settings.setLowLatencyMode(s.lowLatencyMode)
             settings.setUserAgent(s.userAgent)
             settings.setOutputFormat(backupOutputFormat(s.outputFormat))

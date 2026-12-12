@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -76,15 +78,16 @@ fun PosterCard(
         label = "posterLift",
     )
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .aspectRatio(POSTER_RATIO)
             .graphicsLayer {
                 scaleX = lift
                 scaleY = lift
             }
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
             .focusRing(shape)
             .clickable(onClick = onClick)
@@ -93,76 +96,78 @@ fun PosterCard(
                 if (it.isFocused) onFocused?.invoke()
             },
     ) {
+        // Artwork fills the card; the title lives on top of it, so a whole row of
+        // posters and their names fit above the fold on a 540 dp television.
+        val safeUrl = remember(posterUrl) { com.iptvplayer.core.common.sanitizeImageUrl(posterUrl) }
+        var artFailed by remember(safeUrl) { mutableStateOf(false) }
+        if (safeUrl.isNullOrBlank() || artFailed) {
+            GeneratedLogo(
+                name = title,
+                modifier = Modifier.fillMaxSize(),
+                corner = AppRadius.Lg,
+                fontSize = 34.sp,
+            )
+        } else {
+            AsyncImage(
+                model = coil.request.ImageRequest.Builder(context)
+                    .data(safeUrl)
+                    .crossfade(250)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                onError = { _ -> artFailed = true },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         Box(
             modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .aspectRatio(POSTER_RATIO)
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest),
-            contentAlignment = Alignment.Center,
+                .height(88.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f)),
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.Md, vertical = 10.dp),
         ) {
-            // A blank or dead artwork URL still gets an identifying tile: the
-            // provider's covers are often 404, and a coloured initial reads as
-            // intentional where a grey icon reads as broken.
-            val safeUrl = remember(posterUrl) { com.iptvplayer.core.common.sanitizeImageUrl(posterUrl) }
-            var artFailed by remember(safeUrl) { mutableStateOf(false) }
-            if (safeUrl.isNullOrBlank() || artFailed) {
-                GeneratedLogo(
-                    name = title,
-                    modifier = Modifier.fillMaxSize(),
-                    corner = AppRadius.Lg,
-                    fontSize = 34.sp,
-                )
-            } else {
-                AsyncImage(
-                    model = coil.request.ImageRequest.Builder(context)
-                        .data(safeUrl)
-                        .crossfade(250)
-                        .build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    onError = { _ -> artFailed = true },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            if (onToggleFavourite != null) {
-                // A quiet round badge, not a Material button: it must not
-                // compete with the artwork.
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(AppSpacing.Sm)
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.86f))
-                        .clickable(onClick = onToggleFavourite),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (isFavourite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                        contentDescription = stringResource(R.string.favourite_toggle),
-                        tint = if (isFavourite) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-        Column(modifier = Modifier.padding(AppSpacing.Md)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitle != null) {
-                Spacer(Modifier.height(AppSpacing.Xs))
-                MonoLabel(
-                    text = subtitle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Spacer(Modifier.height(2.dp))
+                MonoLabel(text = subtitle, color = Color.White.copy(alpha = 0.75f))
+            }
+        }
+        if (onToggleFavourite != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(AppSpacing.Sm)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.86f))
+                    .clickable(onClick = onToggleFavourite),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isFavourite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    contentDescription = stringResource(R.string.favourite_toggle),
+                    tint = if (isFavourite) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }

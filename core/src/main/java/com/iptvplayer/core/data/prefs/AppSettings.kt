@@ -16,6 +16,9 @@ enum class AccentColor { Emerald, Azure, Teal, Mint, Amber, Orange, Rose, Red, V
 /** Live stream container asked from an Xtream panel. */
 enum class OutputFormat { TS, HLS }
 
+/** Where the client-side timeshift ring keeps what it has already received. */
+enum class TimeshiftStorage { Disk, Ram }
+
 /** What the arrow keys do while watching with the overlay hidden. */
 enum class ArrowAction { Zap, Seek }
 
@@ -37,6 +40,21 @@ data class AppSettings(
     val useHardwareDecoding: Boolean = true,
     /** ExoPlayer buffer, in milliseconds. */
     val bufferSizeMs: Int = 1500,
+    /**
+     * Memory reserved so a live channel can be rewound, in megabytes.
+     *
+     * Media3 keeps it as a back buffer; the allocator's byte budget is what
+     * really bounds it, and the duration asks for more than the budget can hold
+     * so the megabytes are the knob the viewer chose. 0 disables rewinding.
+     */
+    val liveRewindMb: Int = 64,
+    /** Client-side timeshift: keep what has been received so a live channel can be rewound. */
+    /** On by default: it is what makes a live channel rewindable at all. */
+    val timeshiftEnabled: Boolean = true,
+    /** Disk survives a channel change; RAM is faster and disappears with it. */
+    val timeshiftStorage: TimeshiftStorage = TimeshiftStorage.Disk,
+    /** Budget of the ring, in megabytes. */
+    val timeshiftMb: Int = 256,
     /** Use aggressive (TiViMate-style) buffers for fast zapping. */
     val lowLatencyMode: Boolean = false,
     /**

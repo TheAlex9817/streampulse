@@ -165,7 +165,7 @@ private fun AppChip(
                     Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppRadius.PillShape)
                 },
             )
-            .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+            .tvFocusable(AppRadius.PillShape, borderColor = chipFocusColor(selected))
             .clickable(onClick = onClick)
             .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
         verticalAlignment = Alignment.CenterVertically,

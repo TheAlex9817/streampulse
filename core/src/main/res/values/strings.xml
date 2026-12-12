@@ -101,6 +101,7 @@
     <!-- Player -->
     <string name="player_now">Now</string>
     <string name="player_next_programme">Next %1$s · %2$s</string>
+    <string name="player_remaining">%1$s left</string>
     <string name="player_no_guide">No programme information</string>
     <string name="player_channel_number">Channel %1$d</string>
     <string name="player_play">Play</string>
@@ -124,6 +125,7 @@
     <string name="multiview_layout">Grid layout</string>
     <string name="multiview_replace">Change channel</string>
     <string name="multiview_fullscreen">Full screen</string>
+    <string name="multiview_seamless">Fill the screen</string>
     <string name="multiview_remove">Remove</string>
     <string name="multiview_swap">Swap with another tile</string>
     <string name="multiview_swap_hint">Select another tile to swap it with this one</string>
@@ -166,6 +168,8 @@
     <string name="player_aspect_stretch">Stretch</string>
     <string name="player_aspect_zoom">Zoom</string>
     <string name="player_error_title">Playback failed</string>
+    <string name="player_no_network_title">No internet connection</string>
+    <string name="player_no_network_body">The device has no working connection, so the stream cannot start. Check the network and try again.</string>
     <string name="player_other_source">Try another source</string>
 
     <!-- Guide -->
@@ -378,6 +382,18 @@
     <string name="settings_buffer">Buffer</string>
     <string name="settings_buffer_summary">Higher is more stable, lower starts faster.</string>
     <string name="settings_buffer_value">%1$s s</string>
+    <string name="settings_timeshift">Timeshift</string>
+    <string name="settings_timeshift_summary">Keeps the live channel in a local ring so it can be rewound and paused. It uses a second connection to the provider.</string>
+    <string name="settings_timeshift_storage">Where the ring lives</string>
+    <string name="settings_timeshift_storage_summary">Disk survives a channel change; RAM is faster and disappears with the channel.</string>
+    <string name="settings_timeshift_disk">Disk</string>
+    <string name="settings_timeshift_ram">RAM</string>
+    <string name="settings_timeshift_size">Timeshift size</string>
+    <string name="settings_timeshift_size_summary">Minutes kept depend on the channel bitrate: 256 MB is about eight minutes at 4 Mbps.</string>
+    <string name="settings_live_rewind">Live rewind buffer</string>
+    <string name="settings_live_rewind_summary">Memory set aside to jump back in a live channel. About two minutes per 64 MB at 4 Mbps; it applies from the next channel you open.</string>
+    <string name="settings_live_rewind_off">Off</string>
+    <string name="settings_megabytes">%1$d MB</string>
     <string name="settings_audio_language">Preferred audio language</string>
     <string name="settings_audio_language_summary">ISO code such as “es” or “en”. Empty follows the device.</string>
     <string name="settings_subtitles">Subtitles</string>

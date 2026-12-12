@@ -225,3 +225,218 @@ Left alone on purpose, all pre-existing and outside the presentation layer:
 - The Recordings section prints "No recordings yet" under a header that lists a scheduled
   one: the label belongs to the finished list, not the scheduled one.
 - After cancelling the last reminder, focus leaves the section and lands on the shell tab.
+
+### L10 (2026-12-10) Account expiry and the player / multiview pass
+
+L10.1 verbatim: "Falta la fecha de expiration de las listas de iptv, no lo mostramos en
+ningun lado" and "Haz la pasada a conciencia que dijiste".
+
+Done in 93cfa12:
+
+- The playlist card shows the expiry date (updated / connections / guide / expires, as in
+  the reference), in amber, red once passed, "—" when the panel never sent one.
+- The account sentence keeps only expired, suspended and trial.
+- Numbers and dates no longer follow the device locale: on a Spanish Shield the cards read
+  "15.296" and "feb." inside an English screen, and the info panel "0,79 Mbps".
+- Player: the timeshift bar was still white; the record dot is coral until it records.
+
+Found and NOT fixed, because the fix is a focus-design change and not a style one:
+
+- In Multiview the four quick actions of a tile cannot be reached with the D-pad. The tile
+  is a focus target (it must be, for the initial focus and the whole-tile activation), and
+  Compose's directional search leaves it for the header instead of entering its children.
+  Tried and reverted: moving the actions to a bar above the grid (the bar was not
+  reachable either) and moving the focus target to the tile's name bar (the initial focus
+  was then lost). The actions still work with a pointer and the tile still activates,
+  changes channel and full-screens with the remote.
+
+### L11 (2026-12-10) Player: duplicated channel, unreachable error, no network
+
+L11.1 verbatim, three reports: "Las acciones de cuando falla un canal no son accesibles
+desde el mando y parecen antiguas con los botones azules"; "Queda raro el número de
+canales donde está ahora mismo cortando una categoría"; "Al pasar de categorias el
+selector se ve solo al pasar y no se queda bordeando en verde sobre el que estas".
+
+L11.2 verbatim: "No hay ninguna comprobación de que tengas Internet, eso habría que
+checkearlo al darle a reproducir piensa que hay fallo y es que no hay conexion".
+
+L11.3 verbatim: "Al cambiar de canal sale arriba el canal y luego por encima otro mas con
+el canal, esa info esta duplicada, me gusta la que es centrada y negrita, la que esta
+cerca de la flecha de retroceso la quitaba".
+
+Fixed in 497d236 and b2019a5:
+
+- A live channel is named once: the zap banner keeps it, the header keeps the back arrow
+  and the quick actions, and the channel number plus the picture move to the programme
+  panel, into the slot the times leave empty when there is no guide. Films and episodes
+  keep their title, which nothing else would show.
+- The failed-playback overlay was unreachable because the player's preview key handler
+  swallowed OK before it reached the buttons: the overlay now owns the keys, lands on
+  Retry and uses the design's pills.
+- `Connectivity.isOnline` (validated network) gives the overlay a "No internet connection"
+  face and hides "Try another source", which is what sent viewers looking for a broken
+  stream that was a dead network.
+- The channel count moved out of the filter row; a selected chip rings in the surface
+  colour, because an emerald ring on an emerald chip was invisible.
+- The programme panel shows the time left, not the total length, and "Next" has a gap.
+
+NOT verified on screen: the Shield dropped off the network (connection refused) after
+the first three fixes, so the last batch is compile and tests only.
+
+### L12 (2026-12-10) Live rewind budget
+
+L12.1 verbatim: "En android tv no se puede mover hacia atras el directo y entonces lo de go
+live no tiene mucho sentido. Lo suyo seria ir guardando en memoria o en ram un trozo para
+poder retroceder, poder decidir cuantos mb destinar a eso".
+
+Commit 679693c. The player already asked for a 120 s back buffer but never sized
+Media3's allocator and did not retain from keyframes, so the request had nothing to hold.
+
+- `AppSettings.liveRewindMb` (0 / 32 / 64 / 128 / 256, default 64) travels in the backup
+  with a default so older files still import.
+- `bufferProfile` now returns `targetBytes`; `IptvPlayer` calls `setTargetBufferBytes` and
+  `setBackBuffer(15 min, retainBackBufferFromKeyframe = true)`. The bytes are the real
+  knob, the duration is deliberately generous.
+- `PlayerState.seekable` (from `isCurrentMediaItemSeekable`) hides "Go live" and the scrub
+  bar when the stream has no DVR window.
+
+The caveat is the important part: a live MPEG-TS stream is not seekable in Media3, so the
+budget only buys anything on a source with a window (HLS with DVR). Switching the playlist
+output to HLS is the lever. Not verified on a device: the Shield was offline.
+
+### L13 (2026-12-10) The shield moved to 192.168.1.13, and the rewind test
+
+L13.1 verbatim: "La .84 es la ip de ahora en shield. Mpeg-ts no será navegable para volver al
+pasado pero si guardamos x mb al reproducir si que podremos volver atras".
+
+Tested on the device with a live LaLiga TS channel:
+
+- The OSD reports no scrub bar and no "Go live", which means `isCurrentMediaItemSeekable`
+  is false for this stream: Media3 refuses to move a live progressive stream in time.
+- A forced leftward drag (the app's own seek gesture, 900 px) did not rewind the feed: the
+  broadcast clock went from 92:21 to 93:09, i.e. it kept running forward. The back buffer
+  cannot override the window flag.
+
+So the megabytes are necessary but not sufficient: they only buy something where the source
+exposes a window (HLS with DVR). The test to confirm it is switching the playlist output to
+HLS and watching `seekable` become true.
+
+### L14 (2026-12-10) HLS test, and what "homemade rewind" would take
+
+L14.1 verbatim: "Si" (go ahead with the HLS test) and "si no lo tiene no hay forma de hacerlo
+casero? Aunque estemos viéndolo en directo no podemos ir guardando lo ya visto para
+retroceder?".
+
+Forced `outputFormat = HLS` (default flipped, built, installed, played) and opened Stream
+info: the container still reads **MPEG-TS**, so this provider ignores the .m3u8 request (or
+the ladder fell back). No HLS window, no DVR, `seekable` stays false. Reverted the default.
+
+The three honest routes to "homemade rewind", cheapest first:
+
+1. Provider catchup: if the channel publishes an archive, the guide's "Watch from start"
+   already plays it. Nothing to build.
+2. Record while watching: the app already records a channel to disk (the red button) and
+   the recording scrubs. That is a timeshift, just not a transparent one.
+3. Transparent DVR: tee the incoming TS into a ring file while playing and switch playback
+   to it (or play from it with a delay). Feasible but it is a media-pipeline project, not a
+   settings row: disk I/O on the box, a second source, and the position bookkeeping
+   between the live edge and the file.
+
+### L15 (2026-12-11) Timeshift: what the provider allows
+
+L15.1 verbatim: "Disco por defecto y ram seleccionable. Todo configurable".
+
+Built in 6801cc7, off by default:
+
+- `TimeshiftRing` (sliding window: eviction by byte budget, minimum of two segments, HLS
+  live playlist) with tests; `TimeshiftRecorder` (tee a live stream into segments + local
+  playlist); `TimeshiftServer` (loopback HTTP for the RAM variant); settings for on/off,
+  disk or RAM, and 128/256/512/1024 MB; the player switches to the local window when ready.
+
+Measured on the Shield: the ring stops after its first megabyte and never becomes ready.
+A second direct request to the same stream is refused outright. The provider does not
+serve two concurrent streams, so a ring with its own connection cannot grow.
+
+The architecture that fits this provider is a local proxy: one upstream connection, fanned
+out to the player and the ring, with the playlist served from loopback. That is the next
+slice; it also removes the "second connection" cost from the setting.
+
+### L16 (2026-12-11) Timeshift works: local proxy, verified on the TV
+
+L16.1 verbatim: "Sigue" (after the plan of a local proxy).
+
+Commit 8ecbdb3. `TimeshiftProxy` opens the stream once and serves it to the player as a
+live HLS playlist on loopback; the player never opens the upstream, so the account keeps a
+single connection and the window is ours. Segments live in a `SegmentStore` (disk by
+default, RAM selectable), the playlist is regenerated per request and whatever leaves the
+ring is deleted.
+
+Verified on the Shield: the ring grows, the OSD shows the scrub bar and an emerald
+"Go live", and a drag shows the seek HUD at **0:32 / 2:36**, i.e. a real two-and-a-half
+minute window after a couple of minutes of watching.
+
+Defaults shipped: timeshift on, disk, 256 MB, all three configurable in Settings ->
+Playback, and carried in the backup. If the upstream refuses, the playlist answers 302 to
+the real stream so playback degrades to plain live instead of a dead window.
+
+### L17 (2026-12-11) Timeshift cost, and the review it triggered
+
+L17.1 verbatim: "Mide cuantos s nos hace ir por detrás" and "Da una revision completa con
+capturas a todo y busca errores y mejoras y los aplicas".
+
+Measured cost of the proxy, on the TV: at the edge the OSD reads **-0:00**, i.e. the picture
+is at the newest published second. The delay the ring adds is one segment plus one playlist
+refresh: 2 + 2 s with 1 MB segments, so the segment was cut to **512 KB (about 1 s)** and
+the cost is now roughly **2 s** over the direct stream, plus the player's own live offset
+that already existed.
+
+Review findings, fixed in f0e0feb:
+
+- Channel 1 had been recorded at **322.6 Mbps**: through the loopback the quality sample
+  measured the local hop. The sample is skipped while the ring feeds the player, and
+  `ChannelQuality` refuses measurements above 160 Mbps instead of showing them.
+- A focused primary pill and a focused *selected* chip drew an accent ring on an accent
+  fill, so focus "only showed while moving". Both ring in the on-surface colour now.
+- The programme facts show the '-0:00' behind-live label of the design.
+
+Pending, because the device stopped accepting input (`mCurrentFocus=null`, awake):
+the focus rings after the colour change, the RAM variant on the box, and a fresh capture of
+every screen.
+
+### L18 (2026-12-11) Full sweep with captures, after the TV came back
+
+Verified on the box (commit 44a0546 + this one):
+
+- Focus rings: a focused primary pill ('Watch live') and a focused selected chip
+  ('All channels') both show the light ring. The earlier invisible ones were a focus *order*
+  problem: tvFocusable is composed and only sees a focus target that comes after it, so the
+  clickable must stay below it. A temporary reorder broke it and was reverted.
+- RAM timeshift: the ring lives in memory, served on loopback; scrub bar, 'Go live' and
+  '-0:00' work exactly as with disk.
+- Measured cost: '-0:00' at the edge; one 512 KB segment plus one playlist refresh, so about
+  two seconds over the direct stream.
+- Guide: the two-line channel name pushed the number out of the row; one line again.
+- Multiview: with timeshift on by default, each pane would open its own ring and connection
+  (4 streams, 4 budgets). Panes opt out; the ring belongs to the single-channel player.
+- Quality sample: the loopback had been recorded as the channel (322.6 Mbps); the sample is
+  skipped through the proxy and implausible measurements are no longer displayed.
+
+### L19 (2026-12-11) Pending items closed, and the seamless mosaic
+
+L19.1 verbatim: "Arregla lo pendiente. El multiview una vez seleccionado tenemos que poder tener
+la opcion de poner una pantalla completa con las ventanas sin borde, para poder aprovechar al
+maximo la pantalla".
+
+Commit 09d8eec:
+
+- Multiview 'Fill the screen': no gutters, no rounding, no header; Up restores the bar. Verified
+  on the box with captures (1+3 layout filling the panel) and with the return.
+- The layout switcher gives width to the new action so the toggle is not pushed off the row
+  (it was, and unreachable).
+- Tile actions on long OK, in a dialog, with the key-repeat handling of the channel list
+  (Compose's combinedClickable long click does not fire from a remote).
+- Posters move their title and facts onto the artwork under a gradient: the row of posters and
+  names now fits above the fold, which was the last pending layout issue.
+
+Not confirmed on screen this run: the long-press dialog. The television's key injection became
+intermittent while navigating back into Multiview.

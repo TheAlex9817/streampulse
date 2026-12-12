@@ -13,33 +13,48 @@ class IptvPlayerProfileTest {
 
     @Test
     fun `rebuffer threshold stays strictly below the minimum buffer`() {
-        val lowLatency = bufferProfile(lowLatencyMode = true, bufferSizeMs = 5_000)
+        val lowLatency = bufferProfile(lowLatencyMode = true, bufferSizeMs = 5_000, rewindMb = 0)
         assertTrue(lowLatency.rebufferMs < lowLatency.minBufferMs)
         assertTrue(lowLatency.backBufferMs > 0)
 
         // Walk the whole settings range of the stable profile.
         for (buffer in 500..10_000 step 137) {
-            val stable = bufferProfile(lowLatencyMode = false, bufferSizeMs = buffer)
+            val stable = bufferProfile(lowLatencyMode = false, bufferSizeMs = buffer, rewindMb = 64)
             assertTrue("min=$buffer rebuffer=${stable.rebufferMs}", stable.rebufferMs < stable.minBufferMs)
         }
     }
 
     @Test
     fun `stable profile keeps the documented window relationships`() {
-        val stable = bufferProfile(lowLatencyMode = false, bufferSizeMs = 4_000)
+        val stable = bufferProfile(lowLatencyMode = false, bufferSizeMs = 4_000, rewindMb = 64)
         assertEquals(4_000, stable.minBufferMs)
         assertEquals(20_000, stable.maxBufferMs)
         // 4000/3 floor.
         assertEquals(1_333, stable.playbackMs)
         assertEquals(2_000, stable.rebufferMs)
-        assertEquals(120_000, stable.backBufferMs)
+        // 15 minutes asked for; the byte budget (64 MB by default) is what
+        // actually bounds it.
+        assertEquals(900_000, stable.backBufferMs)
+        assertEquals(64 * 1024 * 1024, stable.targetBytes)
+    }
+
+    @Test
+    fun `rewind budget sets the allocator and can be turned off`() {
+        val sixtyFour = bufferProfile(lowLatencyMode = false, bufferSizeMs = 4_000, rewindMb = 64)
+        assertEquals(64 * 1024 * 1024, sixtyFour.targetBytes)
+        assertEquals(900_000, sixtyFour.backBufferMs)
+
+        val off = bufferProfile(lowLatencyMode = false, bufferSizeMs = 4_000, rewindMb = 0)
+        // Off keeps the small cushion and never below the floor.
+        assertEquals(120_000, off.backBufferMs)
+        assertEquals(16 * 1024 * 1024, off.targetBytes)
     }
 
     @Test
     fun `stable profile clamps the settings value into range`() {
-        val small = bufferProfile(lowLatencyMode = false, bufferSizeMs = 100)
+        val small = bufferProfile(lowLatencyMode = false, bufferSizeMs = 100, rewindMb = 64)
         assertEquals(500, small.minBufferMs)
-        val big = bufferProfile(lowLatencyMode = false, bufferSizeMs = 50_000)
+        val big = bufferProfile(lowLatencyMode = false, bufferSizeMs = 50_000, rewindMb = 64)
         assertEquals(10_000, big.minBufferMs)
     }
 

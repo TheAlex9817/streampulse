@@ -207,6 +207,19 @@ class SettingsViewModel @Inject constructor(
     fun setBufferSeconds(value: Float) =
         update { settingsRepository.setBufferSize((value * 1000).toInt()) }
 
+    /** Live rewind budget in megabytes; the player picks it up when it is built. */
+    fun setLiveRewind(mb: Int) =
+        update { settingsRepository.setLiveRewind(mb) }
+
+    fun setTimeshiftEnabled(enabled: Boolean) =
+        update { settingsRepository.setTimeshiftEnabled(enabled) }
+
+    fun setTimeshiftStorage(storage: com.iptvplayer.core.data.prefs.TimeshiftStorage) =
+        update { settingsRepository.setTimeshiftStorage(storage) }
+
+    fun setTimeshiftMb(mb: Int) =
+        update { settingsRepository.setTimeshiftMb(mb) }
+
     fun setPreferredAudioLanguage(value: String) =
         update { settingsRepository.setPreferredAudioLanguage(value) }
 

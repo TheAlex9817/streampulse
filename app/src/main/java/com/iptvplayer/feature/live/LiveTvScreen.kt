@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -67,6 +68,7 @@ import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.PinDialog
+import com.iptvplayer.core.ui.components.chipFocusColor
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
 import com.iptvplayer.core.ui.components.LiveBadge
@@ -587,8 +589,19 @@ private fun LiveFilterRow(
     onManageGroups: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        // The size of the list gets its own line: inside the chip row it sat on
+        // top of a category and cut it in half.
+        MonoLabel(
+            text = stringResource(R.string.live_channels_count, "%,d".format(java.util.Locale.US, count)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = AppSpacing.Sm)
+                .wrapContentWidth(Alignment.End)
+                .padding(bottom = AppSpacing.Xs),
+        )
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LazyRow(
@@ -651,8 +664,6 @@ private fun LiveFilterRow(
                 )
             }
         }
-        Spacer(Modifier.width(AppSpacing.Md))
-        MonoLabel(text = stringResource(R.string.live_channels_count, "%,d".format(java.util.Locale.US, count)))
         Spacer(Modifier.width(AppSpacing.Sm))
         Box(
             modifier = Modifier
@@ -669,6 +680,7 @@ private fun LiveFilterRow(
                 modifier = Modifier.size(20.dp),
             )
         }
+    }
     }
 }
 
@@ -698,7 +710,7 @@ private fun FilterPill(
                     Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppRadius.PillShape)
                 },
             )
-            .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+            .tvFocusable(AppRadius.PillShape, borderColor = chipFocusColor(selected))
             .clickable(onClick = onClick)
             .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
         verticalAlignment = Alignment.CenterVertically,

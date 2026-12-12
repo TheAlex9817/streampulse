@@ -60,6 +60,7 @@ import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.EpgSearchResult
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.LocalWindowWidth
+import com.iptvplayer.core.ui.components.chipFocusColor
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.components.MonoLabel
@@ -395,7 +396,7 @@ private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
                     Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppRadius.PillShape)
                 },
             )
-            .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+            .tvFocusable(AppRadius.PillShape, borderColor = chipFocusColor(selected))
             .clickable(onClick = onClick)
             .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
         verticalAlignment = Alignment.CenterVertically,
