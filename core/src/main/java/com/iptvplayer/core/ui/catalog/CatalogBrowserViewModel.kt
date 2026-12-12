@@ -77,7 +77,9 @@ abstract class CatalogBrowserViewModel(
             if (cached.isNotEmpty()) _artwork.update { it + cached }
             for (stream in fresh) {
                 if (_artwork.value.containsKey(stream.id)) continue
-                val poster = artwork.resolve(stream, key) ?: continue
+                // One failing lookup (a dead TMDB id, a malformed answer) must
+                // not take the posters of every remaining card with it.
+                val poster = runCatching { artwork.resolve(stream, key) }.getOrNull() ?: continue
                 _artwork.update { it + (stream.id to poster) }
                 kotlinx.coroutines.delay(80)
             }

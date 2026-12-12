@@ -319,6 +319,10 @@ class BackupManager @Inject constructor(
             profiles.add(Profile(name = p.name, avatarIndex = p.avatarIndex, pin = p.pin, isDefault = p.isDefault))
         }
         oldProfiles.forEach { db.profileDao().delete(it.id) }
+        // Watch history is not part of a backup and points at the profiles that
+        // just disappeared: kept, it would surface "continue watching" rows for
+        // people who no longer exist.
+        db.watchHistoryDao().clear()
 
         // Old rows would duplicate the restored ones (and cascade identical
         // streams/favourites). Only rows of playlists that just failed to import
