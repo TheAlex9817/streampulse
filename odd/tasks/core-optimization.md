@@ -148,7 +148,8 @@ Completed, each with its test or its build evidence:
 | Panel numbers | One `panelInt`/`panelLong`; the OTC parser no longer drops `"3.0"` | `d1f9a81` |
 | Zip | Ignored in `.gitignore` | `987d195` |
 | Branch | `feat/ui-redesign` pushed to origin | — |
-| Segment cut | Aligned to 188-byte TS packets | see `fix(timeshift)` |
+| Segment cut | Aligned to 188-byte TS packets | `780d4d2` |
+| Eviction grace | A segment survives one reload before it is deleted (404 -> fatal error) | `cdb6abe` |
 
 Still open, and why:
 
