@@ -16,8 +16,6 @@ import javax.inject.Singleton
  */
 data class M3uHeader(
     val epgUrls: List<String> = emptyList(),
-    val userAgent: String? = null,
-    val referrer: String? = null,
 )
 
 /** A single `#EXTINF` block plus the URL that follows it. */
@@ -31,8 +29,6 @@ data class M3uEntry(
     val tvgName: String? = null,
     val logoUrl: String? = null,
     val channelNumber: Int? = null,
-    val userAgent: String? = null,
-    val referrer: String? = null,
     /** Catch-up URL template (`catchup-source`), when the provider ships one. */
     val catchupSource: String? = null,
     /** Days of archive the provider keeps; 0 means unknown or none. */
@@ -48,8 +44,6 @@ private data class PendingEntry(
     val tvgName: String? = null,
     val logoUrl: String? = null,
     val channelNumber: Int? = null,
-    val userAgent: String? = null,
-    val referrer: String? = null,
     val catchupSource: String? = null,
     val catchupDays: Int = 0,
     val catchupType: String? = null,
@@ -93,8 +87,6 @@ class M3uParser @Inject constructor() {
                             .flatMap { it.split(',') }
                             .map { it.trim() }
                             .filter { it.isNotEmpty() },
-                        userAgent = attrs["user-agent"] ?: attrs["http-user-agent"],
-                        referrer = attrs["referrer"] ?: attrs["http-referrer"],
                     )
                 }
 
@@ -107,18 +99,6 @@ class M3uParser @Inject constructor() {
                     directives = (directives ?: PendingEntry(name = "")).copy(group = group)
                 }
 
-                line.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
-                    val opt = line.substringAfter(':').trim()
-                    val value = opt.substringAfter('=', "").trim()
-                    if (value.isNotEmpty()) {
-                        directives = when (opt.substringBefore('=').trim().lowercase()) {
-                            "http-user-agent" -> (directives ?: PendingEntry(name = "")).copy(userAgent = value)
-                            "http-referrer" -> (directives ?: PendingEntry(name = "")).copy(referrer = value)
-                            else -> directives
-                        }
-                    }
-                }
-
                 // Vendor directives (#KODIPROP, #EXT-X-*, #PLAYLIST, ...) do not
                 // affect playback in ExoPlayer, so they are skipped.
                 line.startsWith("#") -> Unit
@@ -126,11 +106,7 @@ class M3uParser @Inject constructor() {
                 else -> {
                     // Explicit entry attributes win over bare directives.
                     val current = pending
-                    val entry = current?.copy(
-                        group = current.group ?: directives?.group,
-                        userAgent = current.userAgent ?: directives?.userAgent,
-                        referrer = current.referrer ?: directives?.referrer,
-                    ) ?: directives
+                    val entry = current?.copy(group = current.group ?: directives?.group) ?: directives
                     buildEntry(entry, line)?.let(onEntry)
                     pending = null
                     directives = null
@@ -176,8 +152,6 @@ class M3uParser @Inject constructor() {
             tvgName = pending?.tvgName,
             logoUrl = pending?.logoUrl,
             channelNumber = pending?.channelNumber,
-            userAgent = pending?.userAgent,
-            referrer = pending?.referrer,
             catchupSource = pending?.catchupSource,
             catchupDays = pending?.catchupDays ?: 0,
             catchupType = pending?.catchupType,

@@ -1,5 +1,6 @@
 package com.iptvplayer.core.cast
 
+import com.iptvplayer.core.common.bestEffort
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
@@ -20,9 +21,14 @@ import java.util.concurrent.ConcurrentHashMap
 class DlnaDiscovery {
 
     private val found = ConcurrentHashMap<String, DlnaDevice>()
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
 
     suspend fun discover(timeoutMs: Int = 4000): List<DlnaDevice> = withContext(Dispatchers.IO) {
         found.clear()
+        inFlight.clear()
+        // One description fetch per device in parallel: fetched in series, a
+        // few slow devices stretched a 4 s search into 20 s.
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(PARALLEL_FETCHES)
         val socket = DatagramSocket()
         try {
             socket.soTimeout = 200
@@ -45,12 +51,10 @@ class DlnaDiscovery {
                     socket.receive(resp)
                     val text = String(resp.data, 0, resp.length, Charsets.UTF_8)
                     parseLocation(text)?.let { loc ->
-                        if (!found.containsKey(loc)) {
-                            // Fetching the description is a network round trip:
-                            // give it only what is left of the discovery window,
-                            // or a few slow devices stretch a 4 s search to 20 s.
-                            val remaining = (deadline - System.currentTimeMillis()).toInt().coerceAtLeast(1)
-                            parseDevice(loc, remaining)?.let { dev -> found[loc] = dev }
+                        if (!found.containsKey(loc) && inFlight.add(loc)) {
+                            pool.execute {
+                                parseDevice(loc, PER_DEVICE_TIMEOUT_MS)?.let { dev -> found[loc] = dev }
+                            }
                         }
                     }
                 } catch (_: Exception) {
@@ -60,6 +64,10 @@ class DlnaDiscovery {
         } finally {
             socket.close()
         }
+        // The descriptions started inside the window may still be in flight.
+        pool.shutdown()
+        bestEffort { pool.awaitTermination(IN_FLIGHT_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        pool.shutdownNow()
         found.values.toList()
     }
 
@@ -73,7 +81,8 @@ class DlnaDiscovery {
         return null
     }
 
-    private fun parseDevice(location: String, timeoutMs: Int): DlnaDevice? {
+    /** Parses one SSDP location into a renderer, resolving a relative control URL. */
+    internal fun parseDevice(location: String, timeoutMs: Int = PER_DEVICE_TIMEOUT_MS): DlnaDevice? {
         return try {
             val url = URL(location)
             val conn = url.openConnection()
@@ -127,3 +136,11 @@ class DlnaDiscovery {
         }
     }
 }
+
+private const val PARALLEL_FETCHES = 4
+
+/** A description document is small; a device that needs more than this is out. */
+private const val PER_DEVICE_TIMEOUT_MS = 2_500
+
+/** How long the discovery waits for descriptions still in flight. */
+private const val IN_FLIGHT_WAIT_MS = 2_500L

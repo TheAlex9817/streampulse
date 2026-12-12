@@ -43,7 +43,6 @@ class M3uParserTest {
         )
 
         assertEquals(listOf("http://127.0.0.1:8000/guide.xml"), header.epgUrls)
-        assertEquals("FixtureAgent/1.0", header.userAgent)
     }
 
     @Test
@@ -97,10 +96,10 @@ class M3uParserTest {
             """.trimIndent(),
         )
 
+        // The vendor options are skipped without losing the entry they precede.
         assertEquals(1, entries.size)
         assertEquals("Docs", entries[0].group)
-        assertEquals("http://host/", entries[0].referrer)
-        assertEquals("VLC/3.0", entries[0].userAgent)
+        assertEquals("http://host/doc.ts", entries[0].url)
     }
 
     @Test
@@ -284,7 +283,6 @@ class M3uParserTest {
         val (header, _) = parseWithHeader("#EXTM3U")
 
         assertTrue(header.epgUrls.isEmpty())
-        assertNull(header.userAgent)
     }
 
     @Test

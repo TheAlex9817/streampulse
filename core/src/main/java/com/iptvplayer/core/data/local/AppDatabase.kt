@@ -72,7 +72,7 @@ import com.iptvplayer.core.data.model.WatchHistory
     // v24 keeps the provider account snapshot (expiry, connections, trial).
     // v25 lets a category require the parental PIN.
     // v26 caches TMDB artwork per catalogue item.
-    version = 27,
+    version = 28,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -355,6 +355,24 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_24_25 = object : Migration(24, 25) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE categories ADD COLUMN locked INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /**
+         * v28: favourites are unique per (playlist, uid, kind).
+         *
+         * The old key left the kind out, so a live channel and a movie that
+         * happened to share a uid collided and the second star was dropped. The
+         * new index only adds a column, so no existing row can violate it: no
+         * dedupe is needed before it is created.
+         */
+        val MIGRATION_27_28 = object : Migration(27, 28) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP INDEX IF EXISTS index_favourites_playlistId_uid")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_favourites_playlistId_uid_kind " +
+                        "ON favourites (playlistId, uid, kind)",
+                )
             }
         }
 

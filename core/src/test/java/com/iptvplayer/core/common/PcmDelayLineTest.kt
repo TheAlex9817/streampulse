@@ -28,6 +28,22 @@ class PcmDelayLineTest {
     }
 
     @Test
+    fun `the same delay can be written into a caller buffer`() {
+        val line = PcmDelayLine(4)
+        val out = ByteArray(6)
+        line.processInto(bytes(1, 2, 3, 4, 5, 6), 6, out)
+        assertArrayEquals(bytes(0, 0, 0, 0, 1, 2), out)
+    }
+
+    @Test
+    fun `an offset leaves the bytes before it alone`() {
+        val line = PcmDelayLine(2)
+        val out = ByteArray(6) { 9 }
+        line.processInto(bytes(1, 2, 3, 4), 4, out, offset = 2)
+        assertArrayEquals(bytes(9, 9, 0, 0, 1, 2), out)
+    }
+
+    @Test
     fun `a partial length only reads that many bytes`() {
         val line = PcmDelayLine(2)
         assertEquals(3, line.process(bytes(1, 2, 3, 4, 5), length = 3).size)

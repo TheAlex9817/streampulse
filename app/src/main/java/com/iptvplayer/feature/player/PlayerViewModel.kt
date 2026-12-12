@@ -147,7 +147,12 @@ class PlayerViewModel @Inject constructor(
         if (recording.isRecording.value) {
             recording.stop()
         } else {
-            _stream.value?.let(recording::start)
+            // `start` hands the file back once the provider has sent bytes; a
+            // channel that refuses leaves the flag off instead of showing a
+            // recording that aborts a second later.
+            _stream.value?.let { stream ->
+                viewModelScope.launch { recording.start(stream) }
+            }
         }
     }
 

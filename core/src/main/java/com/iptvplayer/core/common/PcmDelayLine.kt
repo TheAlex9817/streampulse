@@ -22,20 +22,34 @@ class PcmDelayLine(private val capacityBytes: Int) {
     /** Returns [length] bytes of [input], delayed by the configured capacity. */
     fun process(input: ByteArray, length: Int = input.size): ByteArray {
         val out = ByteArray(length)
+        processInto(input, length, out)
+        return out
+    }
+
+    /**
+     * The same delay, written into a buffer the caller already owns.
+     *
+     * The audio callback runs once per buffer: allocating the output there was a
+     * garbage collection pause in the middle of playback.
+     */
+    fun processInto(input: ByteArray, length: Int, output: ByteArray, offset: Int = 0) {
         if (capacityBytes == 0) {
-            input.copyInto(out, 0, 0, length)
-            return out
+            input.copyInto(output, offset, 0, length)
+            return
         }
         for (i in 0 until length) {
             if (size == capacityBytes) {
-                out[i] = buffer[readPos]
+                output[offset + i] = buffer[readPos]
                 readPos = (readPos + 1) % capacityBytes
                 size--
+            } else {
+                // While the ring fills, the delay is silence. A reused buffer
+                // would otherwise play the previous callback's bytes.
+                output[offset + i] = 0
             }
             buffer[writePos] = input[i]
             writePos = (writePos + 1) % capacityBytes
             size++
         }
-        return out
     }
 }

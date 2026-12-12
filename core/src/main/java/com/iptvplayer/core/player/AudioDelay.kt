@@ -26,6 +26,11 @@ class AudioDelayProcessor(private val delayMs: Int) : BaseAudioProcessor() {
 
     private var line: PcmDelayLine? = null
 
+    // Reused across callbacks: the audio thread should not allocate once the
+    // sink has settled on a buffer size.
+    private var inputScratch = ByteArray(0)
+    private var outputScratch = ByteArray(0)
+
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val frameSize = when (inputAudioFormat.encoding) {
             C.ENCODING_PCM_8BIT -> inputAudioFormat.channelCount
@@ -45,9 +50,13 @@ class AudioDelayProcessor(private val delayMs: Int) : BaseAudioProcessor() {
         if (delay == null) {
             output.put(inputBuffer)
         } else {
-            val input = ByteArray(length)
-            inputBuffer.get(input)
-            output.put(delay.process(input, length))
+            if (inputScratch.size < length) {
+                inputScratch = ByteArray(length)
+                outputScratch = ByteArray(length)
+            }
+            inputBuffer.get(inputScratch, 0, length)
+            delay.processInto(inputScratch, length, outputScratch)
+            output.put(outputScratch, 0, length)
         }
         output.flip()
     }

@@ -25,7 +25,10 @@ import androidx.room.PrimaryKey
     ],
     indices = [
         Index("playlistId"),
-        Index(value = ["playlistId", "uid"], unique = true),
+        // The uid is unique per playlist, and the kind is part of the key: a
+        // live channel and a movie can share a uid on a panel that numbers them
+        // separately, and the old key swallowed the second row.
+        Index(value = ["playlistId", "uid", "kind"], unique = true),
     ],
 )
 data class Favourite(
