@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.io.InputStream
 
 /**
  * GET [url] and return its body, mapping every failure to [XtreamException].
@@ -29,8 +30,43 @@ internal suspend fun OkHttpClient.getBody(
         }
     } catch (e: XtreamException) {
         throw e
-    } catch (e: IOException) {
+    } catch (e: java.io.IOException) {
         throw XtreamException("$unreachable: ${e.message ?: "connection failed"}", e)
+    } catch (e: IllegalArgumentException) {
+        throw XtreamException(invalidAddress, e)
+    }
+}
+
+/**
+ * GET [url] and hand its body to [block] as it arrives, without buffering it.
+ *
+ * The catalogue calls answer with tens of megabytes; reading them into a String
+ * and then into a JSON tree holds three copies of the whole thing at once. Same
+ * failure mapping as [getBody], so a panel that answers 500 or hands back a bad
+ * address reads the same either way.
+ */
+internal suspend fun <T> OkHttpClient.withBody(
+    url: String,
+    unreachable: String,
+    invalidAddress: String,
+    block: (InputStream) -> T,
+): T = withContext(Dispatchers.IO) {
+    try {
+        val request = Request.Builder().url(url).get().build()
+        newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw XtreamException("The server answered HTTP ${response.code}")
+            }
+            block(response.body.byteStream())
+        }
+    } catch (e: XtreamException) {
+        throw e
+    } catch (e: java.io.IOException) {
+        throw XtreamException("$unreachable: ${e.message ?: "connection failed"}", e)
+    } catch (e: kotlinx.serialization.SerializationException) {
+        // A serialization failure is about the body, not about the address; it
+        // extends IllegalArgumentException, so it has to be caught before it.
+        throw e
     } catch (e: IllegalArgumentException) {
         throw XtreamException(invalidAddress, e)
     }
