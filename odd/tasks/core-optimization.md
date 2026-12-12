@@ -365,3 +365,11 @@ NATIVE graphics: `:app` can now drive composables with real semantics on the JVM
 tests prove it on the pieces every screen is built from — `EmptyState` renders its copy,
 `PillTab` shows its label and reports the click. The app suite is 36. The screens still
 need their own tests; the plumbing no longer stands in the way.
+
+### L15 (2026-12-12) The channel editor
+
+The phone editor's HTTP contract is pinned with the real server: in-memory database, real
+repositories, importer and clients. `GET api/channels` lists the live channels and their
+total; `POST api/channel` hides, renames and stars one, and the database reflects all
+three; a request without the token gets 404. On a machine without a LAN address the test
+skips with an assumption rather than failing for the wrong reason. App suite: 38.
