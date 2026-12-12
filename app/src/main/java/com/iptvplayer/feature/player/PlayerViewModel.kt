@@ -27,6 +27,7 @@ import com.iptvplayer.core.player.PlayerState
 import com.iptvplayer.core.common.CatchupResolver
 import com.iptvplayer.core.common.CatchupTemplate
 import com.iptvplayer.core.common.RadioDetector
+import com.iptvplayer.core.playback.NowPlaying
 import com.iptvplayer.core.playback.PlaybackHandle
 import com.iptvplayer.core.playback.PlaybackService
 import com.iptvplayer.core.ui.navigation.PlayerEpisodeRoute
@@ -93,6 +94,28 @@ class PlayerViewModel @Inject constructor(
         runCatching { savedStateHandle.toRoute<PlayerEpisodeRoute>() }.getOrNull()
 
     private val _stream = MutableStateFlow<Stream?>(null)
+
+    init {
+        // The media session and the remote target drive whatever player the
+        // screen has: the handle lives as long as the ViewModel, not only while
+        // background audio runs.
+        PlaybackHandle.actions = PlaybackHandle.Actions(
+            play = { _player.value?.activePlayer?.play() },
+            pause = { _player.value?.activePlayer?.pause() },
+            next = { next() },
+            previous = { previous() },
+            seek = { position -> _player.value?.activePlayer?.seekTo(position) },
+            stop = { _player.value?.activePlayer?.pause() },
+        )
+        PlaybackHandle.positionMs = { _position.value }
+        viewModelScope.launch {
+            _stream.collect { stream ->
+                PlaybackHandle.nowPlaying.value = stream?.let {
+                    NowPlaying(it.id, it.displayName, it.streamUrl, it.kind)
+                }
+            }
+        }
+    }
     val stream: StateFlow<Stream?> = _stream.asStateFlow()
 
     private val _episode = MutableStateFlow<Episode?>(null)
@@ -694,9 +717,21 @@ class PlayerViewModel @Inject constructor(
     private fun stopBackgroundPlayback() {
         if (!backgroundStarted) return
         backgroundStarted = false
+        releaseHandle()
+        PlaybackService.stop(context)
+    }
+
+    /**
+     * Detaches the shared handle from this player. Leaving the player screen
+     * releases the player, so anything still holding the actions would drive a
+     * dead object and the remote target would keep reporting a channel that is
+     * no longer on screen.
+     */
+    private fun releaseHandle() {
         PlaybackHandle.actions = null
         PlaybackHandle.playing.value = false
-        PlaybackService.stop(context)
+        PlaybackHandle.nowPlaying.value = null
+        PlaybackHandle.positionMs = { 0L }
     }
 
     override fun onCleared() {
@@ -712,6 +747,7 @@ class PlayerViewModel @Inject constructor(
         recording.stop()
         _player.value?.release()
         _player.value = null
+        releaseHandle()
     }
 
     private fun zap(offset: Int) {
@@ -833,13 +869,6 @@ class PlayerViewModel @Inject constructor(
     private fun maybeStartBackgroundService(stream: Stream) {
         val radio = RadioDetector.isRadio(stream.name, null, stream.streamUrl)
         if (!backgroundAudio.value && !radio) return
-        // The service controls whatever player the screen has at that moment.
-        PlaybackHandle.actions = PlaybackHandle.Actions(
-            play = { _player.value?.activePlayer?.play() },
-            pause = { _player.value?.activePlayer?.pause() },
-            next = { next() },
-            previous = { previous() },
-        )
         PlaybackService.start(context, stream.displayName)
         backgroundStarted = true
     }
