@@ -423,6 +423,9 @@ class PlaylistImporter @Inject constructor(
         extension: String,
     ): StreamDraft {
         val url = XtreamUrls.liveStreamUrl(endpoint, id, extension)
+        // A panel that flags an archive but reports zero days cannot say how far
+        // back it goes: offering one day invents an archive the viewer cannot use.
+        val hasArchive = supportsArchive && archiveDays > 0
         return StreamDraft(
             uid = "live:$id",
             remoteId = id,
@@ -436,13 +439,13 @@ class PlaylistImporter @Inject constructor(
             channelNumber = channelNumber,
             categoryRemoteId = categoryId,
             categoryName = null,
-            catchupSource = if (supportsArchive) {
+            catchupSource = if (hasArchive) {
                 XtreamUrls.catchupTemplate(endpoint, id, extension)
             } else {
                 null
             },
-            catchupDays = if (supportsArchive) archiveDays.coerceAtLeast(1) else 0,
-            catchupType = if (supportsArchive) "default" else null,
+            catchupDays = if (hasArchive) archiveDays else 0,
+            catchupType = if (hasArchive) "default" else null,
             isRadio = RadioDetector.isRadio(name, null, url),
         )
     }
@@ -501,3 +504,7 @@ class PlaylistImporter @Inject constructor(
         const val UNCATEGORISED = "Uncategorised"
     }
 }
+
+/** Days of catch-up a panel really offers: a flag without a duration is none. */
+internal fun catchupDaysOf(supportsArchive: Boolean, archiveDays: Int): Int =
+    if (supportsArchive && archiveDays > 0) archiveDays else 0

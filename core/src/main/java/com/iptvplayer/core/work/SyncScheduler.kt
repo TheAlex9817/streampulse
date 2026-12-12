@@ -46,7 +46,10 @@ class SyncScheduler @Inject constructor(
         workManager.enqueueUniquePeriodicWork(
             REFRESH_PERIODIC,
             ExistingPeriodicWorkPolicy.UPDATE,
-            PeriodicWorkRequestBuilder<RefreshPlaylistsWorker>(refreshIntervalHours.toLong(), TimeUnit.HOURS)
+            PeriodicWorkRequestBuilder<RefreshPlaylistsWorker>(
+                refreshPeriodHours(refreshIntervalHours),
+                TimeUnit.HOURS,
+            )
                 .setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                 .build(),
@@ -129,3 +132,12 @@ class SyncScheduler @Inject constructor(
         const val HOUR_MS = 3_600_000L
     }
 }
+
+/**
+ * The periodic refresh period, clamped to what WorkManager accepts.
+ *
+ * The settings and a restored backup are both clamped on read, but this is the
+ * last place before the builder: a zero or negative period throws at enqueue
+ * time and takes the whole scheduling call with it.
+ */
+internal fun refreshPeriodHours(raw: Int): Long = raw.coerceIn(1, 168).toLong()
