@@ -206,3 +206,29 @@ window and keeps the history before it, an empty set swaps nothing),
 regression risk), the rest of the timeshift state machine (changes what the player sees;
 needs the device), and more `:app` tests (the module has 24; the risky code is in
 `:core` and now has the harness).
+
+### L7 (2026-12-12) P6 and the rest of the range story
+
+**P6, streaming catalogue.** `get_live_streams` reads tens of megabytes. The client did
+`body.string()` → `parseToJsonElement` → list: three copies of the catalogue alive at
+once. Now `withBody` hands the response stream to
+`Json.decodeToSequence<JsonObject>`, so only the row list is materialised. The defensive
+`JsonObject` accessors are unchanged.
+
+A trap: the streaming decoder reads a lone object as one element, which would turn the
+panel's error answer into an empty catalogue and make the importer delete every stored
+stream. The first significant byte is checked (BOM and whitespace skipped) and pushed
+back; a non-array answer throws.
+
+Tests: one row of a 20,000-row catalogue read through a stream that throws past its first
+64 KB (lazy, not buffered); 15,000 rows end to end with mixed types; 15,000 rows over
+MockWebServer; an error object as a failure.
+
+**P8, Range requests.** The loopback server read and discarded the request headers and
+always answered from byte 0. Headers are read now: `Range: bytes=N-` → 206 with
+`Content-Range`, start past the end → 416, plain request → 200 with `Accept-Ranges`.
+Suffix ranges are ignored rather than guessed. Tested over sockets and at the header.
+
+**KSP flake.** Three normal builds died in `:app:kspDebugKotlin` with "Number of loaded
+files in snapshots differs" and passed on retry. `ksp.incremental=false` trades seconds
+for a build that is either green or red for a reason.
