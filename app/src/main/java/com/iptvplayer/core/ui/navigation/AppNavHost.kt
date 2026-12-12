@@ -135,6 +135,10 @@ fun AppNavHost(
             )
         }
 
+        composable<RemoteRoute> {
+            com.iptvplayer.feature.remote.RemoteScreen()
+        }
+
         composable<ProfilesRoute> {
             ProfilePickerScreen(onBack = { navController.popBackStack() })
         }

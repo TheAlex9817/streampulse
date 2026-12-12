@@ -205,6 +205,10 @@ interface CatalogDao {
     @Query("SELECT * FROM streams WHERE id = :id")
     suspend fun streamById(id: Long): Stream?
 
+    /** The row another device's URL maps to, when this device has that list. */
+    @Query("SELECT * FROM streams WHERE streamUrl = :url LIMIT 1")
+    suspend fun streamByUrl(url: String): Stream?
+
     /** One-shot search used by the multiview channel picker. */
     @Query(
         """

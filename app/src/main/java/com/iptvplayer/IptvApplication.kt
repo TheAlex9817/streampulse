@@ -54,6 +54,9 @@ class IptvApplication : Application(), Configuration.Provider, SingletonImageLoa
     lateinit var tvHomePublisher: TvHomePublisher
 
     @Inject
+    lateinit var remoteControl: com.iptvplayer.core.remote.RemoteControlManager
+
+    @Inject
     @ApplicationScope
     lateinit var appScope: CoroutineScope
 
@@ -64,6 +67,8 @@ class IptvApplication : Application(), Configuration.Provider, SingletonImageLoa
 
     override fun onCreate() {
         super.onCreate()
+        // Off by default; follows the Settings switch and survives restarts.
+        remoteControl.start()
 
         // The User-Agent has to be readable without suspending: the network
         // interceptors and the player data source ask for it on every request.
