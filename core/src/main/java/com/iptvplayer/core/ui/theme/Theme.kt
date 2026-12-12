@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -195,12 +196,20 @@ fun IptvTheme(
             }
         }
     }
-    val primary = AccentColors.color(primaryAccent, dark)
-    val secondary = AccentColors.color(secondaryAccent, dark)
-    val scheme = (if (dark) DarkScheme else LightScheme).withAccents(primary, secondary)
+    // The scheme and the extra colours depend only on these three values, and the
+    // theme sits above every screen: without remember, any settings write rebuilt
+    // them for the whole tree.
+    val palette = remember(dark, primaryAccent, secondaryAccent) {
+        val primary = AccentColors.color(primaryAccent, dark)
+        val secondary = AccentColors.color(secondaryAccent, dark)
+        val colors = (if (dark) DarkScheme else LightScheme).withAccents(primary, secondary)
+        val extra = if (dark) ExtraColors.dark(primary) else ExtraColors.light(primary)
+        colors to extra
+    }
+    val scheme = palette.first
     CompositionLocalProvider(
         LocalIsTv provides isTv,
-        LocalExtraColors provides if (dark) ExtraColors.dark(primary) else ExtraColors.light(primary),
+        LocalExtraColors provides palette.second,
     ) {
         MaterialTheme(
             colorScheme = scheme,

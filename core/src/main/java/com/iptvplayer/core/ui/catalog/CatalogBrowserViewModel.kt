@@ -55,8 +55,7 @@ abstract class CatalogBrowserViewModel(
     private val _artwork = MutableStateFlow<Map<Long, String>>(emptyMap())
     val artworkPosters: StateFlow<Map<Long, String>> = _artwork.asStateFlow()
 
-    private val artworkMutex = kotlinx.coroutines.sync.Mutex()
-    private val artworkRequested = HashSet<String>()
+    private val artworkQueue = ArtworkQueue()
 
     /**
      * Resolves the posters of the items the grid has loaded, one at a time.
@@ -70,13 +69,14 @@ abstract class CatalogBrowserViewModel(
         viewModelScope.launch {
             val key = settings.settings.first().tmdbApiKey
             if (key.isBlank()) return@launch
-            val cached = artwork.cached(streams)
+            // The grid emits the whole loaded list on every page: ask for the
+            // posters of the new items only, or page N re-queries N pages of rows.
+            val fresh = artworkQueue.claim(streams)
+            if (fresh.isEmpty()) return@launch
+            val cached = artwork.cached(fresh)
             if (cached.isNotEmpty()) _artwork.update { it + cached }
-            for (stream in streams) {
+            for (stream in fresh) {
                 if (_artwork.value.containsKey(stream.id)) continue
-                val identity = "${stream.playlistId}:${stream.uid}"
-                val claimed = artworkMutex.withLock { artworkRequested.add(identity) }
-                if (!claimed) continue
                 val poster = artwork.resolve(stream, key) ?: continue
                 _artwork.update { it + (stream.id to poster) }
                 kotlinx.coroutines.delay(80)
