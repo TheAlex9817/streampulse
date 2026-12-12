@@ -22,12 +22,11 @@ class TimeshiftServer(
     private val store: SegmentStore,
     private val upstreamUrl: String,
     private val firstSegmentWaitMs: Long = 6_000L,
+    /** Shared with the proxy: it writes the state, the server reads it. */
+    val window: LiveWindowMachine = LiveWindowMachine(),
 ) {
     private var socket: ServerSocket? = null
     private var port = 0
-
-    @Volatile
-    var upstreamFailed: Boolean = false
 
     /**
      * Whether this session already handed the player a playlist. The first one
@@ -83,13 +82,13 @@ class TimeshiftServer(
 
     private fun servePlaylist(out: BufferedOutputStream) {
         val deadline = System.currentTimeMillis() + firstSegmentWaitMs
-        while (!served && !ring.ready && !upstreamFailed && System.currentTimeMillis() < deadline) {
+        while (!served && !ring.ready && !window.isClosed && System.currentTimeMillis() < deadline) {
             Thread.sleep(50)
         }
         if (ring.size == 0) {
             // Nothing to serve: hand the player the real stream rather than a
             // broken window. One connection either way.
-            if (upstreamFailed) {
+            if (window.state == LiveWindow.Failed) {
                 out.write(
                     ("HTTP/1.1 302 Found\r\nLocation: $upstreamUrl\r\n" +
                         "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray(),
@@ -108,7 +107,7 @@ class TimeshiftServer(
         served = true
         // The upstream ended: close the window so the player drains it and stops
         // at the edge. A live window that never grows is a spinner forever.
-        val body = ring.playlist(closed = upstreamFailed).toByteArray()
+        val body = ring.playlist(closed = window.isClosed).toByteArray()
         head(out, body.size, "application/vnd.apple.mpegurl")
         out.write(body)
     }

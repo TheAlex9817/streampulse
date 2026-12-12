@@ -43,6 +43,8 @@ class TimeshiftProxy(
         if (storage == TimeshiftStorage.Ram) MemorySegmentStore() else DiskSegmentStore(directory)
     private var server: TimeshiftServer? = null
     private val written = HashSet<String>()
+    /** Shared with the server: written by the copy loop, read by the requests. */
+    private val window = LiveWindowMachine()
     private var publishedSeconds = 0.0
     private var startedAt = 0L
     private var totalBytes = 0L
@@ -69,7 +71,7 @@ class TimeshiftProxy(
             // old files behind for good.
             bestEffort { directory.deleteRecursively() }
         }
-        val local = TimeshiftServer(ring, store, url)
+        val local = TimeshiftServer(ring, store, url, window = window)
         server = local
         local.start()
 
@@ -80,7 +82,7 @@ class TimeshiftProxy(
                 active.execute().use { response ->
                     val body = response.body
                     if (!response.isSuccessful) {
-                        local.upstreamFailed = true
+                        window.onUpstreamFailed()
                         return@use
                     }
                     body.byteStream().use { input ->
@@ -98,12 +100,12 @@ class TimeshiftProxy(
                     // The provider closed the stream. Without this the server
                     // keeps serving a window that no longer grows and the player
                     // buffers against a dead live edge forever.
-                    local.upstreamFailed = true
+                    window.onUpstreamClosed()
                 }
             } catch (_: Exception) {
                 // The player is already reading the loopback playlist; if it never
                 // produces a segment the server redirects it to the real stream.
-                local.upstreamFailed = true
+                window.onUpstreamFailed()
             }
         }
         return local.playlistUrl()
@@ -119,6 +121,7 @@ class TimeshiftProxy(
         server = null
         store.clear()
         written.clear()
+        window.onStopped()
         onEdge = null
     }
 
@@ -140,6 +143,7 @@ class TimeshiftProxy(
         } else {
             chunk.size / 512_000.0
         }
+        window.onSegmentPublished()
         ring.add(
             TimeshiftSegment(
                 sequence = index,

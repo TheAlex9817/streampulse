@@ -122,7 +122,7 @@ class TimeshiftServerTest {
 
             // The provider closed the stream: the window drains and stops at the
             // edge, instead of a live playlist that never grows.
-            server.upstreamFailed = true
+            server.window.onUpstreamClosed()
             val (code, body) = get(server.playlistUrl())
             assertEquals(200, code)
             assertTrue(body.contains("#EXT-X-ENDLIST"))
@@ -151,6 +151,31 @@ class TimeshiftServerTest {
 
             // Past the end: the player asked for bytes that are not there.
             assertEquals(416, getBytes(url, range = "bytes=99-").first)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `a refused upstream hands the player the real address`() {
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
+        val server = TimeshiftServer(ring, MemorySegmentStore(), "http://upstream/live.ts", 100)
+        server.start()
+        try {
+            // Nothing was published and the call failed: the player must be sent
+            // to the provider itself, the one live connection the app may hold.
+            server.window.onUpstreamFailed()
+            val connection = java.net.URL(server.playlistUrl()).openConnection()
+                as java.net.HttpURLConnection
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 2_000
+            connection.readTimeout = 2_000
+            try {
+                assertEquals(302, connection.responseCode)
+                assertEquals("http://upstream/live.ts", connection.getHeaderField("Location"))
+            } finally {
+                connection.disconnect()
+            }
         } finally {
             server.stop()
         }
