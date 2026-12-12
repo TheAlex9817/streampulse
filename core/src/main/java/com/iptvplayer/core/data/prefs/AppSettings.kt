@@ -33,6 +33,13 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.Dark,
     /** Optional TMDB key the viewer enters to fetch missing series artwork. */
     val tmdbApiKey: String = "",
+    /** Let other devices on the LAN control what this one plays. Off by default. */
+    val remoteControlEnabled: Boolean = false,
+    /**
+     * The PIN the controller must send. Local to the device and deliberately not
+     * part of a backup: a PIN in a file is a PIN in someone's downloads folder.
+     */
+    val remoteControlPin: String = "",
     /** Colour of buttons, focus borders and the selected dock item. */
     val primaryAccent: AccentColor = AccentColor.Emerald,
     /** Second colour: programme times, badges and secondary highlights. */

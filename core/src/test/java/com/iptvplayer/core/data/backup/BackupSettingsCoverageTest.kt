@@ -16,7 +16,13 @@ class BackupSettingsCoverageTest {
      * References to rows, not preferences: an id points at a playlist, profile or
      * channel that may not exist after a restore on another device.
      */
-    private val deviceReferences = setOf("lastPlaylistId", "activeProfileId", "lastChannelId")
+    private val deviceReferences = setOf(
+        // References to rows that may not survive a restore.
+        "lastPlaylistId", "activeProfileId", "lastChannelId",
+        // Device-local and deliberately not in a backup: the remote PIN is a
+        // secret, and enabling remote control is a choice made on this device.
+        "remoteControlPin", "remoteControlEnabled",
+    )
 
     private fun fields(type: Class<*>) = type.declaredFields
         .filterNot { it.isSynthetic || it.name == "Companion" }
