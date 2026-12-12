@@ -334,3 +334,26 @@ Checked and left, with the reason:
 - Favourites' unique key omits `kind`: adding it is a migration that can fail on existing
   duplicate rows unless a dedupe runs first — its own slice.
 - `M3uParser` parses `user-agent`/`referrer` and drops them: cleanup, not a bug.
+
+### L13 (2026-12-12) The five reviewed bugs
+
+All in #10, each with the harness it needed:
+
+- **Favourites** are unique per `(playlistId, uid, kind)` (database v28,
+  `MIGRATION_27_28`). The new key only adds a column, so no existing row can violate it;
+  `MigrationTestHelper` validates the schema and a second test proves both kinds persist.
+- **Recording start** is `suspend`/`File?` with a 15 s first-byte handshake. The caller was
+  real after all: `_stream.value?.let(recording::start)` in `PlayerViewModel`, a method
+  reference the earlier grep missed. The player now starts it from a coroutine and a refused
+  stream leaves the flag off. Tested with MockWebServer (a body becomes a published file; a
+  500 returns null).
+- **DLNA** fetches device descriptions on a 4-thread pool instead of inside the SSDP receive
+  loop. `parseDevice` is internal and tested (relative control URL resolved, non-AVTransport
+  rejected).
+- **PcmDelayLine** writes into a caller buffer and the audio processor reuses two scratch
+  arrays. The offset test caught a bug in the first version: the silence while the ring
+  fills was not written, so a reused buffer would have played the previous callback's bytes.
+- **M3uParser** no longer carries `user-agent`/`referrer` into fields nothing read; the
+  `#EXTVLCOPT` branch disappeared with them, since the generic `#` skip already covers it.
+
+417 core + 34 app tests, lint clean.
