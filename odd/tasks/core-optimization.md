@@ -169,3 +169,40 @@ Still open, and why:
 - **Pull request**: the branch is pushed; opening one PR for the whole redesign
   contradicts the repo's chained-PR strategy, so the slice boundaries are the
   user's call.
+
+### L6 (2026-12-12) The harness, and the guide swap it unlocked
+
+**Harness.** Robolectric 4.18.1 + merged resources + the exported schemas as test
+assets: `:core` now opens a real Room database in memory on the JVM. The first test
+wrote a programme without its playlist and the database refused it with a foreign-key
+error — the harness was working before the feature was written.
+
+**EPG swap (parabola 7).** `epg_programs` is no longer cleared before the parse. New
+rows land in `epg_staging` and are swapped in one transaction when the sync finishes:
+
+- the old guide stays readable during the sync because no read query knows the table;
+- a cancelled or failed sync deletes only the staged rows;
+- a zero-programme answer never swaps, so a bad guide cannot erase a good one;
+- `epg_staging` is a declared entity (Room only creates/validates declared entities, so
+  a fresh install would otherwise lack it);
+- database v27 with `MIGRATION_26_27`, validated by `MigrationTestHelper` against the
+  exported v26 and v27 schemas.
+
+Evidence: `EpgStagingTest` (failed sync keeps the old rows, a finished sync replaces the
+window and keeps the history before it, an empty set swaps nothing),
+`EpgStagingMigrationTest` (v26 → v27 builds and validates), 393 core tests green, lint
+"No issues found".
+
+**P17 leftovers, checked one by one.** Two of the three "duplications" did not exist:
+
+- `programsInWindow` and `allProgramsInWindow` differ by `xmltvChannelId`; both are
+  called (the guide inspector and the repository). Not merged.
+- `XtreamUrls.decode` is a *query-string* decoder (`URLDecoder`, `+` is a space), which
+  is correct there; Enigma2's is a path/host percent decoder. Different jobs.
+- `M3uParser.readAll` was real: a test-only helper in production. Removed; the benchmark
+  collects the entries itself.
+
+**Still open:** streaming JSON in the import (memory win unmeasurable here, parsing
+regression risk), the rest of the timeshift state machine (changes what the player sees;
+needs the device), and more `:app` tests (the module has 24; the risky code is in
+`:core` and now has the harness).
