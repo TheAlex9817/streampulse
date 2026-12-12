@@ -53,16 +53,19 @@ class TimeshiftServerTest {
     }
 
     @Test
-    fun `the playlist waits until the window can be moved in`() {
+    fun `the playlist is served as soon as one segment exists`() {
         val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
         val store = MemorySegmentStore()
         val server = TimeshiftServer(ring, store, "http://upstream/live.ts", firstSegmentWaitMs = 100)
         server.start()
         try {
-            // One segment is not a window: a player that opens it cannot seek.
+            // Waiting for a "movable" window cost twelve seconds on a slow
+            // channel; a live playlist may grow from one segment.
             ring.add(segment(0))
             store.put("seg_0.ts", ByteArray(16))
-            assertEquals(503, get(server.playlistUrl()).first)
+            val (firstCode, firstBody) = get(server.playlistUrl())
+            assertEquals(200, firstCode)
+            assertTrue(firstBody.contains("seg_0.ts"))
 
             ring.add(segment(1))
             ring.add(segment(2))

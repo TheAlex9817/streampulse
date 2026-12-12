@@ -13,14 +13,36 @@ package com.iptvplayer.core.player.timeshift
  * of the stream, which lost up to a segment of the picture the viewer had
  * already received.
  */
-internal class SegmentCutter(private val segmentBytes: Int) {
+internal class SegmentCutter(segmentBytes: Int) {
 
     init {
         require(segmentBytes > 0) { "A segment needs a positive size" }
     }
 
+    /** The size the next segment will be cut at; see [resize]. */
+    var segmentBytes: Int = segmentBytes
+        private set
+
+    private var pendingResize: Int = 0
     private var buffer = ByteArray(segmentBytes)
     private var size = 0
+
+    /**
+     * Changes the cut size from the next complete segment on.
+     *
+     * A slow channel should not wait four seconds for 512 KB, and a fast one
+     * should not cut every 400 ms: the proxy recomputes the size from the
+     * measured throughput. Mid-buffer it is remembered and applied on the cut.
+     */
+    fun resize(bytes: Int) {
+        if (bytes <= 0 || bytes == segmentBytes && pendingResize == 0) return
+        if (size == 0) {
+            segmentBytes = bytes
+            buffer = ByteArray(bytes)
+        } else {
+            pendingResize = bytes
+        }
+    }
 
     /** Feeds [length] bytes of [chunk], emitting a segment each time one fills. */
     fun feed(chunk: ByteArray, length: Int = chunk.size, onSegment: (ByteArray) -> Unit) {
@@ -34,6 +56,10 @@ internal class SegmentCutter(private val segmentBytes: Int) {
                 // The buffer is handed over as-is and replaced: nothing that was
                 // published can be mutated afterwards.
                 onSegment(buffer)
+                if (pendingResize > 0) {
+                    segmentBytes = pendingResize
+                    pendingResize = 0
+                }
                 buffer = ByteArray(segmentBytes)
                 size = 0
             }
