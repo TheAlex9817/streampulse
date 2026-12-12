@@ -1,5 +1,7 @@
 package com.iptvplayer.core.player
 
+import androidx.media3.common.Format
+
 /**
  * What the player knows about the stream it is playing.
  *
@@ -83,4 +85,18 @@ internal fun containerName(url: String?): String? {
         "flv" -> "FLV"
         else -> null
     }
+}
+
+/**
+ * The bitrate the stream itself declares, or zero.
+ *
+ * Media3 fills `averageBitrate` when the manifest carries it; MPEG-TS often
+ * declares nothing, and the bandwidth estimate is the speed of the connection
+ * (on the timeshift proxy, the speed of loopback), which is not this number.
+ */
+internal fun declaredVideoBitrate(format: Format?): Long {
+    val average = format?.averageBitrate?.takeIf { it > 0 }
+    if (average != null) return average.toLong()
+    val overall = format?.bitrate?.takeIf { it > 0 }
+    return overall?.toLong() ?: 0L
 }
