@@ -62,32 +62,6 @@ class ReminderWorker @AssistedInject constructor(
     }
 
     private fun postNotification(context: Context, reminder: com.iptvplayer.core.data.model.Reminder) {
-        // The same deep link a TV home card uses: tapping opens the channel
-        // straight in the player instead of dropping the viewer on the shell.
-        val target = if (reminder.streamId > 0L) {
-            Intent(Intent.ACTION_VIEW, playUri(reminder.streamId), applicationContext, MainActivity::class.java)
-        } else {
-            Intent(applicationContext, MainActivity::class.java)
-        }.apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pending = PendingIntent.getActivity(
-            context,
-            reminder.id.toInt(),
-            target,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(reminder.title)
-            .setContentText(context.getString(R.string.reminder_fires, reminder.title))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(reminder.title))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setContentIntent(pending)
-            .setAutoCancel(true)
-        if (reminder.streamId > 0L) {
-            builder.addAction(R.drawable.ic_notification, context.getString(R.string.reminder_watch), pending)
-        }
         // From API 33 the notification is silently dropped unless the runtime
         // grant is there; asking the system first is what lint wants and what
         // keeps the worker from throwing into WorkManager.
@@ -98,7 +72,8 @@ class ReminderWorker @AssistedInject constructor(
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         if (granted) {
             bestEffort {
-                NotificationManagerCompat.from(context).notify(reminder.id.toInt(), builder.build())
+                NotificationManagerCompat.from(context)
+                    .notify(reminder.id.toInt(), reminderNotification(context, reminder))
             }
         }
     }
@@ -131,4 +106,49 @@ class ReminderWorker @AssistedInject constructor(
             }
         }
     }
+}
+
+/**
+ * The notification of one reminder, built apart from posting it.
+ *
+ * The deep link is the one a TV home card uses: tapping opens the channel
+ * straight in the player instead of dropping the viewer on the shell. Only a
+ * reminder that knows its channel gets the action.
+ */
+internal fun reminderNotification(context: Context, reminder: com.iptvplayer.core.data.model.Reminder): android.app.Notification {
+    val appContext = context.applicationContext
+    val target = if (reminder.streamId > 0L) {
+        Intent(
+            Intent.ACTION_VIEW,
+            "iptvplayer://play/${reminder.streamId}".toUri(),
+            appContext,
+            MainActivity::class.java,
+        )
+    } else {
+        Intent(appContext, MainActivity::class.java)
+    }.apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    val pending = PendingIntent.getActivity(
+        context,
+        reminder.id.toInt(),
+        target,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    val builder = NotificationCompat.Builder(context, ReminderWorker.CHANNEL_ID)
+        .setSmallIcon(R.drawable.ic_notification)
+        .setContentTitle(reminder.title)
+        .setContentText(context.getString(R.string.reminder_fires, reminder.title))
+        .setStyle(NotificationCompat.BigTextStyle().bigText(reminder.title))
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setContentIntent(pending)
+        .setAutoCancel(true)
+    if (reminder.streamId > 0L) {
+        builder.addAction(
+            R.drawable.ic_notification,
+            context.getString(R.string.reminder_watch),
+            pending,
+        )
+    }
+    return builder.build()
 }
