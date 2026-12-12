@@ -289,3 +289,23 @@ The proxy setting is cleared (`:0`). P0's two items are now seen on the device: 
 overlay and the bounded reconnection. The buffering watchdog path (20 s stuck → reconnect)
 was not the one that fired here: the failure arrived as a source error, which the reconnect
 policy owns; both end in the same overlay.
+
+### L11 (2026-12-12) P16: the app module has tests for its bridges
+
+The app suite went from 24 to 34, in three merged slices (#7, #8), all on the JVM:
+
+- **QR handoff** (`QrImage`): square at the asked size, white quiet zone, dark
+  modules, a size too small to scan clamped.
+- **Reminder notification** (`reminderNotification`): channel, title, the "Watch" action
+  only when the reminder knows its channel, deep link `iptvplayer://play/42`; without a
+  channel it opens the shell and offers no action.
+- **Background playback** (`PlaybackService`): transport intents reach the player, toggle
+  decides pause/play from the current state, a title intent goes foreground with a media
+  notification. The intent contract became `internal` so the test drives the real entry.
+- **LAN transfer** (`LanSyncClient.fetch`): the payload arrives whole; a 404 is an error,
+  not an empty backup that would wipe data.
+
+Where the boundary is, honestly: `ChannelEditorServer` needs four repositories and a LAN
+socket, and the screens need a Compose UI harness (`ui-test-junit4` + Robolectric). Both
+are their own slices, not a missing test in this one. `TvHomePublisher` writes to the
+system TV provider, which Robolectric does not provide.
