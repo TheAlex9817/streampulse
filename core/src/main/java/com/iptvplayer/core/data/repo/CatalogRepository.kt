@@ -170,6 +170,9 @@ class CatalogRepository @Inject constructor(
 
     suspend fun channel(id: Long): Stream? = db.catalogDao().streamById(id)
 
+    /** The local row whose URL another device sent us, if this device has it. */
+    suspend fun channelByUrl(url: String): Stream? = db.catalogDao().streamByUrl(url)
+
     suspend fun search(kind: StreamKind, query: String, limit: Int = 40): List<Stream> =
         db.catalogDao().searchStreams(kind, query.trim(), limit)
 

@@ -9,11 +9,13 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -42,6 +44,9 @@ data object PlaylistsRoute
 
 @Serializable
 data object SettingsRoute
+
+@Serializable
+data object RemoteRoute
 
 @Serializable
 data object ProfilesRoute
@@ -120,4 +125,10 @@ enum class TopLevelDestination(
         Icons.AutoMirrored.Filled.PlaylistPlay,
     ),
     Settings(SettingsRoute, R.string.nav_settings, Icons.Outlined.Settings, Icons.Filled.Settings),
+    Remote(
+        RemoteRoute,
+        R.string.nav_remote,
+        Icons.Outlined.SettingsRemote,
+        Icons.Filled.SettingsRemote,
+    ),
 }

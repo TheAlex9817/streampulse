@@ -82,6 +82,10 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setTmdbApiKey(value: String) = put(KEY_TMDB_KEY, value.trim())
 
+    suspend fun setRemoteControl(enabled: Boolean) = put(KEY_REMOTE_CONTROL, enabled)
+
+    suspend fun setRemoteControlPin(pin: String) = put(KEY_REMOTE_PIN, pin.trim())
+
     suspend fun setPrimaryAccent(value: AccentColor) = put(KEY_PRIMARY_ACCENT, value.name)
 
     suspend fun setSecondaryAccent(value: AccentColor) = put(KEY_SECONDARY_ACCENT, value.name)

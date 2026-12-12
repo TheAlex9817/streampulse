@@ -718,6 +718,37 @@ fun SettingsScreen(
             )
         }
 
+        val remoteStatus by viewModel.remoteControlStatus.collectAsStateWithLifecycle()
+        SettingsSection(stringResource(R.string.settings_remote)) {
+            SwitchRow(
+                title = stringResource(R.string.settings_remote_enable),
+                summary = stringResource(R.string.settings_remote_enable_summary),
+                checked = remoteStatus.enabled,
+                onCheckedChange = viewModel::setRemoteControl,
+            )
+            if (remoteStatus.enabled) {
+                Text(
+                    text = stringResource(R.string.settings_remote_pin, remoteStatus.pin),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                val url = remoteStatus.url
+                if (url == null) {
+                    Text(
+                        text = stringResource(R.string.settings_remote_unavailable),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                } else {
+                    Text(
+                        text = url,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
         val recordingsHeaderFocus = remember { FocusRequester() }
         SettingsSection(stringResource(R.string.settings_recordings), recordingsHeaderFocus) {
             val scheduled by viewModel.scheduledRecordings.collectAsStateWithLifecycle()

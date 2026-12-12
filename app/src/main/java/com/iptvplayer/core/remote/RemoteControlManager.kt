@@ -1,0 +1,176 @@
+package com.iptvplayer.core.remote
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.core.net.toUri
+import com.iptvplayer.MainActivity
+import com.iptvplayer.core.common.bestEffort
+import com.iptvplayer.core.data.prefs.SettingsRepository
+import com.iptvplayer.core.data.repo.CatalogRepository
+import com.iptvplayer.core.di.ApplicationScope
+import com.iptvplayer.core.playback.PlaybackHandle
+import com.iptvplayer.core.sync.LanAddress
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+
+/**
+ * The target side of remote control: starts the server and the mDNS record while
+ * the feature is on, and answers the commands against the local player.
+ *
+ * Off by default; the switch lives in Settings and the PIN is generated the first
+ * time it is turned on.
+ */
+@Singleton
+class RemoteControlManager @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+    private val settings: SettingsRepository,
+    private val catalog: CatalogRepository,
+    @ApplicationScope private val scope: CoroutineScope,
+) {
+
+    data class Status(
+        val deviceName: String = "",
+        val enabled: Boolean = false,
+        val pin: String = "",
+        val url: String? = null,
+    )
+
+    private val _status = MutableStateFlow(Status(deviceName = deviceName()))
+    val status: StateFlow<Status> = _status.asStateFlow()
+
+    private var server: RemoteServer? = null
+    private var advertiser: RemoteAdvertiser? = null
+
+    /**
+     * The server answers on a network thread and ExoPlayer only accepts calls on
+     * the main one: every player command is posted, never called where it lands.
+     */
+    private val main = Handler(Looper.getMainLooper())
+
+    private val target = object : RemoteTarget {
+        override fun state(): RemoteState {
+            val now = PlaybackHandle.nowPlaying.value
+            val playing = PlaybackHandle.playing.value
+            return RemoteState(
+                device = _status.value.deviceName,
+                title = now?.title.orEmpty(),
+                playing = playing,
+                positionMs = if (playing) PlaybackHandle.positionMs() else 0L,
+                kind = now?.kind?.name ?: "LIVE",
+            )
+        }
+
+        override fun play(url: String, name: String, kind: String): Boolean {
+            // The controller sends a URL; this device needs its own row to open
+            // the channel with its guide and zapping. A URL that is not in this
+            // catalogue is refused instead of playing something blind.
+            val stream = runBlocking { catalog.channelByUrl(url) } ?: return false
+            val intent = Intent(
+                Intent.ACTION_VIEW,
+                "iptvplayer://play/${stream.id}".toUri(),
+                context,
+                MainActivity::class.java,
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            main.post { bestEffort { context.startActivity(intent) } }
+            return true
+        }
+
+        override fun control(action: String, positionMs: Long?): Boolean {
+            if (PlaybackHandle.actions == null) return false
+            if (action == RemoteActions.SEEK && (positionMs == null || positionMs < 0)) return false
+            main.post {
+                val actions = PlaybackHandle.actions ?: return@post
+                bestEffort {
+                    when (action) {
+                        RemoteActions.PLAY, RemoteActions.RESUME -> actions.play()
+                        RemoteActions.PAUSE, RemoteActions.STOP -> actions.stop()
+                        RemoteActions.NEXT -> actions.next()
+                        RemoteActions.PREVIOUS -> actions.previous()
+                        RemoteActions.SEEK -> actions.seek(positionMs ?: 0L)
+                    }
+                }
+            }
+            return true
+        }
+    }
+
+    /** Follows the setting from app start on, so a device restores its server. */
+    fun start() {
+        scope.launch {
+            settings.settings
+                .map { it.remoteControlEnabled to it.remoteControlPin }
+                .distinctUntilChanged()
+                .collect { (enabled, pin) -> apply(enabled, pin) }
+        }
+    }
+
+    /** Turns the feature on (generating the PIN the first time) or off. */
+    suspend fun setEnabled(enabled: Boolean) {
+        val current = settings.settings.first()
+        val pin = if (enabled && current.remoteControlPin.length != PIN_LENGTH) {
+            "%04d".format(Random.nextInt(10_000)).also { settings.setRemoteControlPin(it) }
+        } else {
+            current.remoteControlPin
+        }
+        settings.setRemoteControl(enabled)
+        apply(enabled, pin)
+    }
+
+    private fun apply(enabled: Boolean, pin: String) {
+        if (!enabled || pin.length != PIN_LENGTH) {
+            stopLink()
+            _status.value = _status.value.copy(enabled = false, pin = pin, url = null)
+            return
+        }
+        if (server != null && _status.value.pin == pin && _status.value.url != null) {
+            _status.value = _status.value.copy(enabled = true)
+            return
+        }
+        stopLink()
+        // No LAN (or the port cannot be bound): the choice stays on, and the
+        // screen says so instead of silently flipping the switch back.
+        val started = LanAddress.localIpv4()?.let { RemoteServer(it, pin, target) }
+        val url = started?.start()
+        if (started == null || url == null) {
+            _status.value = _status.value.copy(enabled = true, pin = pin, url = null)
+            return
+        }
+        server = started
+        advertiser = RemoteAdvertiser(context).also {
+            it.start(_status.value.deviceName, started.port())
+        }
+        _status.value = _status.value.copy(enabled = true, pin = pin, url = url)
+    }
+
+    private fun stopLink() {
+        advertiser?.stop()
+        advertiser = null
+        server?.stop()
+        server = null
+    }
+
+    private fun deviceName(): String =
+        Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+            ?.takeIf { it.isNotBlank() }
+            ?: Build.MODEL?.takeIf { it.isNotBlank() }
+            ?: "Android"
+
+    private companion object {
+        const val PIN_LENGTH = 4
+    }
+}

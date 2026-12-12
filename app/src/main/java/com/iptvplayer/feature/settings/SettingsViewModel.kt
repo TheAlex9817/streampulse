@@ -38,7 +38,14 @@ class SettingsViewModel @Inject constructor(
     private val lanSync: LanSyncServer,
     private val channelEditor: com.iptvplayer.core.editor.ChannelEditorServer,
     private val parentalGate: com.iptvplayer.core.security.ParentalGate,
+    private val remoteControl: com.iptvplayer.core.remote.RemoteControlManager,
 ) : ViewModel() {
+
+    /** Whether this device accepts remote control, with the PIN to show. */
+    val remoteControlStatus: StateFlow<com.iptvplayer.core.remote.RemoteControlManager.Status> =
+        remoteControl.status
+
+    fun setRemoteControl(enabled: Boolean) = update { remoteControl.setEnabled(enabled) }
 
     /** URL of the phone editor while it is listening; null when closed. */
     private val _channelEditorUrl = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)

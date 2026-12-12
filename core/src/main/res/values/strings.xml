@@ -509,4 +509,26 @@
     <string name="settings_sync_guide_now">Sync the guide now</string>
     <string name="settings_about">About</string>
     <string name="settings_version">Version %1$s</string>
+    <string name="nav_remote">Remote</string>
+    <string name="settings_remote">Remote control</string>
+    <string name="settings_remote_enable">Control from other devices</string>
+    <string name="settings_remote_enable_summary">Other devices on this network can start channels and pause or skip on this one.</string>
+    <string name="settings_remote_unavailable">On, but this device is not on a network. Connect it to the same Wi-Fi or cable as the controller.</string>
+    <string name="settings_remote_pin">PIN %1$s — enter it on the controller once.</string>
+    <string name="remote_title">Remote</string>
+    <string name="remote_devices">Devices</string>
+    <string name="remote_none">No devices found</string>
+    <string name="remote_none_hint">Turn on remote control in Settings on the other device and keep both on the same network.</string>
+    <string name="remote_pin_label">PIN of the device</string>
+    <string name="remote_connect">Connect</string>
+    <string name="remote_disconnect">Disconnect</string>
+    <string name="remote_send_current">Send what I\'m watching</string>
+    <string name="remote_nothing_here">Start a channel here first, then send it.</string>
+    <string name="remote_pause">Pause</string>
+    <string name="remote_resume">Resume</string>
+    <string name="remote_next">Next</string>
+    <string name="remote_previous">Previous</string>
+    <string name="remote_stop">Stop</string>
+    <string name="remote_wrong_pin">Wrong PIN, or the device does not answer.</string>
+    <string name="remote_connected">Connected to %1$s</string>
 </resources>
