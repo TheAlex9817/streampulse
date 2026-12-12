@@ -150,17 +150,27 @@ class TimeshiftProxy(
         )
         publishedSeconds += seconds
         onEdge?.invoke(publishedSeconds)
-        // Whatever fell out of the window is dead weight in the store too.
+        // Whatever fell out of the window is dead weight in the store too, but
+        // not instantly: a player that loaded the playlist a second ago may still
+        // ask for a segment that just left the window, and a 404 there is a fatal
+        // load error instead of a skipped frame. One reload of grace.
         val alive = ring.all().mapTo(HashSet()) { it.name }
-        written.filterNot { it in alive }.forEach { stale ->
-            store.remove(stale)
-            written.remove(stale)
+        val stale = written.filterNot { it in alive }
+        if (stale.isNotEmpty()) {
+            written.removeAll(stale.toSet())
+            scope.launch {
+                kotlinx.coroutines.delay(EVICTED_SEGMENT_GRACE_MS)
+                stale.forEach { store.remove(it) }
+            }
         }
     }
 
     companion object {
         /** A transport-stream packet. Cuts that ignore it start mid-header. */
         const val TS_PACKET_BYTES = 188L
+
+        /** How long an evicted segment is kept, so a racing request is not a 404. */
+        const val EVICTED_SEGMENT_GRACE_MS = 10_000L
 
         /**
          * About one second of a 4 Mbps channel.
