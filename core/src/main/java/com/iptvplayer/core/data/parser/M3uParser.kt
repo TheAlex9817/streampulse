@@ -347,13 +347,6 @@ class M3uParser @Inject constructor() {
             }
             return out
         }
-
-        /** Reads a whole playlist into memory. Convenient for small files and tests. */
-        fun readAll(input: InputStream): List<M3uEntry> {
-            val entries = ArrayList<M3uEntry>()
-            M3uParser().parse(input) { entries += it }
-            return entries
-        }
     }
 }
 
