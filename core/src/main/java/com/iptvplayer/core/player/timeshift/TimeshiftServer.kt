@@ -81,8 +81,12 @@ class TimeshiftServer(
     }
 
     private fun servePlaylist(out: BufferedOutputStream) {
+        // Wait for the first segment, not for a "movable" window: on a slow
+        // channel three 512 KB segments are twelve seconds, and the player sat
+        // on a spinner (or a 503 retry) while the window was perfectly usable.
+        // A live playlist may grow from one segment; the player reloads it.
         val deadline = System.currentTimeMillis() + firstSegmentWaitMs
-        while (!served && !ring.ready && !window.isClosed && System.currentTimeMillis() < deadline) {
+        while (!served && ring.size == 0 && !window.isClosed && System.currentTimeMillis() < deadline) {
             Thread.sleep(50)
         }
         if (ring.size == 0) {
@@ -96,12 +100,6 @@ class TimeshiftServer(
             } else {
                 out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n".toByteArray())
             }
-            return
-        }
-        if (!served && !ring.ready) {
-            // A one-segment window opens a player it cannot move in; better to
-            // make it retry than to serve a window that lies.
-            out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n".toByteArray())
             return
         }
         served = true

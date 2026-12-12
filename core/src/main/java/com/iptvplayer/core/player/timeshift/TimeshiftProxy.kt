@@ -87,11 +87,16 @@ class TimeshiftProxy(
                     }
                     body.byteStream().use { input ->
                         val buffer = ByteArray(64 * 1024)
-                        val cutter = SegmentCutter(segmentSize.toInt())
+                        // A short first segment starts the player sooner; the size
+                        // then follows the measured throughput (see segmentSizeFor).
+                        val cutter = SegmentCutter(
+                            alignedSegmentBytes(minOf(segmentSize, INITIAL_SEGMENT_BYTES)).toInt(),
+                        )
                         while (isActive) {
                             val read = input.read(buffer)
                             if (read < 0) break
                             cutter.feed(buffer, read) { publish(it) }
+                            cutter.resize(segmentSizeFor(averageBps()))
                         }
                         // The tail the old loop dropped: the viewer already
                         // received those bytes.
@@ -123,6 +128,27 @@ class TimeshiftProxy(
         written.clear()
         window.onStopped()
         onEdge = null
+    }
+
+    /** Bytes per second received since the session started, or 0 while unknown. */
+    private fun averageBps(): Double {
+        val elapsed = (System.currentTimeMillis() - startedAt) / 1000.0
+        return if (elapsed > 2.0) totalBytes * 8.0 / elapsed else 0.0
+    }
+
+    /**
+     * The cut size for ~[TARGET_SEGMENT_SECONDS] of this channel, between the
+     * floor and the configured maximum. A fixed size gives a 4 s segment on a
+     * 1 Mbps channel and a 0.4 s one on a 10 Mbps channel: both wrong.
+     */
+    private fun segmentSizeFor(bps: Double): Int {
+        // Before the throughput is known, stay at the short first size instead of
+        // jumping to the maximum and cutting a four-second chunk.
+        if (bps <= 1_000) return alignedSegmentBytes(minOf(segmentSize, INITIAL_SEGMENT_BYTES)).toInt()
+        val bytes = bps * TARGET_SEGMENT_SECONDS / 8.0
+        return alignedSegmentBytes(
+            bytes.toLong().coerceIn(MIN_SEGMENT_BYTES, segmentSize),
+        ).toInt()
     }
 
     private fun publish(chunk: ByteArray) {
@@ -172,6 +198,15 @@ class TimeshiftProxy(
     companion object {
         /** A transport-stream packet. Cuts that ignore it start mid-header. */
         const val TS_PACKET_BYTES = 188L
+
+        /** The content a segment should hold once the throughput is known. */
+        private const val TARGET_SEGMENT_SECONDS = 1.6
+
+        /** Below this the per-segment overhead wins over the shorter latency. */
+        private const val MIN_SEGMENT_BYTES = 64L * 1024
+
+        /** The first segment, before any throughput is measured. */
+        private const val INITIAL_SEGMENT_BYTES = 128L * 1024
 
         /** How long an evicted segment is kept, so a racing request is not a 404. */
         const val EVICTED_SEGMENT_GRACE_MS = 10_000L
