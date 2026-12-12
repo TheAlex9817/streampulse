@@ -51,9 +51,13 @@ class RemoteServer(
     fun stop() {
         bestEffort { socket?.close() }
         socket = null
+        port = 0
     }
 
     fun baseUrl(): String? = if (port > 0) "http://$bindAddress:$port" else null
+
+    /** The bound port, for the service record the peers discover. */
+    fun port(): Int = port
 
     private fun serve(client: java.net.Socket) {
         client.use { connection ->
@@ -99,17 +103,20 @@ class RemoteServer(
                 ""
             }
 
-            when {
-                method == "GET" && path == RemoteProtocol.PATH_STATE ->
-                    respond(out, 200, RemoteProtocol.stateBody(target.state()))
+            // A target that throws must not take the app down with it: the
+            // process dies with any uncaught exception, so it is answered as a
+            // failed command and the server stays up for the next one.
+            val (status, payload) = runCatching {
+                when {
+                    method == "GET" && path == RemoteProtocol.PATH_STATE ->
+                        200 to RemoteProtocol.stateBody(target.state())
 
-                method == "POST" && path == RemoteProtocol.PATH_COMMAND -> {
-                    val (status, payload) = execute(body)
-                    respond(out, status, payload)
+                    method == "POST" && path == RemoteProtocol.PATH_COMMAND -> execute(body)
+
+                    else -> 404 to RemoteProtocol.replyBody(RemoteReply(false, "unknown route"))
                 }
-
-                else -> respond(out, 404, RemoteProtocol.replyBody(RemoteReply(false, "unknown route")))
-            }
+            }.getOrElse { 500 to RemoteProtocol.replyBody(RemoteReply(false, "command failed")) }
+            respond(out, status, payload)
             out.flush()
         }
     }
@@ -170,6 +177,7 @@ class RemoteServer(
             401 -> "Unauthorized"
             404 -> "Not Found"
             429 -> "Too Many Requests"
+            500 -> "Internal Server Error"
             else -> "Error"
         }
         val bytes = body.toByteArray()
