@@ -46,6 +46,10 @@ class RemoteViewModel @Inject constructor(
     private val _error = MutableStateFlow(false)
     val error: StateFlow<Boolean> = _error.asStateFlow()
 
+    /** The target understood and said no: it does not have that channel. */
+    private val _refused = MutableStateFlow(false)
+    val refused: StateFlow<Boolean> = _refused.asStateFlow()
+
     /** What this device is showing, to send it to the peer. */
     val nowPlaying = PlaybackHandle.nowPlaying
 
@@ -111,15 +115,20 @@ class RemoteViewModel @Inject constructor(
         _connected.value = false
         _remoteState.value = null
         _error.value = false
+        _refused.value = false
     }
 
     fun send(command: RemoteCommand) {
         val device = _selected.value ?: return
         val client = client ?: return
+        _refused.value = false
         viewModelScope.launch {
-            if (!client.send(device.baseUrl, command)) {
-                _connected.value = false
-                _error.value = true
+            when (val reply = client.send(device.baseUrl, command)) {
+                null -> {
+                    _connected.value = false
+                    _error.value = true
+                }
+                else -> _refused.value = !reply.ok
             }
         }
     }

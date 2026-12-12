@@ -19,13 +19,19 @@ class RemoteClient(private val pin: String) {
         if (code != 200) null else RemoteProtocol.decodeState(body)
     }
 
-    suspend fun send(baseUrl: String, command: RemoteCommand): Boolean = withContext(Dispatchers.IO) {
-        val (code, _) = call(
+    /**
+     * The target's answer, or null when it did not answer at all.
+     *
+     * "No answer" and "answered no" are different failures: the first is a device
+     * that went away, the second is a device that understood and refused.
+     */
+    suspend fun send(baseUrl: String, command: RemoteCommand): RemoteReply? = withContext(Dispatchers.IO) {
+        val (code, body) = call(
             baseUrl.trimEnd('/') + RemoteProtocol.PATH_COMMAND,
             "POST",
             RemoteProtocol.commandBody(command),
         )
-        code == 200
+        if (code != 200) null else RemoteProtocol.decodeReply(body)
     }
 
     private fun call(url: String, method: String, body: String?): Pair<Int, String> {

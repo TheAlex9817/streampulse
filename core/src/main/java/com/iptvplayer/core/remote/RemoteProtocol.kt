@@ -68,6 +68,9 @@ object RemoteProtocol {
 
     fun decodeState(body: String): RemoteState? =
         runCatching { json.decodeFromString(RemoteState.serializer(), body) }.getOrNull()
+
+    fun decodeReply(body: String): RemoteReply? =
+        runCatching { json.decodeFromString(RemoteReply.serializer(), body) }.getOrNull()
 }
 
 /**

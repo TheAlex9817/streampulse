@@ -186,6 +186,12 @@ class RemoteServerTest {
         )
         assertEquals(200, reply.first)
         assertTrue(reply.second.contains("\"ok\":false"))
+
+        // And the client tells that apart from a device that vanished.
+        val answer = runBlocking {
+            RemoteClient("1234").send(url, RemoteCommand(RemoteActions.NEXT))
+        }
+        assertEquals(false, answer?.ok)
     }
 
     @Test
@@ -228,11 +234,12 @@ class RemoteServerTest {
             client.send(
                 url,
                 RemoteCommand(RemoteActions.PLAY, url = "http://panel/2.ts", name = "Movies"),
-            ),
+            )?.ok == true,
         )
         assertEquals("http://panel/2.ts", played.single().first)
 
         // A wrong PIN is "no answer", never a crash.
         assertEquals(null, RemoteClient("0000").state(url))
+        assertEquals(null, RemoteClient("0000").send(url, RemoteCommand(RemoteActions.PAUSE)))
     }
 }
