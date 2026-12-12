@@ -163,6 +163,62 @@ class RemoteServerTest {
     }
 
     @Test
+    fun `a refused command is answered, not reported as done`() {
+        // A player that is gone says no; the reply must carry that, or the
+        // controller shows a state that never happened.
+        val refusing = RemoteServer(
+            "127.0.0.1",
+            "1234",
+            object : RemoteTarget {
+                override fun state() = RemoteState(device = "Salón")
+                override fun play(url: String, name: String, kind: String) = false
+                override fun control(action: String, positionMs: Long?) = false
+            },
+        ).also { server = it }
+        val url = refusing.start()
+        assumeNotNull(url)
+
+        val reply = request(
+            url!!,
+            RemoteProtocol.PATH_COMMAND,
+            method = "POST",
+            body = RemoteProtocol.commandBody(RemoteCommand(RemoteActions.NEXT)),
+        )
+        assertEquals(200, reply.first)
+        assertTrue(reply.second.contains("\"ok\":false"))
+    }
+
+    @Test
+    fun `a target that throws is answered and the server stays up`() {
+        // A crash in one client thread would kill the process that hosts the
+        // server, so a failing target has to be a failed request, not an exit.
+        val started = RemoteServer(
+            "127.0.0.1",
+            "1234",
+            object : RemoteTarget {
+                override fun state() = error("boom")
+                override fun play(url: String, name: String, kind: String) = error("boom")
+                override fun control(action: String, positionMs: Long?) = error("boom")
+            },
+        ).also { server = it }
+        val url = started.start()
+        assumeNotNull(url)
+
+        assertEquals(500, request(url!!, RemoteProtocol.PATH_STATE).first)
+        assertEquals(
+            500,
+            request(
+                url,
+                RemoteProtocol.PATH_COMMAND,
+                method = "POST",
+                body = RemoteProtocol.commandBody(RemoteCommand(RemoteActions.PAUSE)),
+            ).first,
+        )
+        // Still listening after both failures.
+        assertEquals(401, request(url, RemoteProtocol.PATH_STATE, pin = null).first)
+    }
+
+    @Test
     fun `the client speaks the same protocol`() = runBlocking {
         val url = start()
         val client = RemoteClient("1234")
