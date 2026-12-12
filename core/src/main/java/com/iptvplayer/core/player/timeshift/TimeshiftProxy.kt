@@ -42,7 +42,7 @@ class TimeshiftProxy(
     private val store: SegmentStore =
         if (storage == TimeshiftStorage.Ram) MemorySegmentStore() else DiskSegmentStore(directory)
     private var server: TimeshiftServer? = null
-    private val written = HashSet<String>()
+    private val written = SegmentLedger()
     /** Shared with the server: written by the copy loop, read by the requests. */
     private val window = LiveWindowMachine()
     private var publishedSeconds = 0.0
@@ -129,7 +129,7 @@ class TimeshiftProxy(
         val index = sequence.incrementAndGet() - 1
         val name = "seg_$index.ts"
         store.put(name, chunk)
-        written += name
+        written.add(name)
         // The duration of a chunk comes from the stream's average throughput,
         // not from when this chunk landed: the reader delivers several at once
         // after a stall, and per-chunk timing would call those half-second
@@ -159,9 +159,9 @@ class TimeshiftProxy(
         // ask for a segment that just left the window, and a 404 there is a fatal
         // load error instead of a skipped frame. One reload of grace.
         val alive = ring.all().mapTo(HashSet()) { it.name }
-        val stale = written.filterNot { it in alive }
+        val stale = written.stale { it in alive }
         if (stale.isNotEmpty()) {
-            written.removeAll(stale.toSet())
+            written.remove(stale)
             scope.launch {
                 kotlinx.coroutines.delay(EVICTED_SEGMENT_GRACE_MS)
                 stale.forEach { store.remove(it) }

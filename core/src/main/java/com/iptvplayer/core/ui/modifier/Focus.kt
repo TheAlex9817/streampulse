@@ -121,6 +121,5 @@ fun Modifier.focusHighlight(
  * The smallest comfortable finger target. A chip that reads well on a television
  * looks tiny on a phone, and the design system asks for a real touch area.
  */
-fun Modifier.minTouchTarget(): Modifier = composed {
+fun Modifier.minTouchTarget(): Modifier =
     defaultMinSize(minWidth = MinimumTouchTarget, minHeight = MinimumTouchTarget)
-}

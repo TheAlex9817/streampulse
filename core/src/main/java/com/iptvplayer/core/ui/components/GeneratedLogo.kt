@@ -79,12 +79,17 @@ fun GeneratedLogo(
     }
 }
 
+/** Compiled once: the initials of every tile were building three regexes each. */
+private val GroupTag = Regex("\\|.*?\\|")
+private val NotAName = Regex("[^\\p{L}\\p{N}\\s+]")
+private val Spaces = Regex("\\s+")
+
 /** One to three letters that identify [name] on a small tile. */
 internal fun initialsOf(name: String): String {
     val cleaned = name
-        .replace(Regex("\\|.*?\\|"), " ")
-        .replace(Regex("[^\\p{L}\\p{N}\\s+]"), " ")
-    val words = cleaned.split(Regex("\\s+"))
+        .replace(GroupTag, " ")
+        .replace(NotAName, " ")
+    val words = cleaned.split(Spaces)
         .filter { it.isNotBlank() }
         .filter { it.lowercase() !in IgnoredWords }
         .filterNot { word -> word.all { it.isDigit() } }
