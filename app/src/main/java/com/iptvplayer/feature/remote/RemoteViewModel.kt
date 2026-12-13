@@ -63,11 +63,12 @@ class RemoteViewModel @Inject constructor(
 
     private fun onFound(device: RemoteDevice) {
         _peers.update { peers ->
-            if (peers.any { it.device.id == device.id }) {
-                peers
-            } else {
-                peers + Peer(device, null)
-            }
+            // The same install can be announced twice (a record that outlived a
+            // restart); it is one device, and the freshest address wins. The
+            // known state survives when the address did not change.
+            val previous = peers.firstOrNull { it.device.id == device.id }
+            val state = if (previous?.device?.baseUrl == device.baseUrl) previous.state else null
+            peers.filterNot { it.device.id == device.id } + Peer(device, state)
         }
     }
 

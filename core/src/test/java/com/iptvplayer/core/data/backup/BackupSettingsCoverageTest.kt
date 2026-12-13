@@ -21,7 +21,7 @@ class BackupSettingsCoverageTest {
         "lastPlaylistId", "activeProfileId", "lastChannelId",
         // Device-local and deliberately not in a backup: the remote PIN is a
         // secret, and enabling remote control is a choice made on this device.
-        "remoteControlPin", "remoteControlEnabled",
+        "remoteControlPin", "remoteControlEnabled", "remoteControlDeviceId",
     )
 
     private fun fields(type: Class<*>) = type.declaredFields

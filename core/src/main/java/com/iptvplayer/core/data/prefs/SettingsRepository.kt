@@ -29,6 +29,7 @@ class SettingsRepository @Inject constructor(
             tmdbApiKey = prefs[KEY_TMDB_KEY].orEmpty(),
             remoteControlEnabled = prefs[KEY_REMOTE_CONTROL] ?: false,
             remoteControlPin = prefs[KEY_REMOTE_PIN].orEmpty(),
+            remoteControlDeviceId = prefs[KEY_REMOTE_DEVICE_ID].orEmpty(),
             primaryAccent = enumOrDefault(prefs[KEY_PRIMARY_ACCENT], AccentColor.Emerald),
             secondaryAccent = enumOrDefault(prefs[KEY_SECONDARY_ACCENT], AccentColor.Amber),
             useHardwareDecoding = prefs[KEY_HARDWARE_DECODING] ?: true,
@@ -85,6 +86,8 @@ class SettingsRepository @Inject constructor(
     suspend fun setRemoteControl(enabled: Boolean) = put(KEY_REMOTE_CONTROL, enabled)
 
     suspend fun setRemoteControlPin(pin: String) = put(KEY_REMOTE_PIN, pin.trim())
+
+    suspend fun setRemoteControlDeviceId(id: String) = put(KEY_REMOTE_DEVICE_ID, id.trim())
 
     suspend fun setPrimaryAccent(value: AccentColor) = put(KEY_PRIMARY_ACCENT, value.name)
 
@@ -197,6 +200,7 @@ class SettingsRepository @Inject constructor(
         private val KEY_TMDB_KEY = stringPreferencesKey("tmdb_api_key")
     private val KEY_REMOTE_CONTROL = booleanPreferencesKey("remote_control_enabled")
     private val KEY_REMOTE_PIN = stringPreferencesKey("remote_control_pin")
+    private val KEY_REMOTE_DEVICE_ID = stringPreferencesKey("remote_control_device_id")
         private val KEY_PRIMARY_ACCENT = stringPreferencesKey("primary_accent")
         private val KEY_SECONDARY_ACCENT = stringPreferencesKey("secondary_accent")
         private val KEY_HARDWARE_DECODING = booleanPreferencesKey("hardware_decoding")
