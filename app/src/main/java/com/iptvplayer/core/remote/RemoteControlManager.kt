@@ -17,6 +17,7 @@ import com.iptvplayer.core.sync.LanAddress
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import java.util.UUID
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -113,9 +114,19 @@ class RemoteControlManager @Inject constructor(
     fun start() {
         scope.launch {
             settings.settings
-                .map { it.remoteControlEnabled to it.remoteControlPin }
+                .map {
+                    Triple(it.remoteControlEnabled, it.remoteControlPin, it.remoteControlDeviceId)
+                }
                 .distinctUntilChanged()
-                .collect { (enabled, pin) -> apply(enabled, pin) }
+                .collect { (enabled, pin, installId) ->
+                    // An install that predates the stable id gets one now; the
+                    // write re-emits and the server starts on the next pass.
+                    if (enabled && installId.isBlank()) {
+                        settings.setRemoteControlDeviceId(UUID.randomUUID().toString())
+                        return@collect
+                    }
+                    apply(enabled, pin, installId)
+                }
         }
     }
 
@@ -127,8 +138,10 @@ class RemoteControlManager @Inject constructor(
         } else {
             current.remoteControlPin
         }
+        if (enabled && current.remoteControlDeviceId.isBlank()) {
+            settings.setRemoteControlDeviceId(UUID.randomUUID().toString())
+        }
         settings.setRemoteControl(enabled)
-        apply(enabled, pin)
     }
 
     /**
@@ -140,7 +153,7 @@ class RemoteControlManager @Inject constructor(
         settings.setRemoteControlPin("%04d".format(Random.nextInt(10_000)))
     }
 
-    private fun apply(enabled: Boolean, pin: String) {
+    private fun apply(enabled: Boolean, pin: String, installId: String) {
         if (!enabled || pin.length != PIN_LENGTH) {
             stopLink()
             _status.value = _status.value.copy(enabled = false, pin = pin, url = null)
@@ -161,7 +174,7 @@ class RemoteControlManager @Inject constructor(
         }
         server = started
         advertiser = RemoteAdvertiser(context).also {
-            it.start(_status.value.deviceName, started.port())
+            it.start(_status.value.deviceName, started.port(), installId)
         }
         _status.value = _status.value.copy(enabled = true, pin = pin, url = url)
     }

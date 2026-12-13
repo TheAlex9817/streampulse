@@ -67,6 +67,23 @@ the URL matches one.
 | PIN wrong | 401; after five wrong tries from one address, 429 until a minute passes (the right PIN waits too) |
 | Feature off | No server, no advertisement; the device disappears from the list |
 
+### Identity on the network
+
+The mDNS **instance name is not the device name**. NSD renames an instance that clashes
+(`SHIELD (2)`, `SHIELD (3)`), and since the advertisement restarts on every enable, PIN
+change or app update, each restart used to invent a new ghost in the list. The instance
+name now ends with a short per-install id (`SHIELD-3f2a91cc`), and the record carries:
+
+| TXT | Purpose |
+|---|---|
+| `version` | protocol version |
+| `pin=required` | a PIN is needed; the PIN itself never travels |
+| `id` | stable per install; peers deduplicate by it |
+| `name` | what a person reads |
+
+A peer from an older build has no `id`/`name`: it falls back to the instance name, which
+is why the readable name is the first part of it.
+
 ## Slices
 
 1. **Protocol core** — done (#15): models, server, client, PIN, rate limit, socket tests.

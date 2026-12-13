@@ -40,6 +40,11 @@ data class AppSettings(
      * part of a backup: a PIN in a file is a PIN in someone's downloads folder.
      */
     val remoteControlPin: String = "",
+    /**
+     * Stable identity of this install on the network. Peers deduplicate by it,
+     * so a device that re-registers does not appear twice.
+     */
+    val remoteControlDeviceId: String = "",
     /** Colour of buttons, focus borders and the selected dock item. */
     val primaryAccent: AccentColor = AccentColor.Emerald,
     /** Second colour: programme times, badges and secondary highlights. */
