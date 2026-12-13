@@ -348,9 +348,11 @@ fun PlayerScreen(
     }
 
     // Closing the picker leaves the focus on a row that no longer exists: put
-    // it back on the transport control so the D-pad keeps working.
+    // it back on the transport control so the D-pad keeps working. A phone has
+    // no D-pad, and a focused control there grows and draws a ring nobody asked
+    // for.
     LaunchedEffect(channelListOpen) {
-        if (!channelListOpen && controlsVisible) {
+        if (isTv && !channelListOpen && controlsVisible) {
             withFrameNanos { }
             bestEffort { mainControlFocus.requestFocus() }
         }
@@ -828,10 +830,16 @@ private fun PlayerOverlay(
     onAddFloating: () -> Unit,
 ) {
     // The overlay asks for focus itself: a request from the parent can land
-    // before the button is attached, and it would be dropped silently.
-    // The focus lands on play/pause, the control a viewer reaches for first.
-    // Starting on "back" would make a stray OK leave the player.
-    LaunchedEffect(mainControlFocus) {
+    // before the button is attached, and it would be dropped silently. The focus
+    // lands on play/pause, the control a viewer reaches for first; starting on
+    // "back" would make a stray OK leave the player.
+    //
+    // Only on a television: with no pointer, the D-pad needs somewhere to start.
+    // On a phone the finger picks the button, and that focus grew the control and
+    // named it under the dock for no reason.
+    val isTv = LocalIsTv.current
+    LaunchedEffect(mainControlFocus, isTv) {
+        if (!isTv) return@LaunchedEffect
         withFrameNanos { }
         bestEffort { mainControlFocus.requestFocus() }
     }
@@ -1396,12 +1404,19 @@ private fun PlayerControls(
     var tracksOpen by remember { mutableStateOf(false) }
     var optionsOpen by remember { mutableStateOf(false) }
     var focusedLabel by remember { mutableStateOf<String?>(null) }
-    // A TV viewer cannot hover: the focused control names itself under the pill.
+    // A TV viewer cannot hover, so the focused control names itself under the
+    // pill. A phone has the icon under the thumb and the name is noise: it stays
+    // off there, and `compact` is what the rest of this file already uses to mean
+    // "not a television".
     val labelFor: (String) -> Modifier = { text ->
-        Modifier.onFocusChanged { state ->
-            when {
-                state.isFocused -> focusedLabel = text
-                focusedLabel == text -> focusedLabel = null
+        if (compact) {
+            Modifier
+        } else {
+            Modifier.onFocusChanged { state ->
+                when {
+                    state.isFocused -> focusedLabel = text
+                    focusedLabel == text -> focusedLabel = null
+                }
             }
         }
     }
@@ -1695,7 +1710,7 @@ private fun PlayerControls(
             }
         }
         }
-        focusedLabel?.let { label ->
+        if (!compact) focusedLabel?.let { label ->
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
