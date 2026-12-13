@@ -26,7 +26,7 @@ import javax.inject.Singleton
  * Publishes the channels the user pinned to the Android TV home screen.
  *
  * The home shows rows ("channels") of cards ("programs"). We own one row,
- * "IPTV Player", and one card per pinned channel, so the user decides exactly
+ * "StreamPulse", and one card per pinned channel, so the user decides exactly
  * which channels appear instead of the app dumping its whole catalogue.
  * Selecting a card deep-links back into the player.
  */

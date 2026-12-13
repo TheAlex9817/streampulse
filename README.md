@@ -1,6 +1,6 @@
-# IPTV Player
+# StreamPulse
 
-An IPTV player for Android phones and Android TV, built with Jetpack Compose and Media3.
+StreamPulse is an IPTV player for Android phones and Android TV, built with Jetpack Compose and Media3.
 The goal is a player that goes past TiViMate and IPTV Smarters: fast zapping on a
 20k-channel list, a usable EPG grid, playlists that refresh themselves, and a real
 movie/series library.
@@ -62,7 +62,7 @@ XMLTV address field.
 | Multiview | A user-chosen mosaic — 1, 1×2, 2×1, 1+2, 1+3, 2×2, 3×2, 2×3, 3×3, 4×2 or 4×3 (up to twelve tiles, with a warning past nine) — with any channel in any tile, remembered across restarts. Each tile has its own player; tap one to carry the audio, then swap, replace, expand or remove it. In PiP only the focused tile is shown, because Android provides one PiP window per app. |
 | Floating windows | From a live channel, add up to three mini-players over the full-screen video: drag to move (snaps to the nearest corner), drag the corner handle to resize, tap to promote, double-tap for S/M/L, long-press or OK for the promote/size/corner/close menu. Floating players are muted; the main channel keeps the audio. They keep the source quality by default (Settings → Playback can cap them at 480p for weak boxes). Positions and sizes are remembered per channel. |
 | Settings | Theme (dark/light/system), night mode, screen brightness, hardware decoding, tunneled playback, buffer size, audio language, subtitle style, User-Agent, Xtream output format (TS/HLS), refresh interval, EPG days, Wi-Fi-only sync. |
-| Android TV | Leanback launcher entry plus banner, focus-driven D-pad navigation, navigation rail instead of a bottom bar. Channels you pin from their row menu are published to the TV home screen as one "IPTV Player" row of cards; selecting a card deep-links back into the player. |
+| Android TV | Leanback launcher entry plus banner, focus-driven D-pad navigation, navigation rail instead of a bottom bar. Channels you pin from their row menu are published to the TV home screen as one "StreamPulse" row of cards; selecting a card deep-links back into the player. |
 
 ## Not in this slice
 

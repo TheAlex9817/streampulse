@@ -112,7 +112,7 @@ jobs:
           files: ${{ steps.apk.outputs.name }}
           generate_release_notes: true
           body: |
-            IPTV Player ${{ steps.apk.outputs.version }} — se instala encima de la
+            StreamPulse ${{ steps.apk.outputs.version }} — se instala encima de la
             versión anterior sin desinstalar.
 
             Requiere Android 7.0 o superior. La clave de firma es la misma que
