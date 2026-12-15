@@ -6,6 +6,9 @@ import androidx.room.Room
 import com.iptvplayer.core.data.importer.EpgImporter
 import com.iptvplayer.core.data.importer.PlaylistImporter
 import com.iptvplayer.core.data.local.AppDatabase
+import com.iptvplayer.core.data.model.EpgProgram
+import com.iptvplayer.core.data.model.Playlist
+import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.data.model.Profile
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.model.WatchHistory
@@ -119,6 +122,44 @@ class BackupRestoreTest {
             db.watchHistoryDao().byKey(profileId, "stream:1"),
         )
     }
+
+    @Test
+    fun `backup keeps no guide generation and deleting a playlist drops its pointer`() =
+        runBlocking {
+            val playlistId = db.playlistDao().insert(
+                Playlist(name = "p", type = PlaylistType.M3U, url = "http://host/list.m3u"),
+            )
+            db.epgDao().insertPrograms(
+                listOf(
+                    EpgProgram(
+                        playlistId = playlistId,
+                        xmltvChannelId = "ch1",
+                        title = "Guide",
+                        startUtc = 0,
+                        endUtc = 1_000,
+                    ),
+                ),
+            )
+
+            val exported = backup.export()
+
+            assertTrue("guide generations are device data, not backup data", !exported.contains("generation"))
+
+            db.playlistDao().deleteById(playlistId)
+
+            db.openHelper.readableDatabase
+                .query("SELECT COUNT(*) FROM epg_active_generation WHERE playlistId = ?", arrayOf(playlistId))
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(0, cursor.getInt(0))
+                }
+            db.openHelper.readableDatabase
+                .query("SELECT COUNT(*) FROM epg_programs WHERE playlistId = ?", arrayOf(playlistId))
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(0, cursor.getInt(0))
+                }
+        }
 
     @Test
     fun `a restore that fails while replacing profiles leaves the old profile list`() = runBlocking {

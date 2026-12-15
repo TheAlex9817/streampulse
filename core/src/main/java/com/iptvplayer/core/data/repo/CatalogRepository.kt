@@ -210,8 +210,8 @@ class CatalogRepository @Inject constructor(
         db.catalogDao().streamsOfPlaylist(playlistId, kind)
 
     /**
-     * Previous and next channel in the same order the list shows, used for
-     * channel zapping.
+     * Previous and next channel in the same provider order the list shows, used
+     * for channel zapping.
      */
     suspend fun neighbours(
         stream: Stream,
@@ -222,13 +222,13 @@ class CatalogRepository @Inject constructor(
             kind = stream.kind,
             playlistId = playlistId,
             categoryId = categoryId,
-            sortIndex = stream.sortIndex,
+            providerOrder = stream.providerOrder,
         )
         val next = db.catalogDao().nextStream(
             kind = stream.kind,
             playlistId = playlistId,
             categoryId = categoryId,
-            sortIndex = stream.sortIndex,
+            providerOrder = stream.providerOrder,
         )
         return previous to next
     }

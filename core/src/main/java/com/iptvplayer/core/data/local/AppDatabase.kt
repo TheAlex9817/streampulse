@@ -49,6 +49,7 @@ import com.iptvplayer.core.data.model.WatchHistory
         StreamStats::class,
         ArtworkCache::class,
         EpgStagingRow::class,
+        EpgActiveGeneration::class,
     ],
     // v6 adds HTTP validators, manual EPG overrides and watch history. The
     // migration below is the only path: the app now ships to users, so a
@@ -72,7 +73,11 @@ import com.iptvplayer.core.data.model.WatchHistory
     // v24 keeps the provider account snapshot (expiry, connections, trial).
     // v25 lets a category require the parental PIN.
     // v26 caches TMDB artwork per catalogue item.
-    version = 28,
+    // v27 stages the guide before replacing the live one.
+    // v28 makes favourites unique per (playlist, uid, kind).
+    // v29 adds the EPG generation pointer, the staging index and stable
+    // provider order.
+    version = 29,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -372,6 +377,65 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE UNIQUE INDEX IF NOT EXISTS index_favourites_playlistId_uid_kind " +
                         "ON favourites (playlistId, uid, kind)",
+                )
+            }
+        }
+
+        /**
+         * v29: the guide becomes generation-based and provider order is stored
+         * separately from display order.
+         *
+         * Existing guide rows become generation 1 and the playlist pointer is
+         * set to it, so the upgrade keeps the current guide visible. The old
+         * guide indices are widened with the generation; the staging table gets
+         * its missing playlist index. Existing streams keep their exact order
+         * because providerOrder is backfilled from sortIndex.
+         */
+        val MIGRATION_28_29 = object : Migration(28, 29) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE epg_programs ADD COLUMN generation INTEGER NOT NULL DEFAULT 1",
+                )
+                db.execSQL("DROP INDEX IF EXISTS index_epg_programs_playlistId_xmltvChannelId_startUtc")
+                db.execSQL("DROP INDEX IF EXISTS index_epg_programs_playlistId_startUtc_endUtc")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS " +
+                        "index_epg_programs_playlistId_generation_xmltvChannelId_startUtc " +
+                        "ON epg_programs (playlistId, generation, xmltvChannelId, startUtc)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "index_epg_programs_playlistId_generation_startUtc_endUtc " +
+                        "ON epg_programs (playlistId, generation, startUtc, endUtc)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS epg_active_generation (
+                        playlistId INTEGER NOT NULL,
+                        generation INTEGER NOT NULL,
+                        PRIMARY KEY(playlistId),
+                        FOREIGN KEY(playlistId) REFERENCES playlists(id)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO epg_active_generation (playlistId, generation)
+                    SELECT DISTINCT playlistId, 1 FROM epg_programs
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_epg_staging_playlistId " +
+                        "ON epg_staging (playlistId)",
+                )
+                db.execSQL(
+                    "ALTER TABLE streams ADD COLUMN providerOrder INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL("UPDATE streams SET providerOrder = sortIndex")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_streams_playlistId_kind_providerOrder " +
+                        "ON streams (playlistId, kind, providerOrder)",
                 )
             }
         }

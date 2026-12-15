@@ -1,5 +1,6 @@
 package com.iptvplayer.core.data.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -9,6 +10,9 @@ import androidx.room.PrimaryKey
  * A single XMLTV programme. EPG data is keyed by the raw XMLTV channel id
  * ([xmltvChannelId]) so it can be imported before, after or independently of the
  * playlist it belongs to, and matched later by [Stream.epgKey].
+ *
+ * Rows belong to one [generation] of the playlist guide. Only the generation
+ * pointed to by `epg_active_generation` is visible to the DAO reads.
  */
 @Entity(
     tableName = "epg_programs",
@@ -21,8 +25,11 @@ import androidx.room.PrimaryKey
         ),
     ],
     indices = [
-        Index(value = ["playlistId", "xmltvChannelId", "startUtc"], unique = true),
-        Index(value = ["playlistId", "startUtc", "endUtc"]),
+        Index(
+            value = ["playlistId", "generation", "xmltvChannelId", "startUtc"],
+            unique = true,
+        ),
+        Index(value = ["playlistId", "generation", "startUtc", "endUtc"]),
         // The "now playing" ticker sleeps until MIN(endUtc) ahead: without this
         // index that query walked the whole guide every wake.
         Index(value = ["endUtc"]),
@@ -42,6 +49,7 @@ data class EpgProgram(
     val episodeNumber: String? = null,
     val iconUrl: String? = null,
     val isNew: Boolean = false,
+    @ColumnInfo(defaultValue = "1") val generation: Long = 1,
 ) {
     val durationMs: Long get() = (endUtc - startUtc).coerceAtLeast(0)
 

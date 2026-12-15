@@ -1,27 +1,46 @@
 package com.iptvplayer.core.data.local
 
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.remote.DownloadMeta
 
 /**
- * The guide is written here first and swapped in only when the parse finishes.
+ * Builds one guide generation beside the live one and activates it at the end.
  *
- * The live table used to be cleared at the first batch, so a cancelled or failed
- * sync destroyed the guide the viewer already had. This table is invisible to
- * every read query: the old guide stays on screen while the new one is built,
- * and the swap at the end is one transaction.
+ * Parsed batches are written straight to `epg_programs` under a new, inactive
+ * generation, invisible to every read because the DAO filters on
+ * `epg_active_generation`. The final swap copies only the untouched channels
+ * from the live generation, then flips the pointer in its own short transaction.
+ * A failed or cancelled sync drops the inactive generation and never touches the
+ * guide the viewer is reading.
  */
 internal class EpgStaging(private val db: AppDatabase) {
+
+    private val buildGenerations = HashMap<Long, Long>()
 
     /** Drops a previous run's leftovers for this playlist. */
     suspend fun clear(playlistId: Long) {
         db.withTransaction {
-            db.openHelper.writableDatabase.execSQL(
+            val database = db.openHelper.writableDatabase
+            database.execSQL(
                 "DELETE FROM epg_staging WHERE playlistId = ?",
                 arrayOf(playlistId),
             )
+            database.execSQL(
+                """
+                DELETE FROM epg_programs
+                WHERE playlistId = ?
+                  AND NOT EXISTS (
+                    SELECT 1 FROM epg_active_generation g
+                    WHERE g.playlistId = epg_programs.playlistId
+                      AND g.generation = epg_programs.generation
+                  )
+                """.trimIndent(),
+                arrayOf(playlistId),
+            )
         }
+        buildGenerations.remove(playlistId)
     }
 
     /**
@@ -29,10 +48,15 @@ internal class EpgStaging(private val db: AppDatabase) {
      * that later fails can be dropped without touching the other sources.
      */
     suspend fun mark(playlistId: Long): Long = db.withTransaction {
-        db.openHelper.readableDatabase
+        val database = db.openHelper.writableDatabase
+        val generation = buildGeneration(database, playlistId)
+        database
             .query(
-                "SELECT COALESCE(MAX(id), 0) FROM epg_staging WHERE playlistId = ?",
-                arrayOf(playlistId),
+                """
+                SELECT COALESCE(MAX(id), 0) FROM epg_programs
+                WHERE playlistId = ? AND generation = ?
+                """.trimIndent(),
+                arrayOf(playlistId, generation),
             )
             .use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
     }
@@ -40,78 +64,120 @@ internal class EpgStaging(private val db: AppDatabase) {
     /** Drops only the rows appended after [mark]. */
     suspend fun discardAfter(playlistId: Long, mark: Long) {
         db.withTransaction {
-            db.openHelper.writableDatabase.execSQL(
+            val database = db.openHelper.writableDatabase
+            val generation = buildGenerations[playlistId] ?: return@withTransaction
+            database.execSQL(
+                "DELETE FROM epg_programs WHERE playlistId = ? AND generation = ? AND id > ?",
+                arrayOf(playlistId, generation, mark),
+            )
+            database.execSQL(
                 "DELETE FROM epg_staging WHERE playlistId = ? AND id > ?",
                 arrayOf(playlistId, mark),
             )
         }
     }
 
-    /** Appends one parsed batch. */
+    /** Appends one parsed batch into the inactive build generation. */
     suspend fun append(programmes: List<EpgProgram>) {
         if (programmes.isEmpty()) return
         db.withTransaction {
-            val statement = db.openHelper.writableDatabase.compileStatement(
-                """
-                INSERT INTO epg_staging
-                    (playlistId, xmltvChannelId, title, subtitle, description, startUtc,
-                     endUtc, category, rating, episodeNumber, iconUrl, isNew)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """.trimIndent(),
-            )
-            try {
-                programmes.forEach { program ->
-                    statement.clearBindings()
-                    statement.bindLong(1, program.playlistId)
-                    statement.bindString(2, program.xmltvChannelId)
-                    statement.bindString(3, program.title)
-                    statement.bindNullable(4, program.subtitle)
-                    statement.bindNullable(5, program.description)
-                    statement.bindLong(6, program.startUtc)
-                    statement.bindLong(7, program.endUtc)
-                    statement.bindNullable(8, program.category)
-                    statement.bindNullable(9, program.rating)
-                    statement.bindNullable(10, program.episodeNumber)
-                    statement.bindNullable(11, program.iconUrl)
-                    statement.bindLong(12, if (program.isNew) 1 else 0)
-                    statement.executeInsert()
+            val database = db.openHelper.writableDatabase
+            for ((playlistId, rows) in programmes.groupBy { it.playlistId }) {
+                val generation = buildGeneration(database, playlistId)
+                val statement = database.compileStatement(INSERT_PROGRAM_SQL)
+                try {
+                    rows.forEach { program ->
+                        statement.clearBindings()
+                        statement.bindLong(1, program.playlistId)
+                        statement.bindLong(2, generation)
+                        statement.bindString(3, program.xmltvChannelId)
+                        statement.bindString(4, program.title)
+                        statement.bindNullable(5, program.subtitle)
+                        statement.bindNullable(6, program.description)
+                        statement.bindLong(7, program.startUtc)
+                        statement.bindLong(8, program.endUtc)
+                        statement.bindNullable(9, program.category)
+                        statement.bindNullable(10, program.rating)
+                        statement.bindNullable(11, program.episodeNumber)
+                        statement.bindNullable(12, program.iconUrl)
+                        statement.bindLong(13, if (program.isNew) 1 else 0)
+                        statement.executeInsert()
+                    }
+                } finally {
+                    statement.close()
                 }
-            } finally {
-                statement.close()
             }
         }
     }
 
     /**
      * Replaces only the stored windows of the channels the new guide covers,
-     * then inserts the staged rows, prunes this playlist's history, refreshes
-     * its count and validators and clears staging — all in one transaction.
+     * then activates the build generation in a pointer-only transaction and
+     * lazily removes the old generations.
      *
-     * Channels absent from the staged guide are left untouched; expired
-     * history is pruned only for this playlist.
+     * Channels absent from the staged guide are copied from the live generation
+     * into the new one; expired history is pruned only for this playlist.
      */
     suspend fun swap(
         playlistId: Long,
         windowStart: Long,
         windowEnd: Long,
         validators: DownloadMeta? = null,
-    ): Int = db.withTransaction {
-        val database = db.openHelper.writableDatabase
-        database.execSQL(
-            """
-            DELETE FROM epg_programs
-            WHERE playlistId = ? AND xmltvChannelId IN (
-                SELECT DISTINCT xmltvChannelId FROM epg_staging WHERE playlistId = ?
-            ) AND endUtc > ? AND startUtc < ?
-            """.trimIndent(),
-            arrayOf(playlistId, playlistId, windowStart, windowEnd),
-        )
-        copyStagingToLive(database, playlistId)
-        database.execSQL(
-            "DELETE FROM epg_staging WHERE playlistId = ?",
-            arrayOf(playlistId),
-        )
-        finishActivation(database, playlistId, windowStart, validators)
+    ): Int {
+        val (generation, stored) = db.withTransaction {
+            val database = db.openHelper.writableDatabase
+            val generation = buildGeneration(database, playlistId)
+            // Snapshot the covered channels outside epg_programs: inserting
+            // copied rows into the table must not change the covered set while
+            // the SELECT runs.
+            database.execSQL("DROP TABLE IF EXISTS temp.epg_build_covered")
+            database.execSQL(
+                "CREATE TEMP TABLE epg_build_covered (xmltvChannelId TEXT PRIMARY KEY)",
+            )
+            try {
+                database.execSQL(
+                    """
+                    INSERT OR IGNORE INTO temp.epg_build_covered (xmltvChannelId)
+                    SELECT DISTINCT xmltvChannelId FROM epg_programs
+                    WHERE playlistId = ? AND generation = ?
+                    """.trimIndent(),
+                    arrayOf(playlistId, generation),
+                )
+                // Carry over untouched channels from the live generation. Rows
+                // of a covered channel inside the new window are dropped by the
+                // new guide.
+                copyLiveRows(
+                    database = database,
+                    playlistId = playlistId,
+                    generation = generation,
+                    notCoveredWindowSql = """
+                        old.endUtc >= ?
+                        AND NOT (
+                            old.xmltvChannelId IN (
+                                SELECT xmltvChannelId FROM temp.epg_build_covered
+                            )
+                            AND old.endUtc > ? AND old.startUtc < ?
+                        )
+                    """.trimIndent(),
+                    args = arrayOf(generation, playlistId, windowStart, windowStart, windowEnd),
+                )
+            } finally {
+                database.execSQL("DROP TABLE IF EXISTS temp.epg_build_covered")
+            }
+            database.execSQL(
+                "DELETE FROM epg_programs WHERE playlistId = ? AND generation = ? AND endUtc < ?",
+                arrayOf(playlistId, generation, windowStart),
+            )
+            database.execSQL(
+                "DELETE FROM epg_staging WHERE playlistId = ?",
+                arrayOf(playlistId),
+            )
+            generation to storedCount(database, playlistId, generation)
+        }
+        activate(playlistId, generation, stored, validators)
+        buildGenerations.remove(playlistId)
+        retireOldGenerations(playlistId, generation)
+        return stored
     }
 
     /**
@@ -119,68 +185,153 @@ internal class EpgStaging(private val db: AppDatabase) {
      * window. Used when the primary source answered 304: the rows already on
      * disk are still current, and only the extra sources were parsed.
      *
-     * Prune, count and validator updates still commit with the merge.
+     * Prune, count and validator updates still commit with the activation.
      */
     suspend fun merge(
         playlistId: Long,
         windowStart: Long = Long.MIN_VALUE,
         validators: DownloadMeta? = null,
-    ): Int = db.withTransaction {
-        val database = db.openHelper.writableDatabase
-        copyStagingToLive(database, playlistId)
-        database.execSQL(
-            "DELETE FROM epg_staging WHERE playlistId = ?",
-            arrayOf(playlistId),
-        )
-        finishActivation(database, playlistId, windowStart, validators)
-    }
-
-    private fun copyStagingToLive(database: androidx.sqlite.db.SupportSQLiteDatabase, playlistId: Long) {
-        database.execSQL(
-            """
-            INSERT OR REPLACE INTO epg_programs
-                (playlistId, xmltvChannelId, title, subtitle, description, startUtc,
-                 endUtc, category, rating, episodeNumber, iconUrl, isNew)
-            SELECT playlistId, xmltvChannelId, title, subtitle, description, startUtc,
-                   endUtc, category, rating, episodeNumber, iconUrl, isNew
-            FROM epg_staging WHERE playlistId = ?
-            """.trimIndent(),
-            arrayOf(playlistId),
-        )
-    }
-
-    private fun finishActivation(
-        database: androidx.sqlite.db.SupportSQLiteDatabase,
-        playlistId: Long,
-        windowStart: Long,
-        validators: DownloadMeta?,
     ): Int {
-        database.execSQL(
-            "DELETE FROM epg_programs WHERE playlistId = ? AND endUtc < ?",
-            arrayOf(playlistId, windowStart),
-        )
-        val stored = database
-            .query(
-                "SELECT COUNT(*) FROM epg_programs WHERE playlistId = ?",
+        val (generation, stored) = db.withTransaction {
+            val database = db.openHelper.writableDatabase
+            val generation = buildGeneration(database, playlistId)
+            copyLiveRows(
+                database = database,
+                playlistId = playlistId,
+                generation = generation,
+                notCoveredWindowSql = "old.endUtc >= ?",
+                args = arrayOf(generation, playlistId, windowStart),
+            )
+            database.execSQL(
+                "DELETE FROM epg_programs WHERE playlistId = ? AND generation = ? AND endUtc < ?",
+                arrayOf(playlistId, generation, windowStart),
+            )
+            database.execSQL(
+                "DELETE FROM epg_staging WHERE playlistId = ?",
                 arrayOf(playlistId),
             )
-            .use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
-        if (validators != null) {
+            generation to storedCount(database, playlistId, generation)
+        }
+        activate(playlistId, generation, stored, validators)
+        buildGenerations.remove(playlistId)
+        retireOldGenerations(playlistId, generation)
+        return stored
+    }
+
+    private fun buildGeneration(database: SupportSQLiteDatabase, playlistId: Long): Long =
+        buildGenerations.getOrPut(playlistId) {
+            val active = database
+                .query(
+                    "SELECT generation FROM epg_active_generation WHERE playlistId = ?",
+                    arrayOf(playlistId),
+                )
+                .use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            val maxExisting = database
+                .query(
+                    "SELECT COALESCE(MAX(generation), 0) FROM epg_programs WHERE playlistId = ?",
+                    arrayOf(playlistId),
+                )
+                .use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            maxOf(active, maxExisting) + 1
+        }
+
+    private fun copyLiveRows(
+        database: SupportSQLiteDatabase,
+        playlistId: Long,
+        generation: Long,
+        notCoveredWindowSql: String,
+        args: Array<Any?>,
+    ) {
+        database.execSQL(
+            """
+            INSERT OR IGNORE INTO epg_programs
+                (playlistId, generation, xmltvChannelId, title, subtitle, description,
+                 startUtc, endUtc, category, rating, episodeNumber, iconUrl, isNew)
+            SELECT old.playlistId, ?, old.xmltvChannelId, old.title, old.subtitle,
+                   old.description, old.startUtc, old.endUtc, old.category, old.rating,
+                   old.episodeNumber, old.iconUrl, old.isNew
+            FROM epg_programs old
+            WHERE old.playlistId = ?
+              AND EXISTS (
+                SELECT 1 FROM epg_active_generation g
+                WHERE g.playlistId = old.playlistId AND g.generation = old.generation
+              )
+              AND $notCoveredWindowSql
+            """.trimIndent(),
+            args,
+        )
+    }
+
+    private fun storedCount(
+        database: SupportSQLiteDatabase,
+        playlistId: Long,
+        generation: Long,
+    ): Int = database
+        .query(
+            """
+            SELECT COUNT(*) FROM epg_programs
+            WHERE playlistId = ? AND generation = ?
+            """.trimIndent(),
+            arrayOf(playlistId, generation),
+        )
+        .use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+
+    /**
+     * Activation is one tiny transaction: replace the pointer row and refresh
+     * the playlist's guide metadata. No guide rows are written here.
+     */
+    private suspend fun activate(
+        playlistId: Long,
+        generation: Long,
+        stored: Int,
+        validators: DownloadMeta?,
+    ) {
+        db.withTransaction {
+            val database = db.openHelper.writableDatabase
             database.execSQL(
-                """
-                UPDATE playlists
-                SET epgProgramCount = ?, epgEtag = ?, epgLastModified = ?
-                WHERE id = ?
-                """.trimIndent(),
-                arrayOf<Any?>(stored, validators.etag, validators.lastModified, playlistId),
+                "INSERT OR REPLACE INTO epg_active_generation (playlistId, generation) VALUES (?, ?)",
+                arrayOf(playlistId, generation),
             )
-        } else {
+            if (validators != null) {
+                database.execSQL(
+                    """
+                    UPDATE playlists
+                    SET epgProgramCount = ?, epgEtag = ?, epgLastModified = ?
+                    WHERE id = ?
+                    """.trimIndent(),
+                    arrayOf<Any?>(stored, validators.etag, validators.lastModified, playlistId),
+                )
+            } else {
+                database.execSQL(
+                    "UPDATE playlists SET epgProgramCount = ? WHERE id = ?",
+                    arrayOf<Any?>(stored, playlistId),
+                )
+            }
+        }
+    }
+
+    /**
+     * Lazy cleanup, after activation has committed: drop every generation that
+     * is not the active one. If this is interrupted, the next sync's clear
+     * repeats it and reads stay on the active pointer.
+     */
+    private suspend fun retireOldGenerations(playlistId: Long, activeGeneration: Long) {
+        db.withTransaction {
+            val database = db.openHelper.writableDatabase
             database.execSQL(
-                "UPDATE playlists SET epgProgramCount = ? WHERE id = ?",
-                arrayOf<Any?>(stored, playlistId),
+                "DELETE FROM epg_programs WHERE playlistId = ? AND generation != ?",
+                arrayOf(playlistId, activeGeneration),
             )
         }
-        return stored
+    }
+
+    private companion object {
+        const val INSERT_PROGRAM_SQL = """
+            INSERT OR REPLACE INTO epg_programs
+                (playlistId, generation, xmltvChannelId, title, subtitle, description,
+                 startUtc, endUtc, category, rating, episodeNumber, iconUrl, isNew)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """
     }
 }
 

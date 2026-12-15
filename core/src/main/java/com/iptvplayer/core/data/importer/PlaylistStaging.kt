@@ -17,11 +17,11 @@ import com.iptvplayer.core.data.model.StreamKind
  * decoder flag, subtitle URI, TV home flag) are never part of the UPDATE/INSERT,
  * so a refresh cannot overwrite them even when the provider changes a row.
  *
- * Existing rows keep their stored `sortIndex`, so inserting a channel at the
- * top of the provider list only inserts the new row instead of rewriting every
- * later row's order. New rows get a gap around their existing neighbours
- * (stored positions use sparse strides); a rare exhausted gap renumbers the
- * kind once.
+ * Existing rows keep their stored `sortIndex` and `providerOrder`, so inserting
+ * a channel at the top of the provider list only inserts the new row instead of
+ * rewriting every later row's order. New rows get a gap around their existing
+ * neighbours (stored positions use sparse strides); a rare exhausted gap
+ * renumbers the kind once.
  */
 internal class PlaylistStaging(private val db: AppDatabase) {
 
@@ -148,6 +148,7 @@ internal class PlaylistStaging(private val db: AppDatabase) {
         statement.bindStagingNullable(16, draft.categoryRemoteId)
         statement.bindStagingNullable(17, draft.categoryName)
         statement.bindLong(18, staged.sortIndex.toLong())
+        statement.bindLong(19, staged.sortIndex.toLong())
     }
 
     private fun applyEpgOverrides(playlistId: Long) {
@@ -269,9 +270,10 @@ internal class PlaylistStaging(private val db: AppDatabase) {
             for ((uid, target) in assignments) {
                 update.clearBindings()
                 update.bindLong(1, target.toLong())
-                update.bindLong(2, playlistId)
-                update.bindString(3, kind.name)
-                update.bindString(4, uid)
+                update.bindLong(2, target.toLong())
+                update.bindLong(3, playlistId)
+                update.bindString(4, kind.name)
+                update.bindString(5, uid)
                 update.executeUpdateDelete()
             }
         } finally {
@@ -382,6 +384,7 @@ internal class PlaylistStaging(private val db: AppDatabase) {
                 categoryName TEXT,
                 categoryId INTEGER,
                 ordinal INTEGER NOT NULL,
+                providerOrder INTEGER NOT NULL,
                 PRIMARY KEY (playlistId, kind, uid)
             )
         """
@@ -390,8 +393,9 @@ internal class PlaylistStaging(private val db: AppDatabase) {
             INSERT OR IGNORE INTO import_staging
                 (playlistId, kind, uid, remoteId, name, url, logoUrl, epgKey,
                  tvgName, channelNumber, sortIndex, catchupSource, catchupDays,
-                 catchupType, isRadio, categoryRemoteId, categoryName, ordinal)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 catchupType, isRadio, categoryRemoteId, categoryName, ordinal,
+                 providerOrder)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
 
         const val ORDERED_STAGED_SQL = """
@@ -407,21 +411,29 @@ internal class PlaylistStaging(private val db: AppDatabase) {
         const val SORT_INDEX_STRIDE = 1024L
 
         const val INITIAL_STAGING_SORT_SQL = """
-            UPDATE import_staging SET sortIndex = ordinal * $SORT_INDEX_STRIDE
+            UPDATE import_staging SET
+                sortIndex = ordinal * $SORT_INDEX_STRIDE,
+                providerOrder = ordinal * $SORT_INDEX_STRIDE
             WHERE playlistId = ? AND kind = ?
         """
 
         const val UPDATE_STAGING_SORT_SQL = """
-            UPDATE import_staging SET sortIndex = ?
+            UPDATE import_staging SET sortIndex = ?, providerOrder = ?
             WHERE playlistId = ? AND kind = ? AND uid = ?
         """
 
         const val RENUMBER_KIND_SQL = """
-            UPDATE streams SET sortIndex = (
-                SELECT s.ordinal * $SORT_INDEX_STRIDE FROM import_staging s
-                WHERE s.playlistId = streams.playlistId
-                  AND s.kind = streams.kind AND s.uid = streams.uid
-            )
+            UPDATE streams SET
+                sortIndex = (
+                    SELECT s.ordinal * $SORT_INDEX_STRIDE FROM import_staging s
+                    WHERE s.playlistId = streams.playlistId
+                      AND s.kind = streams.kind AND s.uid = streams.uid
+                ),
+                providerOrder = (
+                    SELECT s.ordinal * $SORT_INDEX_STRIDE FROM import_staging s
+                    WHERE s.playlistId = streams.playlistId
+                      AND s.kind = streams.kind AND s.uid = streams.uid
+                )
             WHERE playlistId = ? AND kind = ?
               AND EXISTS (
                 SELECT 1 FROM import_staging s
@@ -544,7 +556,8 @@ internal class PlaylistStaging(private val db: AppDatabase) {
                 logoUrl, epgKey, tvgName, channelNumber, sortIndex, catchupSource,
                 catchupDays, hidden, customName, manualNumber, tag, epgOffsetMinutes,
                 isRadio, showOnTvHome, audioLanguage, subtitleLanguage,
-                customLogoPath, forceSoftwareDecoder, catchupType, subtitleUri
+                customLogoPath, forceSoftwareDecoder, catchupType, subtitleUri,
+                providerOrder
             )
             SELECT
                 s.playlistId, s.categoryId, s.kind, s.uid, s.remoteId, s.name,
@@ -552,7 +565,8 @@ internal class PlaylistStaging(private val db: AppDatabase) {
                 s.sortIndex, s.catchupSource, s.catchupDays,
                 0, NULL, NULL, NULL, 0,
                 s.isRadio, 0, NULL, NULL,
-                NULL, 0, s.catchupType, NULL
+                NULL, 0, s.catchupType, NULL,
+                s.providerOrder
             FROM import_staging s
             WHERE s.playlistId = ? AND s.kind = ?
               AND NOT EXISTS (

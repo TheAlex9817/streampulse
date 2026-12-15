@@ -170,8 +170,8 @@ class RoomBenchmarks {
 
             Bench.measure("zapping neighbours DAO 20k") {
                 runBlocking {
-                    val previous = db.catalogDao().previousStream(StreamKind.LIVE, playlistId, null, middle.sortIndex)
-                    val next = db.catalogDao().nextStream(StreamKind.LIVE, playlistId, null, middle.sortIndex)
+                    val previous = db.catalogDao().previousStream(StreamKind.LIVE, playlistId, null, middle.providerOrder)
+                    val next = db.catalogDao().nextStream(StreamKind.LIVE, playlistId, null, middle.providerOrder)
                     (previous?.id ?: 0L) to (next?.id ?: 0L)
                 }
             }

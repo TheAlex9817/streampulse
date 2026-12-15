@@ -1,6 +1,7 @@
 package com.iptvplayer.core.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
@@ -8,10 +9,13 @@ import androidx.room.PrimaryKey
  *
  * An entity, not a bare table created by the migration: Room only creates and
  * validates the tables of declared entities, so a fresh install would otherwise
- * have no staging table at all. Nothing reads this table; the importer writes it
- * and swaps it into [com.iptvplayer.core.data.model.EpgProgram] at the end.
+ * have no staging table at all. The index lets clear/watermark/swap address a
+ * playlist without scanning the whole staging table.
  */
-@Entity(tableName = "epg_staging")
+@Entity(
+    tableName = "epg_staging",
+    indices = [Index("playlistId")],
+)
 data class EpgStagingRow(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val playlistId: Long,

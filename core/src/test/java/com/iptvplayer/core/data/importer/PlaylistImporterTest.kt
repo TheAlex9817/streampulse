@@ -567,6 +567,8 @@ class PlaylistImporterTest {
         assertEquals("New top", after.first().name)
         assertEquals(before.map { it.uid }, after.drop(1).map { it.uid })
         assertTrue(after.zipWithNext().all { (left, right) -> left.sortIndex < right.sortIndex })
+        assertTrue(after.zipWithNext().all { (left, right) -> left.providerOrder < right.providerOrder })
+        assertEquals(before.map { it.providerOrder }, after.drop(1).map { it.providerOrder })
     }
 
     @Test
@@ -622,6 +624,7 @@ class PlaylistImporterTest {
             val rows = stored(p.id)
             assertEquals(listOf("One", "Middle", "Two"), rows.map { it.name })
             assertTrue(rows.zipWithNext().all { (left, right) -> left.sortIndex < right.sortIndex })
+            assertTrue(rows.zipWithNext().all { (left, right) -> left.providerOrder < right.providerOrder })
         }
 
     @Test

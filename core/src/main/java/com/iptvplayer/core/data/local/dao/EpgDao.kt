@@ -4,10 +4,17 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
+import com.iptvplayer.core.data.local.EpgActiveGeneration
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.EpgSearchResult
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Every read is scoped to the playlist's active generation pointer. Rows of a
+ * generation being built (or of an old one waiting to be cleaned) are invisible
+ * until `epg_active_generation` points to them.
+ */
 @Dao
 interface EpgDao {
 
@@ -18,22 +25,34 @@ interface EpgDao {
      */
     @Query(
         """
-        SELECT * FROM epg_programs
-        WHERE startUtc <= :now AND endUtc > :now
-          AND playlistId IN (SELECT id FROM playlists WHERE enabled = 1)
+        SELECT p.* FROM epg_programs p
+        JOIN epg_active_generation g
+          ON g.playlistId = p.playlistId AND g.generation = p.generation
+        WHERE p.startUtc <= :now AND p.endUtc > :now
+          AND p.playlistId IN (SELECT id FROM playlists WHERE enabled = 1)
         """,
     )
     fun observeNowPlaying(now: Long): Flow<List<EpgProgram>>
 
     /** The next instant "now playing" can change: the earliest end still ahead. */
-    @Query("SELECT MIN(endUtc) FROM epg_programs WHERE endUtc > :now")
+    @Query(
+        """
+        SELECT MIN(p.endUtc) FROM epg_programs p
+        JOIN epg_active_generation g
+          ON g.playlistId = p.playlistId AND g.generation = p.generation
+        WHERE p.endUtc > :now
+        """,
+    )
     suspend fun nextBoundary(now: Long): Long?
 
     @Query(
         """
-        SELECT * FROM epg_programs
-        WHERE playlistId = :playlistId AND xmltvChannelId = :xmltvChannelId AND endUtc > :now
-        ORDER BY startUtc ASC
+        SELECT p.* FROM epg_programs p
+        JOIN epg_active_generation g
+          ON g.playlistId = p.playlistId AND g.generation = p.generation
+        WHERE p.playlistId = :playlistId AND p.xmltvChannelId = :xmltvChannelId
+          AND p.endUtc > :now
+        ORDER BY p.startUtc ASC
         LIMIT :limit
         """,
     )
@@ -46,10 +65,12 @@ interface EpgDao {
 
     @Query(
         """
-        SELECT * FROM epg_programs
-        WHERE playlistId = :playlistId AND xmltvChannelId = :xmltvChannelId
-          AND endUtc > :from AND startUtc < :to
-        ORDER BY startUtc ASC
+        SELECT p.* FROM epg_programs p
+        JOIN epg_active_generation g
+          ON g.playlistId = p.playlistId AND g.generation = p.generation
+        WHERE p.playlistId = :playlistId AND p.xmltvChannelId = :xmltvChannelId
+          AND p.endUtc > :from AND p.startUtc < :to
+        ORDER BY p.startUtc ASC
         """,
     )
     suspend fun programsInWindow(
@@ -61,9 +82,11 @@ interface EpgDao {
 
     @Query(
         """
-        SELECT * FROM epg_programs
-        WHERE playlistId = :playlistId AND endUtc > :from AND startUtc < :to
-        ORDER BY startUtc ASC
+        SELECT p.* FROM epg_programs p
+        JOIN epg_active_generation g
+          ON g.playlistId = p.playlistId AND g.generation = p.generation
+        WHERE p.playlistId = :playlistId AND p.endUtc > :from AND p.startUtc < :to
+        ORDER BY p.startUtc ASC
         """,
     )
     suspend fun allProgramsInWindow(
@@ -82,6 +105,8 @@ interface EpgDao {
         """
         SELECT p.*, s.name AS channelName, s.id AS streamId, s.logoUrl AS channelLogoUrl
         FROM epg_programs p
+        JOIN epg_active_generation g
+          ON g.playlistId = p.playlistId AND g.generation = p.generation
         JOIN streams s ON s.playlistId = p.playlistId
             AND s.epgKey = p.xmltvChannelId
             AND s.kind = 'LIVE'
@@ -93,43 +118,103 @@ interface EpgDao {
     )
     suspend fun searchPrograms(query: String, now: Long, limit: Int = 100): List<EpgSearchResult>
 
-    @Query("SELECT COUNT(DISTINCT xmltvChannelId) FROM epg_programs WHERE playlistId = :playlistId AND endUtc > :now")
+    @Query(
+        """
+        SELECT COUNT(DISTINCT p.xmltvChannelId) FROM epg_programs p
+        JOIN epg_active_generation g
+          ON g.playlistId = p.playlistId AND g.generation = p.generation
+        WHERE p.playlistId = :playlistId AND p.endUtc > :now
+        """,
+    )
     suspend fun epgChannelCount(playlistId: Long, now: Long): Int
 
-    @Query("SELECT COUNT(*) FROM epg_programs WHERE playlistId = :playlistId")
+    @Query(
+        """
+        SELECT COUNT(*) FROM epg_programs p
+        JOIN epg_active_generation g
+          ON g.playlistId = p.playlistId AND g.generation = p.generation
+        WHERE p.playlistId = :playlistId
+        """,
+    )
     suspend fun programCount(playlistId: Long): Int
 
-    @Query("SELECT DISTINCT xmltvChannelId FROM epg_programs WHERE playlistId = :playlistId ORDER BY xmltvChannelId ASC")
+    @Query(
+        """
+        SELECT DISTINCT p.xmltvChannelId FROM epg_programs p
+        JOIN epg_active_generation g
+          ON g.playlistId = p.playlistId AND g.generation = p.generation
+        WHERE p.playlistId = :playlistId
+        ORDER BY p.xmltvChannelId ASC
+        """,
+    )
     suspend fun distinctChannelIds(playlistId: Long): List<String>
 
     @Query(
         """
-        SELECT * FROM epg_programs
-        WHERE playlistId = :playlistId AND xmltvChannelId = :xmltvChannelId
-          AND startUtc <= :now AND endUtc > :now
+        SELECT p.* FROM epg_programs p
+        JOIN epg_active_generation g
+          ON g.playlistId = p.playlistId AND g.generation = p.generation
+        WHERE p.playlistId = :playlistId AND p.xmltvChannelId = :xmltvChannelId
+          AND p.startUtc <= :now AND p.endUtc > :now
         LIMIT 1
         """,
     )
     suspend fun currentProgram(playlistId: Long, xmltvChannelId: String, now: Long): EpgProgram?
 
+    @Query("SELECT generation FROM epg_active_generation WHERE playlistId = :playlistId")
+    suspend fun activeGeneration(playlistId: Long): Long?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertPrograms(programs: List<EpgProgram>)
+    suspend fun insertProgramsRaw(programs: List<EpgProgram>)
 
     /**
-     * Removes every programme of a playlist inside the window. Called just
-     * before the new guide batch is written, so a programme whose start time the
-     * provider moved replaces its old row instead of coexisting with it.
+     * Seeds rows directly (tests and legacy callers). If the playlist has no
+     * active pointer yet, the highest generation just inserted becomes active so
+     * the seeded guide is readable; an existing pointer is never moved.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertActiveGenerationIfAbsent(pointer: EpgActiveGeneration)
+
+    @Transaction
+    suspend fun insertPrograms(programs: List<EpgProgram>) {
+        if (programs.isEmpty()) return
+        insertProgramsRaw(programs)
+        programs.groupBy { it.playlistId }.forEach { (playlistId, rows) ->
+            insertActiveGenerationIfAbsent(
+                EpgActiveGeneration(
+                    playlistId = playlistId,
+                    generation = rows.maxOf { it.generation },
+                ),
+            )
+        }
+    }
+
+    /**
+     * Removes every programme of the active generation of a playlist inside the
+     * window. Called just before the new guide batch is written, so a programme
+     * whose start time the provider moved replaces its old row instead of
+     * coexisting with it.
      */
     @Query(
         """
         DELETE FROM epg_programs
         WHERE playlistId = :playlistId AND endUtc > :windowStart AND startUtc < :windowEnd
+          AND generation = (
+            SELECT generation FROM epg_active_generation WHERE playlistId = :playlistId
+          )
         """,
     )
     suspend fun deleteWindowForPlaylist(playlistId: Long, windowStart: Long, windowEnd: Long)
 
-
-    /** Removes expired programmes for one playlist only. */
-    @Query("DELETE FROM epg_programs WHERE playlistId = :playlistId AND endUtc < :before")
+    /** Removes expired programmes of one active playlist generation only. */
+    @Query(
+        """
+        DELETE FROM epg_programs
+        WHERE playlistId = :playlistId AND endUtc < :before
+          AND generation = (
+            SELECT generation FROM epg_active_generation WHERE playlistId = :playlistId
+          )
+        """,
+    )
     suspend fun pruneBeforeForPlaylist(playlistId: Long, before: Long)
 }

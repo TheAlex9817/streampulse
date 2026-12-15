@@ -98,7 +98,7 @@ interface CatalogDao {
                    ELSE 20 END
                END ASC,
           CASE WHEN :qualitySort = 0 THEN 0 ELSE COALESCE(st.bitrateBps, 0) END DESC,
-          s.manualNumber IS NULL, s.manualNumber ASC, s.sortIndex ASC
+          s.manualNumber IS NULL, s.manualNumber ASC, s.providerOrder ASC
         """,
     )
     fun pagingSource(
@@ -154,7 +154,7 @@ interface CatalogDao {
                    ELSE 20 END
                END ASC,
           CASE WHEN :qualitySort = 0 THEN 0 ELSE COALESCE(st.bitrateBps, 0) END DESC,
-          s.manualNumber IS NULL, s.manualNumber ASC, s.sortIndex ASC
+          s.manualNumber IS NULL, s.manualNumber ASC, s.providerOrder ASC
         """,
     )
     fun pagingSourceFavourites(
@@ -231,7 +231,7 @@ interface CatalogDao {
         SELECT * FROM streams
         WHERE kind = :kind
           AND (:query = '' OR name LIKE '%' || :query || '%')
-        ORDER BY sortIndex ASC
+        ORDER BY providerOrder ASC
         LIMIT :limit
         """,
     )
@@ -240,7 +240,7 @@ interface CatalogDao {
     @Query("UPDATE streams SET epgKey = :epgKey WHERE id = :streamId")
     suspend fun setEpgKey(streamId: Long, epgKey: String?)
 
-    @Query("SELECT * FROM streams WHERE kind = :kind AND playlistId = :playlistId ORDER BY sortIndex ASC")
+    @Query("SELECT * FROM streams WHERE kind = :kind AND playlistId = :playlistId ORDER BY providerOrder ASC")
     suspend fun streamsOfPlaylist(playlistId: Long, kind: StreamKind): List<Stream>
 
     /** The first rows of a list, used to seed the multiview without loading 20k. */
@@ -249,7 +249,7 @@ interface CatalogDao {
         SELECT * FROM streams
         WHERE playlistId = :playlistId AND kind = :kind
           AND (:categoryId IS NULL OR categoryId = :categoryId)
-        ORDER BY sortIndex ASC
+        ORDER BY providerOrder ASC
         LIMIT :limit
         """,
     )
@@ -262,7 +262,7 @@ interface CatalogDao {
 
     /**
      * Channel zapping follows the same order the user sees in the list, so
-     * previous/next are plain neighbour lookups on [Stream.sortIndex].
+     * previous/next are plain neighbour lookups on [Stream.providerOrder].
      */
     @Query(
         """
@@ -270,8 +270,8 @@ interface CatalogDao {
         WHERE kind = :kind
           AND (:playlistId IS NULL OR playlistId = :playlistId)
           AND (:categoryId IS NULL OR categoryId = :categoryId)
-          AND sortIndex < :sortIndex
-        ORDER BY sortIndex DESC
+          AND providerOrder < :providerOrder
+        ORDER BY providerOrder DESC
         LIMIT 1
         """,
     )
@@ -279,7 +279,7 @@ interface CatalogDao {
         kind: StreamKind,
         playlistId: Long?,
         categoryId: Long?,
-        sortIndex: Int,
+        providerOrder: Long,
     ): Stream?
 
     @Query(
@@ -288,8 +288,8 @@ interface CatalogDao {
         WHERE kind = :kind
           AND (:playlistId IS NULL OR playlistId = :playlistId)
           AND (:categoryId IS NULL OR categoryId = :categoryId)
-          AND sortIndex > :sortIndex
-        ORDER BY sortIndex ASC
+          AND providerOrder > :providerOrder
+        ORDER BY providerOrder ASC
         LIMIT 1
         """,
     )
@@ -297,7 +297,7 @@ interface CatalogDao {
         kind: StreamKind,
         playlistId: Long?,
         categoryId: Long?,
-        sortIndex: Int,
+        providerOrder: Long,
     ): Stream?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -381,7 +381,7 @@ interface CatalogDao {
     suspend fun streamsOfKind(kind: StreamKind): List<Stream>
 
     /** Channels the user pinned to the Android TV home row. */
-    @Query("SELECT * FROM streams WHERE showOnTvHome = 1 AND hidden = 0 ORDER BY sortIndex ASC")
+    @Query("SELECT * FROM streams WHERE showOnTvHome = 1 AND hidden = 0 ORDER BY providerOrder ASC")
     suspend fun streamsForTvHome(): List<Stream>
 
     @Query("UPDATE streams SET hidden = 1 WHERE id IN (:ids)")

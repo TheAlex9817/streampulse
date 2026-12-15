@@ -83,6 +83,7 @@ data class Category(
         // the kind is part of the identity so one never REPLACEs the other.
         Index(value = ["playlistId", "uid", "kind"], unique = true),
         Index(value = ["playlistId", "kind", "sortIndex"]),
+        Index(value = ["playlistId", "kind", "providerOrder"]),
         // The guide search joins a programme to its channel on
         // (playlistId, epgKey); without this the join scanned every stream.
         Index(value = ["playlistId", "epgKey"]),
@@ -136,6 +137,12 @@ data class Stream(
     val catchupType: String? = null,
     /** Persisted SAF URI of a subtitle file the user picked for this channel. */
     val subtitleUri: String? = null,
+    /**
+     * Stable provider order, independent from the user's display numbering.
+     * Existing rows keep their value when a channel is inserted; only the new
+     * row receives a key in the gap around its neighbours.
+     */
+    @androidx.room.ColumnInfo(defaultValue = "0") val providerOrder: Long = sortIndex.toLong(),
 ) {
     val displayName: String
         get() = customName?.takeIf { it.isNotBlank() }
