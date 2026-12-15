@@ -84,27 +84,8 @@ internal class EpgStaging(private val db: AppDatabase) {
             val database = db.openHelper.writableDatabase
             for ((playlistId, rows) in programmes.groupBy { it.playlistId }) {
                 val generation = buildGeneration(database, playlistId)
-                val statement = database.compileStatement(INSERT_PROGRAM_SQL)
-                try {
-                    rows.forEach { program ->
-                        statement.clearBindings()
-                        statement.bindLong(1, program.playlistId)
-                        statement.bindLong(2, generation)
-                        statement.bindString(3, program.xmltvChannelId)
-                        statement.bindString(4, program.title)
-                        statement.bindNullable(5, program.subtitle)
-                        statement.bindNullable(6, program.description)
-                        statement.bindLong(7, program.startUtc)
-                        statement.bindLong(8, program.endUtc)
-                        statement.bindNullable(9, program.category)
-                        statement.bindNullable(10, program.rating)
-                        statement.bindNullable(11, program.episodeNumber)
-                        statement.bindNullable(12, program.iconUrl)
-                        statement.bindLong(13, if (program.isNew) 1 else 0)
-                        statement.executeInsert()
-                    }
-                } finally {
-                    statement.close()
+                rows.chunked(INSERT_CHUNK_ROWS).forEach { chunk ->
+                    insertChunk(database, generation, chunk)
                 }
             }
         }
@@ -325,16 +306,65 @@ internal class EpgStaging(private val db: AppDatabase) {
         }
     }
 
-    private companion object {
-        const val INSERT_PROGRAM_SQL = """
-            INSERT OR REPLACE INTO epg_programs
-                (playlistId, generation, xmltvChannelId, title, subtitle, description,
-                 startUtc, endUtc, category, rating, episodeNumber, iconUrl, isNew)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """
+    /**
+     * Writes one chunk with a single multi-row INSERT OR REPLACE. Per-row
+     * `executeInsert` calls spend most of a 1000-row batch crossing the SQLite
+     * binding bridge; batching rows cuts that overhead while text values stay
+     * bound parameters. Internal integers are inlined, and a chunk never uses
+     * more than 800 parameters (8 nullable text columns at most per row).
+     */
+    private fun insertChunk(
+        database: SupportSQLiteDatabase,
+        generation: Long,
+        rows: List<EpgProgram>,
+    ) {
+        val args = ArrayList<Any?>(rows.size * 4)
+        val sql = buildString(INSERT_PROGRAM_PREFIX.length + rows.size * 160) {
+            append(INSERT_PROGRAM_PREFIX)
+            rows.forEachIndexed { index, program ->
+                if (index > 0) append(',')
+                append('(')
+                append(program.playlistId).append(',')
+                append(generation).append(',')
+                appendText(args, program.xmltvChannelId)
+                append(',')
+                appendText(args, program.title)
+                append(',')
+                appendText(args, program.subtitle)
+                append(',')
+                appendText(args, program.description)
+                append(',')
+                append(program.startUtc).append(',')
+                append(program.endUtc).append(',')
+                appendText(args, program.category)
+                append(',')
+                appendText(args, program.rating)
+                append(',')
+                appendText(args, program.episodeNumber)
+                append(',')
+                appendText(args, program.iconUrl)
+                append(',')
+                append(if (program.isNew) '1' else '0')
+                append(')')
+            }
+        }
+        database.execSQL(sql, args.toTypedArray())
     }
-}
 
-private fun androidx.sqlite.db.SupportSQLiteStatement.bindNullable(index: Int, value: String?) {
-    if (value == null) bindNull(index) else bindString(index, value)
+    private fun StringBuilder.appendText(args: MutableList<Any?>, value: String?) {
+        if (value == null) {
+            append("NULL")
+        } else {
+            append('?')
+            args.add(value)
+        }
+    }
+
+    private companion object {
+        const val INSERT_CHUNK_ROWS = 100
+        const val INSERT_PROGRAM_PREFIX =
+            "INSERT OR REPLACE INTO epg_programs " +
+                "(playlistId, generation, xmltvChannelId, title, subtitle, description, " +
+                "startUtc, endUtc, category, rating, episodeNumber, iconUrl, isNew) VALUES "
+    }
 }
