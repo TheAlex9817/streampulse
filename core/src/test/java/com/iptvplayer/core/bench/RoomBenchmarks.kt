@@ -3,6 +3,11 @@ package com.iptvplayer.core.bench
 import androidx.paging.PagingSource
 import androidx.room.Room
 import androidx.room.withTransaction
+import com.iptvplayer.core.data.importer.ImportFetchResult
+import com.iptvplayer.core.data.importer.ImportKindMode
+import com.iptvplayer.core.data.importer.ImportSpool
+import com.iptvplayer.core.data.importer.PlaylistDraft
+import com.iptvplayer.core.data.importer.PlaylistStaging
 import com.iptvplayer.core.data.local.AppDatabase
 import com.iptvplayer.core.data.local.EpgStaging
 import com.iptvplayer.core.data.model.Category
@@ -259,6 +264,81 @@ class RoomBenchmarks {
             }
             assertEquals(20_000, staged)
         } finally {
+            db.close()
+        }
+    }
+
+    /**
+     * M7 phase 1 apply-diff benchmark: temp staging load + SQL diff + writes on
+     * the fixed 20k fixture, with the parse/network half excluded.
+     */
+    @Test
+    fun `catalog import apply diff benchmark on 20k streams`() {
+        val db = database()
+        val context = RuntimeEnvironment.getApplication()
+        val playlistId = runBlocking { seedPlaylist(db) }
+        val spool = ImportSpool.create(context)
+        val categories = LinkedHashSet<String>()
+        var ordinal = 0
+        M3uParser().parse(
+            ByteArrayInputStream(playlistFixture(20_000).toByteArray(Charsets.UTF_8)),
+        ) { entry ->
+            val group = entry.group?.takeIf { it.isNotBlank() } ?: "Uncategorised"
+            if (categories.add(group)) spool.category(StreamKind.LIVE, null, group)
+            spool.draft(
+                StreamKind.LIVE,
+                ordinal++,
+                PlaylistDraft(
+                    uid = entry.url,
+                    remoteId = null,
+                    name = entry.name,
+                    url = entry.url,
+                    logoUrl = entry.logoUrl,
+                    epgKey = entry.tvgId?.takeIf { it.isNotBlank() },
+                    tvgName = entry.tvgName,
+                    channelNumber = entry.channelNumber,
+                    categoryRemoteId = null,
+                    categoryName = group,
+                    catchupSource = entry.catchupSource,
+                    catchupDays = entry.catchupDays,
+                    catchupType = entry.catchupType,
+                    isRadio = false,
+                ),
+            )
+        }
+        spool.close()
+        try {
+            val playlist = runBlocking { db.playlistDao().byId(playlistId)!! }
+            val fetch = ImportFetchResult(
+                spool = spool,
+                modes = mapOf(StreamKind.LIVE to ImportKindMode.REPLACE),
+                epgUrls = emptyList(),
+            )
+            val staging = PlaylistStaging(db)
+            val database = db.openHelper.writableDatabase
+            Bench.measure(
+                name = "catalog import apply diff 20k",
+                runs = 5,
+                warmup = 1,
+                prepare = {
+                    database.execSQL(
+                        "DELETE FROM streams WHERE playlistId = ?",
+                        arrayOf<Any?>(playlistId),
+                    )
+                    database.execSQL(
+                        "DELETE FROM categories WHERE playlistId = ?",
+                        arrayOf<Any?>(playlistId),
+                    )
+                },
+            ) {
+                val result = runBlocking {
+                    db.withTransaction { staging.apply(playlist, fetch) }
+                }
+                assertEquals(20_000, result.live)
+                result
+            }
+        } finally {
+            spool.delete()
             db.close()
         }
     }

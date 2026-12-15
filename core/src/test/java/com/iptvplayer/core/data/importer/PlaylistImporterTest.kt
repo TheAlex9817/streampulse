@@ -3,6 +3,7 @@ package com.iptvplayer.core.data.importer
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
+import androidx.room.withTransaction
 import com.iptvplayer.core.data.local.AppDatabase
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
@@ -17,12 +18,15 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -353,4 +357,159 @@ class PlaylistImporterTest {
         assertEquals(customized.forceSoftwareDecoder, refreshed?.forceSoftwareDecoder)
         assertEquals(customized.subtitleUri, refreshed?.subtitleUri)
     }
+
+    @Test
+    fun `a manual guide mapping wins over the provider epg key`() = runBlocking {
+        val p = playlist()
+        enqueue(
+            m3u(
+                "#EXTINF:-1 tvg-id=\"provider.id\",Provider channel\nhttp://host/1.ts",
+            ),
+        )
+
+        importer.refresh(p)
+
+        val stream = stored(p.id).single()
+        db.epgOverrideDao().upsert(
+            com.iptvplayer.core.data.model.EpgOverride(
+                playlistId = p.id,
+                uid = stream.uid,
+                epgKey = "manual.id",
+            ),
+        )
+        enqueue(
+            m3u(
+                "#EXTINF:-1 tvg-id=\"provider.id\",Provider channel\nhttp://host/1.ts",
+            ),
+        )
+        importer.refresh(p)
+
+        assertEquals("manual.id", db.catalogDao().streamById(stream.id)?.epgKey)
+    }
+
+    @Test
+    fun `xtream import stages all kinds with their categories`() = runBlocking {
+        val p = playlist(
+            type = PlaylistType.XTREAM,
+            url = server.url("/").toString().trimEnd('/'),
+            username = "user",
+            password = "pass",
+        )
+        enqueue(
+            """
+            {"user_info":{"auth":1,"status":"Active","username":"user",
+             "allowed_output_formats":["ts"]},"server_info":{"timezone":"UTC"}}
+            """.trimIndent(),
+        )
+        enqueue("""[{"category_id":"1","category_name":"Sports"}]""")
+        enqueue(
+            """
+            [{"stream_id":1,"name":"Live One","category_id":"1",
+              "stream_icon":"http://panel/logo.png","epg_channel_id":"ch1",
+              "tv_archive":1,"tv_archive_duration":3}]
+            """.trimIndent(),
+        )
+        enqueue("""[{"category_id":"2","category_name":"Movies"}]""")
+        enqueue("""[{"stream_id":2,"name":"Movie One","category_id":"2","container_extension":"mkv"}]""")
+        enqueue("""[{"category_id":"3","category_name":"Series"}]""")
+        enqueue("""[{"series_id":3,"name":"Series One","category_id":"3"}]""")
+
+        val result = importer.refresh(p)
+
+        assertEquals(1, result.live)
+        assertEquals(1, result.movies)
+        assertEquals(1, result.series)
+        assertEquals(3, result.total)
+        val live = stored(p.id, StreamKind.LIVE).single()
+        val movie = stored(p.id, StreamKind.MOVIE).single()
+        val series = stored(p.id, StreamKind.SERIES).single()
+        assertEquals("Live One", live.name)
+        assertEquals("ch1", live.epgKey)
+        assertEquals(3, live.catchupDays)
+        assertEquals("Movie One", movie.name)
+        assertEquals(
+            "${server.url("/").toString().trimEnd('/')}/movie/user/pass/2.mkv",
+            movie.streamUrl,
+        )
+        assertEquals("Series One", series.name)
+        assertEquals("", series.streamUrl)
+        val liveCategories = db.catalogDao().observeCategories(StreamKind.LIVE, p.id).first()
+        assertEquals(listOf("Sports"), liveCategories.map { it.name })
+        assertEquals(liveCategories.single().id, live.categoryId)
+        assertEquals("Active", db.playlistDao().byId(p.id)?.accountStatus)
+    }
+
+    @Test
+    fun `a refresh deletes channels that disappeared from the provider`() = runBlocking {
+        val p = playlist()
+        enqueue(
+            m3u(
+                extInf("One", "http://host/1.ts"),
+                extInf("Two", "http://host/2.ts"),
+            ),
+        )
+        importer.refresh(p)
+        assertEquals(listOf("One", "Two"), stored(p.id).map { it.name })
+
+        enqueue(
+            m3u(
+                extInf("Two", "http://host/2.ts"),
+                extInf("Three", "http://host/3.ts"),
+            ),
+        )
+        importer.refresh(p)
+
+        assertEquals(listOf("Two", "Three"), stored(p.id).map { it.name })
+    }
+
+    @Test
+    fun `a concurrent reader transaction is not blocked while the playlist download is in flight`() =
+        runBlocking {
+            val p = playlist()
+            db.catalogDao().insertStreams(
+                listOf(
+                    Stream(
+                        playlistId = p.id,
+                        kind = StreamKind.LIVE,
+                        uid = "http://old/1.ts",
+                        name = "Old channel",
+                        streamUrl = "http://old/1.ts",
+                    ),
+                ),
+            )
+            enqueue(m3u(extInf("New channel", "http://host/1.ts")))
+            val requestStarted = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val blocking = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    requestStarted.complete(Unit)
+                    runBlocking { release.await() }
+                    chain.proceed(chain.request())
+                }
+                .build()
+
+            val job = launch(Dispatchers.IO) {
+                importerWith(blocking).refresh(p)
+            }
+            try {
+                withTimeout(5_000) { requestStarted.await() }
+                val started = System.nanoTime()
+                val seen = try {
+                    withTimeout(1_000) {
+                        db.withTransaction {
+                            stored(p.id).map { it.name }
+                        }
+                    }
+                } catch (timeout: CancellationException) {
+                    fail("the reader waited for the writer lock while the download was in flight")
+                }
+                val waitedMs = (System.nanoTime() - started) / 1_000_000
+                assertEquals(listOf("Old channel"), seen)
+                assertTrue("the reader waited ${waitedMs}ms", waitedMs < 500)
+            } finally {
+                release.complete(Unit)
+                job.join()
+            }
+            assertEquals(listOf("New channel"), stored(p.id).map { it.name })
+        }
 }
