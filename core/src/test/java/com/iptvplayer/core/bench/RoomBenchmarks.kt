@@ -397,6 +397,36 @@ class RoomBenchmarks {
             assertEquals("New Top SD", ordered.first().name)
             assertEquals("Channel 0 4K", ordered[1].name)
             assertEquals("Channel 1 FHD", ordered[2].name)
+
+            // Verify write count outside the timed loop: the top insertion
+            // must write the new row only, not rewrite the other 20k rows.
+            resetToBase()
+            database.execSQL(
+                "CREATE TABLE stream_write_counter (updates INTEGER NOT NULL, inserts INTEGER NOT NULL, deletes INTEGER NOT NULL)",
+            )
+            database.execSQL("INSERT INTO stream_write_counter VALUES (0, 0, 0)")
+            database.execSQL(
+                "CREATE TRIGGER count_stream_update AFTER UPDATE ON streams " +
+                    "BEGIN UPDATE stream_write_counter SET updates = updates + 1; END",
+            )
+            database.execSQL(
+                "CREATE TRIGGER count_stream_insert AFTER INSERT ON streams " +
+                    "BEGIN UPDATE stream_write_counter SET inserts = inserts + 1; END",
+            )
+            database.execSQL(
+                "CREATE TRIGGER count_stream_delete AFTER DELETE ON streams " +
+                    "BEGIN UPDATE stream_write_counter SET deletes = deletes + 1; END",
+            )
+            val counted = runBlocking { db.withTransaction { staging.apply(playlist, topFetch) } }
+            assertEquals(20_001, counted.live)
+            fun writes(column: String): Int = database.query("SELECT $column FROM stream_write_counter")
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    cursor.getInt(0)
+                }
+            assertEquals(0, writes("updates"))
+            assertEquals(1, writes("inserts"))
+            assertEquals(0, writes("deletes"))
         } finally {
             baseSpool.delete()
             topSpool.delete()

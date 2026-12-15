@@ -401,7 +401,7 @@ internal class PlaylistStaging(private val db: AppDatabase) {
               ON e.playlistId = s.playlistId
              AND e.kind = s.kind AND e.uid = s.uid
             WHERE s.playlistId = ? AND s.kind = ?
-            ORDER BY s.ordinal ASC
+            ORDER BY s.rowid ASC
         """
 
         const val SORT_INDEX_STRIDE = 1024L
