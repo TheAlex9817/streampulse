@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -74,6 +75,21 @@ class HarnessSmokeTest {
         compose.activityRule.scenario.recreate()
 
         compose.onNodeWithText("Profiles").assertIsDisplayed()
+    }
+
+    @Test
+    fun backStackSurvivesCompactDockWidthChange() {
+        waitForDockLayout(expected = false)
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onAllNodesWithText("Profiles").onFirst().assertIsDisplayed()
+
+        setDockWidth()
+        waitForDockLayout(expected = true)
+        compose.onAllNodesWithText("Profiles").onFirst().assertIsDisplayed()
+
+        setDensity("reset")
+        waitForDockLayout(expected = false)
+        compose.onAllNodesWithText("Profiles").onFirst().assertIsDisplayed()
     }
 
     private fun assertLiveScreenReached() {

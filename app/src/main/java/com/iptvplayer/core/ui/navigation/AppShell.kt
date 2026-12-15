@@ -90,13 +90,49 @@ fun AppShell(
         navController.navigate(MultiviewRoute(null, null))
     }
 
+    AppShellLayout(
+        useDock = useDock,
+        chromeHidden = chromeHidden,
+        isTv = isTv,
+        currentDestination = currentDestination,
+        onSelect = onSelect,
+        onOpenMultiview = onOpenMultiview,
+        modifier = modifier,
+    ) { navModifier ->
+        // One NavHost for both layouts: switching between phone and dock only
+        // swaps the chrome around it, so the back stack survives the change.
+        AppNavHost(
+            navController = navController,
+            modifier = navModifier,
+            startStreamId = startStreamId,
+            onStartConsumed = onStartConsumed,
+        )
+    }
+}
+
+/**
+ * Draws the shell chrome around a single nav-host slot. The compact/dock
+ * decision only changes the header and bottom bar; the content slot stays at
+ * the same composition position in both layouts.
+ */
+@Composable
+internal fun AppShellLayout(
+    useDock: Boolean,
+    chromeHidden: Boolean,
+    isTv: Boolean,
+    currentDestination: NavDestination?,
+    onSelect: (TopLevelDestination) -> Unit,
+    onOpenMultiview: () -> Unit,
+    modifier: Modifier = Modifier,
+    navHost: @Composable (Modifier) -> Unit,
+) {
     val root = modifier
         .fillMaxSize()
         .then(if (chromeHidden) Modifier else Modifier.safeDrawingPadding())
 
-    if (useDock) {
-        Column(modifier = root) {
-            if (!chromeHidden) {
+    Column(modifier = root) {
+        if (!chromeHidden) {
+            if (useDock) {
                 AppTopDock(
                     destinations = TopLevelDestination.entries,
                     currentDestination = currentDestination,
@@ -104,36 +140,21 @@ fun AppShell(
                     onSelect = onSelect,
                     onOpenMultiview = onOpenMultiview,
                 )
-            }
-            AppNavHost(
-                navController = navController,
-                modifier = Modifier.weight(1f),
-                startStreamId = startStreamId,
-                onStartConsumed = onStartConsumed,
-            )
-        }
-    } else {
-        Column(modifier = root) {
-            if (!chromeHidden) {
+            } else {
                 AppTopBar(
                     currentDestination = currentDestination,
                     onSelect = onSelect,
                     onOpenMultiview = onOpenMultiview,
                 )
             }
-            AppNavHost(
-                navController = navController,
-                modifier = Modifier.weight(1f),
-                startStreamId = startStreamId,
-                onStartConsumed = onStartConsumed,
+        }
+        navHost(Modifier.weight(1f))
+        if (!chromeHidden && !useDock) {
+            AppNavigationBar(
+                destinations = TopLevelDestination.entries.filter { it.primary },
+                currentDestination = currentDestination,
+                onSelect = onSelect,
             )
-            if (!chromeHidden) {
-                AppNavigationBar(
-                    destinations = TopLevelDestination.entries.filter { it.primary },
-                    currentDestination = currentDestination,
-                    onSelect = onSelect,
-                )
-            }
         }
     }
 }

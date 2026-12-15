@@ -22,25 +22,26 @@ import org.robolectric.annotation.Config
 class PlaybackServiceTest {
 
     private lateinit var service: PlaybackService
+    private lateinit var owner: PlaybackHandle.Owner
     private val calls = ArrayList<String>()
 
     @Before
     fun setUp() {
-        PlaybackHandle.playing.value = false
-        PlaybackHandle.actions = PlaybackHandle.Actions(
-            play = { calls += "play" },
-            pause = { calls += "pause" },
-            next = { calls += "next" },
-            previous = { calls += "previous" },
-        )
+        owner = PlaybackHandle.install(
+            PlaybackHandle.Actions(
+                play = { calls += "play" },
+                pause = { calls += "pause" },
+                next = { calls += "next" },
+                previous = { calls += "previous" },
+            ),
+        ) { 0L }
         service = Robolectric.buildService(PlaybackService::class.java).create().get()
     }
 
     @After
     fun tearDown() {
         service.onDestroy()
-        PlaybackHandle.actions = null
-        PlaybackHandle.playing.value = false
+        owner.release()
     }
 
     private fun command(action: String) = service.onStartCommand(Intent(action), 0, 1)
@@ -54,9 +55,9 @@ class PlaybackServiceTest {
 
     @Test
     fun `toggle pauses what plays and plays what is paused`() {
-        PlaybackHandle.playing.value = true
+        owner.setPlaying(true)
         command(PlaybackService.ACTION_TOGGLE)
-        PlaybackHandle.playing.value = false
+        owner.setPlaying(false)
         command(PlaybackService.ACTION_TOGGLE)
         assertEquals(listOf("pause", "play"), calls)
     }

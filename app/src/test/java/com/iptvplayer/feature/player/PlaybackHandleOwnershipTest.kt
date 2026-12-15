@@ -6,11 +6,14 @@ import com.iptvplayer.core.playback.NowPlaying
 import com.iptvplayer.core.playback.PlaybackHandle
 import com.iptvplayer.testsupport.TestStack
 import com.iptvplayer.testsupport.callOnClearedForTest
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,12 +21,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Characterization of the process-global [PlaybackHandle] before M7 phase 4.
- *
- * The handle has no owner token today: installing a player publishes its
- * actions for the service, the media session and the remote, and clearing any
- * player releases whatever is installed. The second test pins the
- * last-writer-wins bug the session controller has to remove.
+ * Ownership tests for the shared [PlaybackHandle]: the newest installed owner
+ * wins, and stale owners can neither overwrite nor clear its state.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -34,19 +33,25 @@ class PlaybackHandleOwnershipTest {
     @Before
     fun setUp() {
         stack = TestStack()
-        PlaybackHandle.actions = null
-        PlaybackHandle.playing.value = false
-        PlaybackHandle.nowPlaying.value = null
-        PlaybackHandle.positionMs = { 0L }
+        clearHandle()
     }
 
     @After
     fun tearDown() {
-        PlaybackHandle.actions = null
-        PlaybackHandle.playing.value = false
-        PlaybackHandle.nowPlaying.value = null
-        PlaybackHandle.positionMs = { 0L }
+        clearHandle()
         stack.close()
+    }
+
+    private fun clearHandle() {
+        val cleanup = PlaybackHandle.install(
+            PlaybackHandle.Actions(
+                play = {},
+                pause = {},
+                next = {},
+                previous = {},
+            ),
+        ) { 0L }
+        cleanup.release()
     }
 
     private fun playerViewModel() = PlayerViewModel(
@@ -68,14 +73,17 @@ class PlaybackHandleOwnershipTest {
         context = stack.context,
     )
 
+    private fun actions(tag: String) = PlaybackHandle.Actions(
+        play = { tag },
+        pause = { tag },
+        next = { tag },
+        previous = { tag },
+    )
+
     @Test
     fun `a player installs the handle and clearing it releases every field`() {
         val viewModel = playerViewModel()
         assertNotNull(PlaybackHandle.actions)
-
-        PlaybackHandle.playing.value = true
-        PlaybackHandle.nowPlaying.value =
-            NowPlaying(7, "News", "http://127.0.0.1/7.ts", StreamKind.LIVE)
 
         viewModel.callOnClearedForTest()
 
@@ -86,16 +94,76 @@ class PlaybackHandleOwnershipTest {
     }
 
     @Test
-    fun `a stale player clears the handle installed by a newer one`() {
+    fun `a stale player cannot clear the newer players handle`() {
         val first = playerViewModel()
         val second = playerViewModel()
-        assertNotNull(PlaybackHandle.actions)
+        val activeActions = PlaybackHandle.actions
+        assertNotNull(activeActions)
 
-        // Current behaviour: the handle has no owner, so the first ViewModel's
-        // onCleared blanks the session the second one just installed.
         first.callOnClearedForTest()
-        assertNull(PlaybackHandle.actions)
+
+        assertSame(activeActions, PlaybackHandle.actions)
 
         second.callOnClearedForTest()
+        assertNull(PlaybackHandle.actions)
+    }
+
+    @Test
+    fun `a second install wins and a stale owner cannot overwrite or release it`() {
+        val firstNow = NowPlaying(1, "Old", "http://127.0.0.1/1.ts", StreamKind.LIVE)
+        val secondNow = NowPlaying(2, "New", "http://127.0.0.1/2.ts", StreamKind.SERIES)
+
+        val first = PlaybackHandle.install(actions("first")) { 111L }
+        first.setPlaying(true)
+        first.setNowPlaying(firstNow)
+        assertTrue(first.isActive)
+
+        val second = PlaybackHandle.install(actions("second")) { 222L }
+        assertFalse(first.isActive)
+        assertTrue(second.isActive)
+        assertFalse("a new install starts from a clean transport state", PlaybackHandle.playing.value)
+        assertNull(PlaybackHandle.nowPlaying.value)
+        assertEquals(222L, PlaybackHandle.positionMs())
+
+        second.setPlaying(true)
+        second.setNowPlaying(secondNow)
+        val secondActions = PlaybackHandle.actions
+
+        // Every stale-owner mutation is a no-op, including a late onCleared.
+        first.setPlaying(false)
+        first.setNowPlaying(firstNow)
+        first.setPositionMs { 999L }
+        first.release()
+
+        assertSame(secondActions, PlaybackHandle.actions)
+        assertTrue(PlaybackHandle.playing.value)
+        assertEquals(secondNow, PlaybackHandle.nowPlaying.value)
+        assertEquals(222L, PlaybackHandle.positionMs())
+
+        second.release()
+        assertNull(PlaybackHandle.actions)
+        assertFalse(PlaybackHandle.playing.value)
+        assertNull(PlaybackHandle.nowPlaying.value)
+        assertEquals(0L, PlaybackHandle.positionMs())
+    }
+
+    @Test
+    fun `owner mutations are rejected off the main thread`() {
+        val owner = PlaybackHandle.install(actions("main")) { 42L }
+        val failure = AtomicReference<Throwable?>()
+        val thread = Thread {
+            try {
+                owner.setPlaying(true)
+            } catch (error: Throwable) {
+                failure.set(error)
+            }
+        }
+        thread.start()
+        thread.join()
+
+        assertTrue(failure.get() is IllegalStateException)
+        assertFalse(PlaybackHandle.playing.value)
+        assertTrue(owner.isActive)
+        owner.release()
     }
 }

@@ -95,24 +95,32 @@ class PlayerViewModel @Inject constructor(
 
     private val _stream = MutableStateFlow<Stream?>(null)
 
+    /** Token that lets this player publish to the shared handle, if still current. */
+    private val handleOwner: PlaybackHandle.Owner
+
     init {
         // The media session and the remote target drive whatever player the
         // screen has: the handle lives as long as the ViewModel, not only while
-        // background audio runs.
-        PlaybackHandle.actions = PlaybackHandle.Actions(
-            play = { _player.value?.activePlayer?.play() },
-            pause = { _player.value?.activePlayer?.pause() },
-            next = { next() },
-            previous = { previous() },
-            seek = { position -> _player.value?.activePlayer?.seekTo(position) },
-            stop = { _player.value?.activePlayer?.pause() },
+        // background audio runs. The token makes a replaced ViewModel's late
+        // updates and onCleared a no-op instead of clobbering the new player.
+        handleOwner = PlaybackHandle.install(
+            actions = PlaybackHandle.Actions(
+                play = { _player.value?.activePlayer?.play() },
+                pause = { _player.value?.activePlayer?.pause() },
+                next = { next() },
+                previous = { previous() },
+                seek = { position -> _player.value?.activePlayer?.seekTo(position) },
+                stop = { _player.value?.activePlayer?.pause() },
+            ),
+            positionMs = { _position.value },
         )
-        PlaybackHandle.positionMs = { _position.value }
         viewModelScope.launch {
             _stream.collect { stream ->
-                PlaybackHandle.nowPlaying.value = stream?.let {
-                    NowPlaying(it.id, it.displayName, it.streamUrl, it.kind)
-                }
+                handleOwner.setNowPlaying(
+                    stream?.let {
+                        NowPlaying(it.id, it.displayName, it.streamUrl, it.kind)
+                    },
+                )
             }
         }
     }
@@ -326,7 +334,7 @@ class PlayerViewModel @Inject constructor(
                 // A stream that ended, failed or was paused must not leave the
                 // foreground notification behind. Buffering keeps it: the
                 // stream is still meant to play.
-                PlaybackHandle.playing.value = state.isPlaying
+                handleOwner.setPlaying(state.isPlaying)
                 val terminal = state.status == PlaybackStatus.Paused ||
                     state.status == PlaybackStatus.Ended ||
                     state.status is PlaybackStatus.Failed
@@ -734,8 +742,11 @@ class PlayerViewModel @Inject constructor(
     private fun stopBackgroundPlayback() {
         if (!backgroundStarted) return
         backgroundStarted = false
+        // A superseded player may not tear down the service a newer player is
+        // using; only the current owner stops it.
+        val owned = handleOwner.isActive
         releaseHandle()
-        PlaybackService.stop(context)
+        if (owned) PlaybackService.stop(context)
     }
 
     /**
@@ -745,10 +756,7 @@ class PlayerViewModel @Inject constructor(
      * no longer on screen.
      */
     private fun releaseHandle() {
-        PlaybackHandle.actions = null
-        PlaybackHandle.playing.value = false
-        PlaybackHandle.nowPlaying.value = null
-        PlaybackHandle.positionMs = { 0L }
+        handleOwner.release()
     }
 
     override fun onCleared() {
