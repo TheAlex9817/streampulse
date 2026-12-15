@@ -37,13 +37,49 @@ object ChannelQuality {
      * "FHD" must not count as plain "HD".
      */
     fun estimate(name: String): String? {
-        val tokens = name.uppercase().split(Regex("[^A-Z0-9]+"))
-        if (tokens.any { it == "4K" || it == "UHD" }) return "4K"
-        if (tokens.any { it == "FHD" || it == "1080" || it == "1080P" }) return "1080p"
-        if (tokens.any { it == "HD" || it == "720" || it == "720P" }) return "720p"
-        if (tokens.any { it == "SD" || it == "480" || it == "480P" }) return "480p"
-        return null
+        // Scan tokens in place instead of split(Regex(...)), which allocated a
+        // regex, a token list and every token string for each visible row.
+        val upper = name.uppercase(Locale.ROOT)
+        var has4k = false
+        var has1080 = false
+        var has720 = false
+        var has480 = false
+        var i = 0
+        val n = upper.length
+        while (i < n) {
+            while (i < n && !isTokenChar(upper[i])) i++
+            val start = i
+            while (i < n && isTokenChar(upper[i])) i++
+            when (i - start) {
+                2 -> when {
+                    upper.regionMatches(start, "4K", 0, 2) -> has4k = true
+                    upper.regionMatches(start, "HD", 0, 2) -> has720 = true
+                    upper.regionMatches(start, "SD", 0, 2) -> has480 = true
+                }
+                3 -> when {
+                    upper.regionMatches(start, "UHD", 0, 3) -> has4k = true
+                    upper.regionMatches(start, "FHD", 0, 3) -> has1080 = true
+                    upper.regionMatches(start, "720", 0, 3) -> has720 = true
+                    upper.regionMatches(start, "480", 0, 3) -> has480 = true
+                }
+                4 -> when {
+                    upper.regionMatches(start, "1080", 0, 4) -> has1080 = true
+                    upper.regionMatches(start, "720P", 0, 4) -> has720 = true
+                    upper.regionMatches(start, "480P", 0, 4) -> has480 = true
+                }
+                5 -> if (upper.regionMatches(start, "1080P", 0, 5)) has1080 = true
+            }
+        }
+        return when {
+            has4k -> "4K"
+            has1080 -> "1080p"
+            has720 -> "720p"
+            has480 -> "480p"
+            else -> null
+        }
     }
+
+    private fun isTokenChar(c: Char): Boolean = c in 'A'..'Z' || c in '0'..'9'
 
     /**
      * "1080p · 8.2 Mbps", or null when the player has no resolution yet.

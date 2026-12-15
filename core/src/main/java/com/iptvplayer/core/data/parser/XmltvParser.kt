@@ -6,8 +6,6 @@ import org.xml.sax.InputSource
 import org.xml.sax.helpers.DefaultHandler
 import java.io.BufferedInputStream
 import java.io.InputStream
-import java.time.LocalDateTime
-import java.time.ZoneOffset
 import java.util.zip.GZIPInputStream
 import javax.xml.parsers.SAXParserFactory
 
@@ -303,8 +301,7 @@ class XmltvParser(
             if (digitCount < 12) return 0L
 
             // yyyyMMddHHmm[ss], read straight from the string: this runs twice
-            // per programme, so the old substring-per-field version was a
-            // third of the whole parse.
+            // per programme, so it avoids substring and java.time allocations.
             var year = 0
             var month = 0
             var day = 0
@@ -315,7 +312,8 @@ class XmltvParser(
             var acc = 0
             var count = 0
             var width = 4
-            for (k in start until start + minOf(digitCount, 14)) {
+            val limit = start + minOf(digitCount, 14)
+            for (k in start until limit) {
                 acc = acc * 10 + (s[k] - '0')
                 count++
                 if (count == width) {
@@ -334,30 +332,51 @@ class XmltvParser(
                 }
             }
 
+            if (month !in 1..12 || day !in 1..daysInMonth(year, month)) return 0L
+            if (hour !in 0..23 || minute !in 0..59 || second !in 0..59) return 0L
+
             var z = end
             while (z < s.length && s[z].isWhitespace()) z++
-            val zone = if (z >= s.length || s[z].equals('Z', ignoreCase = true)) {
-                ZoneOffset.UTC
-            } else {
+            var offsetSeconds = 0
+            if (z < s.length && !s[z].equals('Z', ignoreCase = true)) {
                 val sign = if (s[z] == '-') -1 else 1
                 var hours = 0
                 var minutes = 0
                 var seen = 0
                 var q = z + 1
                 while (q < s.length && s[q].isDigit() && seen < 4) {
-                    if (seen < 2) hours = hours * 10 + (s[q] - '0') else minutes = minutes * 10 + (s[q] - '0')
+                    if (seen < 2) {
+                        hours = hours * 10 + (s[q] - '0')
+                    } else {
+                        minutes = minutes * 10 + (s[q] - '0')
+                    }
                     seen++
                     q++
                 }
-                runCatching { ZoneOffset.ofHoursMinutes(sign * hours, sign * minutes) }
-                    .getOrNull() ?: return 0L
+                if (hours > 18 || minutes > 59 || (hours == 18 && minutes != 0)) return 0L
+                offsetSeconds = sign * (hours * 3600 + minutes * 60)
             }
 
-            return try {
-                LocalDateTime.of(year, month, day, hour, minute, second).toInstant(zone).toEpochMilli()
-            } catch (_: Exception) {
-                0L
-            }
+            val epochDay = daysFromCivil(year, month, day)
+            val localSeconds = epochDay * 86_400L + hour * 3600L + minute * 60L + second
+            return (localSeconds - offsetSeconds) * 1000L
+        }
+
+        private fun daysInMonth(year: Int, month: Int): Int = when (month) {
+            2 -> if (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) 29 else 28
+            4, 6, 9, 11 -> 30
+            else -> 31
+        }
+
+        /** Days since 1970-01-01 in the proleptic Gregorian calendar. */
+        private fun daysFromCivil(year: Int, month: Int, day: Int): Long {
+            val y = if (month <= 2) year - 1 else year
+            val era = (if (y >= 0) y else y - 399) / 400
+            val yoe = y - era * 400
+            val mp = if (month > 2) month - 3 else month + 9
+            val doy = (153 * mp + 2) / 5 + day - 1
+            val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+            return era * 146_097L + doe - 719_468L
         }
     }
 }

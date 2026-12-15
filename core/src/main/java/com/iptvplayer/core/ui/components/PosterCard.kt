@@ -108,10 +108,13 @@ fun PosterCard(
                 fontSize = 34.sp,
             )
         } else {
-            AsyncImage(
-                model = coil3.request.ImageRequest.Builder(context)
+            val artworkRequest = remember(context, safeUrl) {
+                coil3.request.ImageRequest.Builder(context)
                     .data(safeUrl)
-                    .build(),
+                    .build()
+            }
+            AsyncImage(
+                model = artworkRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 onError = { _ -> artFailed = true },

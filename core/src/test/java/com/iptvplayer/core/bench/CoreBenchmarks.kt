@@ -1,7 +1,9 @@
 package com.iptvplayer.core.bench
 
+import com.iptvplayer.core.data.parser.Enigma2Parser
 import com.iptvplayer.core.data.parser.M3uParser
 import com.iptvplayer.core.data.parser.XmltvParser
+import com.iptvplayer.core.player.ChannelQuality
 import com.iptvplayer.core.player.timeshift.MemorySegmentStore
 import com.iptvplayer.core.player.timeshift.SegmentCutter
 import com.iptvplayer.core.player.timeshift.TimeshiftRing
@@ -78,6 +80,58 @@ class CoreBenchmarks {
             var count = 0
             XmltvParser(preferredLanguages = emptyList())
                 .parse(ByteArrayInputStream(payload), windowStart, windowEnd) { count++ }
+            count
+        }
+    }
+
+    @Test
+    fun `xmltv timestamp parse 100k`() {
+        val sample = "20261017183000 +0200"
+        bench("xmltv parseXmltvTime 100k") {
+            var total = 0L
+            repeat(100_000) { total += XmltvParser.parseXmltvTime(sample) }
+            total
+        }
+    }
+
+    /** 15,296 channel entries with punctuation-heavy names, as real providers send. */
+    private fun qualityNames(count: Int): Array<String> = Array(count) { index ->
+        when (index % 8) {
+            0 -> "Sports $index | 4K"
+            1 -> "News $index (FHD)"
+            2 -> "Cinema $index HD"
+            3 -> "Kids $index.sd"
+            4 -> "Docs $index/720p"
+            5 -> "Music $index"
+            6 -> "Local $index 1080"
+            else -> "HDR Channel-${index}-UHD"
+        }
+    }
+
+    @Test
+    fun `quality estimate 20k names`() {
+        val names = qualityNames(20_000)
+        bench("quality estimate 20k names") {
+            var total = 0
+            names.forEach { if (ChannelQuality.estimate(it) != null) total++ }
+            total
+        }
+    }
+
+    /** 15,296 percent-encoded Enigma2 service entries. */
+    private fun bouquet(channels: Int): ByteArray = buildString {
+        append("#NAME Favourites (TV)\n")
+        for (index in 1..channels) {
+            append("#SERVICE 1:0:0:0:0:0:0:0:0:0:http%3a//127.0.0.1:8080/live/u/p/caf%c3%a9-$index.ts:Channel $index\n")
+        }
+    }.toByteArray(Charsets.UTF_8)
+
+    @Test
+    fun `enigma2 parse 15k services`() {
+        val payload = bouquet(15_296)
+        bench("enigma2 15k services") {
+            var count = 0
+            Enigma2Parser.parse(ByteArrayInputStream(payload)) { count++ }
             count
         }
     }

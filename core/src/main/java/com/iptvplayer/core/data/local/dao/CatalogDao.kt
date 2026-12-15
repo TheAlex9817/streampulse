@@ -73,21 +73,25 @@ interface CatalogDao {
           AND (:query = '' OR s.name LIKE '%' || :query || '%')
         ORDER BY
           CASE WHEN :qualitySort = 0 THEN 0
-               WHEN st.streamId IS NOT NULL THEN 0
-               WHEN (st.streamId IS NOT NULL OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% 4K %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% UHD %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% FHD %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% HD %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% SD %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% 1080 %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% 720 %') THEN 1
-               ELSE 2 END ASC,
-          CASE WHEN :qualitySort = 0 THEN 0
-               ELSE CASE
-                 WHEN st.height >= 2160 THEN 4
-                 WHEN st.height >= 1080 THEN 3
-                 WHEN st.height >= 720 THEN 2
-                 WHEN st.height >= 480 THEN 1
-                 WHEN (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% 4K %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% UHD %' THEN 4
-                 WHEN (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% FHD %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% 1080 %' THEN 3
-                 WHEN (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% HD %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% 720 %' THEN 2
-                 WHEN (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% SD %' THEN 1
-                 ELSE 0 END
-               END DESC,
+               WHEN st.streamId IS NOT NULL THEN
+                 CASE
+                   WHEN st.height >= 2160 THEN -4
+                   WHEN st.height >= 1080 THEN -3
+                   WHEN st.height >= 720 THEN -2
+                   WHEN st.height >= 480 THEN -1
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]4K[ |()/.-]*' OR (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]UHD[ |()/.-]*' THEN -4
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]FHD[ |()/.-]*' OR (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]1080[ |()/.-]*' THEN -3
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]HD[ |()/.-]*' OR (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]720[ |()/.-]*' THEN -2
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]SD[ |()/.-]*' THEN -1
+                   ELSE 0 END
+               ELSE
+                 CASE
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]4K[ |()/.-]*' OR (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]UHD[ |()/.-]*' THEN 6
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]FHD[ |()/.-]*' OR (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]1080[ |()/.-]*' THEN 7
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]HD[ |()/.-]*' OR (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]720[ |()/.-]*' THEN 8
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]SD[ |()/.-]*' THEN 9
+                   ELSE 20 END
+               END ASC,
           CASE WHEN :qualitySort = 0 THEN 0 ELSE COALESCE(st.bitrateBps, 0) END DESC,
           s.manualNumber IS NULL, s.manualNumber ASC, s.sortIndex ASC
         """,
@@ -122,21 +126,25 @@ interface CatalogDao {
           )
         ORDER BY
           CASE WHEN :qualitySort = 0 THEN 0
-               WHEN st.streamId IS NOT NULL THEN 0
-               WHEN (st.streamId IS NOT NULL OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% 4K %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% UHD %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% FHD %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% HD %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% SD %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% 1080 %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% 720 %') THEN 1
-               ELSE 2 END ASC,
-          CASE WHEN :qualitySort = 0 THEN 0
-               ELSE CASE
-                 WHEN st.height >= 2160 THEN 4
-                 WHEN st.height >= 1080 THEN 3
-                 WHEN st.height >= 720 THEN 2
-                 WHEN st.height >= 480 THEN 1
-                 WHEN (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% 4K %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% UHD %' THEN 4
-                 WHEN (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% FHD %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% 1080 %' THEN 3
-                 WHEN (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% HD %' OR (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% 720 %' THEN 2
-                 WHEN (' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(s.name),'|',' '),'-',' '),'(',' '),')',' '),'.',' '),'/',' ') || ' ') LIKE '% SD %' THEN 1
-                 ELSE 0 END
-               END DESC,
+               WHEN st.streamId IS NOT NULL THEN
+                 CASE
+                   WHEN st.height >= 2160 THEN -4
+                   WHEN st.height >= 1080 THEN -3
+                   WHEN st.height >= 720 THEN -2
+                   WHEN st.height >= 480 THEN -1
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]4K[ |()/.-]*' OR (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]UHD[ |()/.-]*' THEN -4
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]FHD[ |()/.-]*' OR (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]1080[ |()/.-]*' THEN -3
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]HD[ |()/.-]*' OR (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]720[ |()/.-]*' THEN -2
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]SD[ |()/.-]*' THEN -1
+                   ELSE 0 END
+               ELSE
+                 CASE
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]4K[ |()/.-]*' OR (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]UHD[ |()/.-]*' THEN 6
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]FHD[ |()/.-]*' OR (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]1080[ |()/.-]*' THEN 7
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]HD[ |()/.-]*' OR (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]720[ |()/.-]*' THEN 8
+                   WHEN (' ' || UPPER(s.name) || ' ') GLOB '*[ |()/.-]SD[ |()/.-]*' THEN 9
+                   ELSE 20 END
+               END ASC,
           CASE WHEN :qualitySort = 0 THEN 0 ELSE COALESCE(st.bitrateBps, 0) END DESC,
           s.manualNumber IS NULL, s.manualNumber ASC, s.sortIndex ASC
         """,

@@ -58,21 +58,25 @@ internal class EpgStaging(private val db: AppDatabase) {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """.trimIndent(),
             )
-            programs.forEach { program ->
-                statement.clearBindings()
-                statement.bindLong(1, program.playlistId)
-                statement.bindString(2, program.xmltvChannelId)
-                statement.bindString(3, program.title)
-                statement.bindNullable(4, program.subtitle)
-                statement.bindNullable(5, program.description)
-                statement.bindLong(6, program.startUtc)
-                statement.bindLong(7, program.endUtc)
-                statement.bindNullable(8, program.category)
-                statement.bindNullable(9, program.rating)
-                statement.bindNullable(10, program.episodeNumber)
-                statement.bindNullable(11, program.iconUrl)
-                statement.bindLong(12, if (program.isNew) 1 else 0)
-                statement.executeInsert()
+            try {
+                programs.forEach { program ->
+                    statement.clearBindings()
+                    statement.bindLong(1, program.playlistId)
+                    statement.bindString(2, program.xmltvChannelId)
+                    statement.bindString(3, program.title)
+                    statement.bindNullable(4, program.subtitle)
+                    statement.bindNullable(5, program.description)
+                    statement.bindLong(6, program.startUtc)
+                    statement.bindLong(7, program.endUtc)
+                    statement.bindNullable(8, program.category)
+                    statement.bindNullable(9, program.rating)
+                    statement.bindNullable(10, program.episodeNumber)
+                    statement.bindNullable(11, program.iconUrl)
+                    statement.bindLong(12, if (program.isNew) 1 else 0)
+                    statement.executeInsert()
+                }
+            } finally {
+                statement.close()
             }
         }
     }

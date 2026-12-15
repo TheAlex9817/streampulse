@@ -740,11 +740,12 @@ private fun ChannelGrid(
                 items(count = items.itemCount, key = items.itemKey { it.id }) { index ->
                     val stream = items[index]
                     if (stream != null) {
+                        val program = stream.nowPlayingIn(nowPlaying)
                         ChannelRow(
                             stream = stream,
-                            program = stream.nowPlayingIn(nowPlaying),
+                            program = program,
                             onClick = { onChannelClick(stream) },
-                            onMapEpg = if (stream.nowPlayingIn(nowPlaying) == null) onMapEpg else null,
+                            onMapEpg = if (program == null) onMapEpg else null,
                             isFavourite = stream.favouriteKey in favouriteUids,
                             onToggleFavourite = { onToggleFavourite(stream) },
                             onManage = { onManage(stream) },

@@ -291,35 +291,8 @@ fun PlayerScreen(
     // per row: a 5 000-channel playlist would otherwise re-hit the resources on
     // every recomposition, and this screen recomposes on every D-pad press.
     val episodesMode = episode != null || episodeList.isNotEmpty()
-    val channelNumberFormat = stringResource(R.string.player_channel_number)
-    val seasonFormat = stringResource(R.string.series_episode_label)
-    val episodeNumberFormat = stringResource(R.string.series_episode_number)
-    val pickerEntries = remember(episodesMode, channels, episodeList, channelNumberFormat, seasonFormat, episodeNumberFormat) {
-        if (episodesMode) {
-            episodeList.map { item ->
-                PickerEntry(
-                    id = item.id,
-                    title = item.title,
-                    subtitle = if (item.season > 0) {
-                        seasonFormat.format(item.season, item.episodeNumber)
-                    } else {
-                        episodeNumberFormat.format(item.episodeNumber)
-                    },
-                    logoUrl = item.logoUrl,
-                )
-            }
-        } else {
-            channels.map { channel ->
-                PickerEntry(
-                    id = channel.id,
-                    title = channel.displayName,
-                    subtitle = null,
-                    logoUrl = channel.effectiveLogoUrl,
-                    number = channel.channelNumber,
-                )
-            }
-        }
-    }
+    val canZap = if (episodesMode) episodeList.size > 1 else channels.size > 1
+    val canPick = if (episodesMode) episodeList.isNotEmpty() else channels.isNotEmpty()
 
     // The overlay fades out on its own while playing, so the video is not
     // covered by controls the viewer did not ask for. Every key press restarts
@@ -633,8 +606,8 @@ fun PlayerScreen(
                 next = next,
                 playing = playing,
                 aspectRatio = aspectRatio,
-                canZap = pickerEntries.size > 1,
-                canPick = pickerEntries.isNotEmpty(),
+                canZap = canZap,
+                canPick = canPick,
                 isRecording = isRecording,
                 onRecord = viewModel::toggleRecording,
                 audioTracks = playback.audioTracks,
@@ -733,6 +706,44 @@ fun PlayerScreen(
         }
 
         if (channelListOpen && !inPip) {
+            // Build the picker rows only while the overlay is open: mapping a
+            // 20k-channel list on every switch/recomposition is wasted work.
+            val channelNumberFormat = stringResource(R.string.player_channel_number)
+            val seasonFormat = stringResource(R.string.series_episode_label)
+            val episodeNumberFormat = stringResource(R.string.series_episode_number)
+            val pickerEntries = remember(
+                episodesMode,
+                channels,
+                episodeList,
+                channelNumberFormat,
+                seasonFormat,
+                episodeNumberFormat,
+            ) {
+                if (episodesMode) {
+                    episodeList.map { item ->
+                        PickerEntry(
+                            id = item.id,
+                            title = item.title,
+                            subtitle = if (item.season > 0) {
+                                seasonFormat.format(item.season, item.episodeNumber)
+                            } else {
+                                episodeNumberFormat.format(item.episodeNumber)
+                            },
+                            logoUrl = item.logoUrl,
+                        )
+                    }
+                } else {
+                    channels.map { channel ->
+                        PickerEntry(
+                            id = channel.id,
+                            title = channel.displayName,
+                            subtitle = null,
+                            logoUrl = channel.effectiveLogoUrl,
+                            number = channel.channelNumber,
+                        )
+                    }
+                }
+            }
             ChannelOverlay(
                 entries = pickerEntries,
                 currentId = episode?.id ?: stream?.id,

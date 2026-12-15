@@ -7,7 +7,9 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.time.LocalDateTime
 import java.time.Instant
+import java.time.ZoneOffset
 import java.util.zip.GZIPOutputStream
 
 class XmltvParserTest {
@@ -85,6 +87,69 @@ class XmltvParserTest {
         assertEquals(0L, XmltvParser.parseXmltvTime("20261317183000 +0000"))
         // Out-of-range offset must not throw; it is unparseable.
         assertEquals(0L, XmltvParser.parseXmltvTime("20261017183000 +9999"))
+    }
+
+    @Test
+    fun `fast timestamp parser matches the java time reference`() {
+        fun reference(value: String): Long {
+            val s = value.trimStart()
+            var end = 0
+            while (end < s.length && s[end].isDigit()) end++
+            val digits = s.substring(0, end)
+            if (digits.length < 12) return 0L
+            val year = digits.substring(0, 4).toInt()
+            val month = digits.substring(4, 6).toInt()
+            val day = digits.substring(6, 8).toInt()
+            val hour = digits.substring(8, 10).toInt()
+            val minute = digits.substring(10, 12).toInt()
+            val second = if (digits.length >= 14) digits.substring(12, 14).toInt() else 0
+            var z = end
+            while (z < s.length && s[z].isWhitespace()) z++
+            return try {
+                val offset = if (z >= s.length || s[z].equals('Z', ignoreCase = true)) {
+                    ZoneOffset.UTC
+                } else {
+                    val sign = if (s[z] == '-') -1 else 1
+                    var hours = 0
+                    var minutes = 0
+                    var seen = 0
+                    var q = z + 1
+                    while (q < s.length && s[q].isDigit() && seen < 4) {
+                        if (seen < 2) hours = hours * 10 + (s[q] - '0') else minutes = minutes * 10 + (s[q] - '0')
+                        seen++
+                        q++
+                    }
+                    ZoneOffset.ofHoursMinutes(sign * hours, sign * minutes)
+                }
+                LocalDateTime.of(year, month, day, hour, minute, second).toInstant(offset).toEpochMilli()
+            } catch (_: Exception) {
+                0L
+            }
+        }
+
+        val years = listOf(0, 1, 4, 100, 400, 1900, 2000, 2024, 2026, 9999)
+        val zones = listOf("", "Z", " +0000", " +0200", "-0530", " +1800", " -1800", " +1900", " +0060", " garbage")
+        for (year in years) {
+            for (month in intArrayOf(1, 2, 4, 12, 13)) {
+                for (day in intArrayOf(1, 28, 29, 30, 31, 32)) {
+                    val base = "%04d%02d%02d123456".format(year, month, day)
+                    for (zone in zones) {
+                        val input = base + zone
+                        val expected = reference(input)
+                        assertEquals("input=$input", expected, XmltvParser.parseXmltvTime(input))
+                    }
+                }
+            }
+        }
+        // Short (no seconds), leading spaces, extra digits and a fractional part.
+        listOf(
+            " 202610171830 +0000",
+            "20261017183000 +02",
+            "20261017183000123 +0200",
+            "00000101000000 +0000",
+        ).forEach { input ->
+            assertEquals("input=$input", reference(input), XmltvParser.parseXmltvTime(input))
+        }
     }
 
     // --------------------------------------------------------------- parsing

@@ -100,10 +100,13 @@ fun HeroBanner(
             // tile across 45 % of the banner reads as a rendering bug, not as
             // artwork.
             if (!safeUrl.isNullOrBlank() && !artFailed) {
-                AsyncImage(
-                    model = coil3.request.ImageRequest.Builder(context)
+                val artworkRequest = remember(context, safeUrl) {
+                    coil3.request.ImageRequest.Builder(context)
                         .data(safeUrl)
-                        .build(),
+                        .build()
+                }
+                AsyncImage(
+                    model = artworkRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     onError = { _ -> artFailed = true },

@@ -227,6 +227,8 @@ class PlayerViewModel @Inject constructor(
     private var positionJob: Job? = null
     private var epgJob: Job? = null
     private var channelListJob: Job? = null
+    @Volatile private var cachedChannelKey: Pair<Long, StreamKind>? = null
+    @Volatile private var cachedChannels: List<Stream> = emptyList()
     private var statsJob: Job? = null
     private var seriesMetaJob: Job? = null
     private var hintStreamId: Long? = null
@@ -501,10 +503,10 @@ class PlayerViewModel @Inject constructor(
         }
         channelListJob?.cancel()
         channelListJob = viewModelScope.launch {
-            val channels = catalog.channelsOf(slot.stream.playlistId, slot.stream.kind)
+            val channels = playlistChannels(slot.stream.playlistId, slot.stream.kind)
             val categoryId = _selectedCategoryId.value
-            _channelList.value = channels.filter {
-                categoryId == null || it.categoryId == categoryId
+            _channelList.value = if (categoryId == null) channels else channels.filter {
+                it.categoryId == categoryId
             }
         }
 
@@ -577,9 +579,23 @@ class PlayerViewModel @Inject constructor(
     suspend fun findByNumber(number: Int): Stream? =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val playlistId = _stream.value?.playlistId ?: return@withContext null
-            catalog.channelsOf(playlistId, StreamKind.LIVE)
+            playlistChannels(playlistId, StreamKind.LIVE)
                 .firstOrNull { (it.manualNumber ?: it.channelNumber) == number }
         }
+
+    /**
+     * The playlist's channels, loaded once per playlist/kind for the lifetime
+     * of the player screen. Every zap used to read all 20k rows again just to
+     * rebuild the same list for the picker and next/previous zapping.
+     */
+    private suspend fun playlistChannels(playlistId: Long, kind: StreamKind): List<Stream> {
+        val key = playlistId to kind
+        if (cachedChannelKey == key) return cachedChannels
+        val loaded = catalog.channelsOf(playlistId, kind)
+        cachedChannelKey = key
+        cachedChannels = loaded
+        return loaded
+    }
 
     /** Switches to one concrete audio track and remembers its language. */
     fun selectAudioTrack(choice: com.iptvplayer.core.player.TrackChoice) {
@@ -811,12 +827,12 @@ class PlayerViewModel @Inject constructor(
         // overwrite the list of the channel being watched.
         channelListJob?.cancel()
         channelListJob = viewModelScope.launch {
-            val channels = catalog.channelsOf(target.playlistId, target.kind)
+            val channels = playlistChannels(target.playlistId, target.kind)
             // Zapping follows the category the viewer is actually browsing:
             // the whole playlist when none is selected.
             val categoryId = _selectedCategoryId.value
-            _channelList.value = channels.filter {
-                categoryId == null || it.categoryId == categoryId
+            _channelList.value = if (categoryId == null) channels else channels.filter {
+                it.categoryId == categoryId
             }
         }
 
