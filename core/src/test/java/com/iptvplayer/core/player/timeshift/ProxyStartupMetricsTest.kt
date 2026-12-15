@@ -50,7 +50,12 @@ class ProxyStartupMetricsTest {
                 .throttleBody(sliceBytes.toLong(), sliceMs, java.util.concurrent.TimeUnit.MILLISECONDS),
         )
         val dir = Files.createTempDirectory("proxy-metrics").toFile()
-        val proxy = TimeshiftProxy(OkHttpClient(), com.iptvplayer.core.data.prefs.TimeshiftStorage.Ram, 64L * 1024 * 1024, dir)
+        val proxy = TimeshiftSession(
+            OkHttpClient(),
+            com.iptvplayer.core.data.prefs.TimeshiftStorage.Ram,
+            64L * 1024 * 1024,
+            dir,
+        )
         val started = System.currentTimeMillis()
         val url = proxy.start(server.url("/live.ts").toString()) {}
 
@@ -65,7 +70,7 @@ class ProxyStartupMetricsTest {
                 "after_9s_segments=$segments target=${target}s rate_kbps=${bytesPerSecond * 8 / 1000}",
         )
 
-        proxy.stop()
+        proxy.close()
         server.shutdown()
         dir.deleteRecursively()
     }
@@ -79,7 +84,12 @@ class ProxyStartupMetricsTest {
         server.enqueue(MockResponse().setBody(body).throttleBody(13_107, 100, java.util.concurrent.TimeUnit.MILLISECONDS))
 
         val dir = Files.createTempDirectory("proxy-metrics").toFile()
-        val proxy = TimeshiftProxy(OkHttpClient(), com.iptvplayer.core.data.prefs.TimeshiftStorage.Ram, 64L * 1024 * 1024, dir)
+        val proxy = TimeshiftSession(
+            OkHttpClient(),
+            com.iptvplayer.core.data.prefs.TimeshiftStorage.Ram,
+            64L * 1024 * 1024,
+            dir,
+        )
         val started = System.currentTimeMillis()
         val url = proxy.start(server.url("/live.ts").toString()) {}
         val origin = url.substringBeforeLast('/')
@@ -101,7 +111,7 @@ class ProxyStartupMetricsTest {
                 "after_10s_segments=$segments target=${target}s",
         )
 
-        proxy.stop()
+        proxy.close()
         server.shutdown()
         dir.deleteRecursively()
     }

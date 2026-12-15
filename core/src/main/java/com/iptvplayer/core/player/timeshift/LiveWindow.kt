@@ -29,32 +29,61 @@ enum class LiveWindow {
  */
 class LiveWindowMachine {
 
+    private val lock = Any()
+    private var current: LiveWindow = LiveWindow.Connecting
+
     @Volatile
     var state: LiveWindow = LiveWindow.Connecting
         private set
+
+    /**
+     * Called after every real transition, outside the state lock. The player
+     * listens here to learn that the proxy failed before its first segment and
+     * that it has to fall back to the direct upstream.
+     */
+    @Volatile
+    var listener: ((LiveWindow) -> Unit)? = null
 
     /** True once the window can no longer grow. */
     val isClosed: Boolean
         get() = state == LiveWindow.Ended || state == LiveWindow.Failed
 
     /** A new session starts connecting; only an explicit restart resets Stopped. */
-    fun onStarted() {
-        state = LiveWindow.Connecting
-    }
+    fun onStarted() = transition(LiveWindow.Connecting, force = true)
 
     fun onSegmentPublished() {
-        if (state == LiveWindow.Connecting) state = LiveWindow.Live
+        transition(LiveWindow.Live, onlyFrom = setOf(LiveWindow.Connecting))
     }
 
     fun onUpstreamClosed() {
-        if (state == LiveWindow.Connecting || state == LiveWindow.Live) state = LiveWindow.Ended
+        transition(LiveWindow.Ended, onlyFrom = setOf(LiveWindow.Connecting, LiveWindow.Live))
     }
 
     fun onUpstreamFailed() {
-        if (state == LiveWindow.Connecting || state == LiveWindow.Live) state = LiveWindow.Failed
+        transition(LiveWindow.Failed, onlyFrom = setOf(LiveWindow.Connecting, LiveWindow.Live))
     }
 
-    fun onStopped() {
-        state = LiveWindow.Stopped
+    fun onStopped() = transition(LiveWindow.Stopped, force = true)
+
+    private fun transition(
+        next: LiveWindow,
+        onlyFrom: Set<LiveWindow> = emptySet(),
+        force: Boolean = false,
+    ) {
+        var changed = false
+        synchronized(lock) {
+            val previous = current
+            val allowed = when {
+                force -> true
+                previous in onlyFrom -> true
+                else -> false
+            }
+            if (allowed && previous != next) {
+                current = next
+                state = next
+                changed = true
+            }
+        }
+        if (changed) listener?.invoke(next)
     }
 }

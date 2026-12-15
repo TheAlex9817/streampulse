@@ -24,6 +24,8 @@ class TimeshiftServer(
     private val firstSegmentWaitMs: Long = 6_000L,
     /** Shared with the proxy: it writes the state, the server reads it. */
     val window: LiveWindowMachine = LiveWindowMachine(),
+    /** Only names the loopback threads; every session owns its own server. */
+    private val sessionId: String = "session",
 ) {
     private var socket: ServerSocket? = null
     private var port = 0
@@ -40,10 +42,10 @@ class TimeshiftServer(
         val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         socket = server
         port = server.localPort
-        thread(isDaemon = true, name = "timeshift-proxy") {
+        thread(isDaemon = true, name = "timeshift-proxy-$sessionId") {
             while (!server.isClosed) {
                 val client = runCatching { server.accept() }.getOrNull() ?: break
-                thread(isDaemon = true) { serve(client) }
+                thread(isDaemon = true, name = "timeshift-request-$sessionId") { serve(client) }
             }
         }
     }
@@ -91,7 +93,9 @@ class TimeshiftServer(
         }
         if (ring.size == 0) {
             // Nothing to serve: hand the player the real stream rather than a
-            // broken window. One connection either way.
+            // broken window. One connection either way. The player also listens
+            // to window state and falls back to the direct upstream itself, so
+            // this redirect is a safety net for requests already in flight.
             if (window.state == LiveWindow.Failed) {
                 out.write(
                     ("HTTP/1.1 302 Found\r\nLocation: $upstreamUrl\r\n" +

@@ -1,6 +1,7 @@
 package com.iptvplayer.core.player
 
 import androidx.media3.common.MimeTypes
+import com.iptvplayer.core.player.timeshift.TimeshiftSource
 
 /** One thing to try: a URL plus the container hint, when there is one. */
 data class PlaybackAttempt(val url: String, val mimeHint: String?)
@@ -35,17 +36,27 @@ object PlaybackLadder {
 /**
  * What the player should open for one ladder attempt.
  *
- * When the loopback proxy serves the channel, the URL is its HLS playlist and
- * the MIME type has to say so. The ladder's hint describes the upstream URL;
- * handing it over makes Media3 parse the playlist as MPEG-TS, which fails the
- * first attempt of every channel and leaves the reconnect policy to clean up.
+ * A timeshift session is a source factory: while it can serve its window the
+ * player opens its loopback HLS playlist; if the proxy failed before its first
+ * segment (or was bypassed after such a failure), the player opens the real
+ * upstream attempt with its own hint so the ladder can then try the real
+ * alternative URLs. When no proxy is involved the attempt keeps its own hint.
  */
 fun playbackSource(
-    proxyUri: String?,
+    source: TimeshiftSource?,
     attempt: PlaybackAttempt?,
     fallbackUrl: String,
-): PlaybackAttempt = if (proxyUri != null) {
-    PlaybackAttempt(proxyUri, MimeTypes.APPLICATION_M3U8)
-} else {
-    attempt ?: PlaybackAttempt(fallbackUrl, null)
+    bypassProxy: Boolean = false,
+): PlaybackAttempt {
+    val upstream = attempt ?: PlaybackAttempt(fallbackUrl, null)
+    if (source == null || bypassProxy || !source.servesProxy) return upstream
+    return PlaybackAttempt(source.playlistUrl, MimeTypes.APPLICATION_M3U8)
 }
+
+/**
+ * The media item Cast receives. Cast always gets the original upstream
+ * attempt, never `127.0.0.1`: the television cannot reach this device's
+ * loopback server.
+ */
+fun castSource(attempt: PlaybackAttempt?, fallbackUrl: String): PlaybackAttempt =
+    attempt ?: PlaybackAttempt(fallbackUrl, null)

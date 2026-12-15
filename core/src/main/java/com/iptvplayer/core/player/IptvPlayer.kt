@@ -33,6 +33,8 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.AppSettings
+import com.iptvplayer.core.player.timeshift.LiveWindow
+import com.iptvplayer.core.player.timeshift.TimeshiftSession
 import com.iptvplayer.core.data.remote.isUntrustedCertificate
 import com.iptvplayer.core.data.remote.sslFailureMessage
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -101,7 +103,7 @@ class IptvPlayer(
                         it.copy(
                             status = if (activePlayer.isPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused,
                             isLive = activePlayer.isCurrentMediaItemLive,
-                            seekable = activePlayer.isCurrentMediaItemSeekable,
+                            seekable = if (directLiveFallback) false else activePlayer.isCurrentMediaItemSeekable,
                         )
                     }
                 }
@@ -192,6 +194,16 @@ class IptvPlayer(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            // The proxy refused or died before its first segment: leave the
+            // loopback URL and let the ladder try the direct upstream and its
+            // real alternatives.
+            val failedProxy = timeshift
+            if (failedProxy != null && failedProxy.state == LiveWindow.Failed &&
+                failedProxy.segmentCount == 0
+            ) {
+                onTimeshiftFailed(failedProxy)
+                return
+            }
             // A transient network failure gets its backoff retries before the
             // source is written off: skipping to another line on the first
             // timeout would abandon a provider that was about to recover.
@@ -249,16 +261,27 @@ class IptvPlayer(
     init {
         castPlayer?.setSessionAvailabilityListener(object : SessionAvailabilityListener {
             override fun onCastSessionAvailable() {
-                val item = exoPlayer.currentMediaItem
+                val playable = current
+                val position = exoPlayer.currentPosition
+                val playing = exoPlayer.playWhenReady
+                // Cast never receives the loopback URL: the television cannot
+                // reach this device's 127.0.0.1 proxy. It gets the real upstream.
+                val item = playable?.let {
+                    buildMediaItem(castSource(attempts.getOrNull(attemptIndex), it.url), it.kind)
+                } ?: exoPlayer.currentMediaItem
                 if (item != null) {
                     castPlayer.setMediaItem(item)
-                    castPlayer.seekTo(exoPlayer.currentPosition)
-                    castPlayer.playWhenReady = exoPlayer.playWhenReady
+                    castPlayer.seekTo(position)
+                    castPlayer.playWhenReady = playing
                     castPlayer.prepare()
                 }
                 // The television now decodes: leaving the local player running
-                // played everything twice.
+                // played everything twice. Closing the local proxy also frees
+                // the provider connection for the Cast receiver.
                 exoPlayer.pause()
+                timeshift?.close()
+                timeshift = null
+                _state.update { it.copy(timeshiftEdgeMs = 0) }
                 // The state must follow the player that is actually decoding.
                 exoPlayer.removeListener(playerListener)
                 castPlayer.addListener(playerListener)
@@ -271,9 +294,23 @@ class IptvPlayer(
                 exoPlayer.addListener(playerListener)
                 _isCasting.value = false
                 _state.update { it.copy(isCasting = false) }
-                exoPlayer.seekTo(castPlayer.currentPosition)
-                exoPlayer.playWhenReady = castPlayer.playWhenReady
-                exoPlayer.prepare()
+                val position = castPlayer.currentPosition
+                val playing = castPlayer.playWhenReady
+                val playable = current
+                if (playable != null) {
+                    // Rebuild the local source (and its proxy window, if this is
+                    // a live channel) at the position the television reached.
+                    if (!directLiveFallback) {
+                        startTimeshift(playable.url, playable.kind)
+                    }
+                    startPositionMs = position
+                    prepare(attempts.getOrNull(attemptIndex))
+                    exoPlayer.playWhenReady = playing
+                } else {
+                    exoPlayer.seekTo(position)
+                    exoPlayer.playWhenReady = playing
+                    exoPlayer.prepare()
+                }
             }
         })
         if (settings.videoSharpening) setVideoSharpening(true)
@@ -531,9 +568,7 @@ class IptvPlayer(
         softwareOnly = useSoftwareOnly
         mainHandler.removeCallbacks(reconnect)
         networkRetries = 0
-        // A new stream gets a new ring. The old one is dropped: its segments
-        // belong to the channel that is gone.
-        timeshiftUri = startTimeshift(url, kind)
+        directLiveFallback = false
         current = Playable(url, kind)
         attempts = PlaybackLadder.build(
             primaryUrl = url,
@@ -542,6 +577,9 @@ class IptvPlayer(
         )
         attemptIndex = 0
         this.startPositionMs = startPositionMs.coerceAtLeast(0L)
+        // A new stream gets a new timeshift session with its own directory. The
+        // old one is closed: its segments belong to the channel that is gone.
+        startTimeshift(url, kind)
         prepare(attempts.first())
     }
 
@@ -553,27 +591,57 @@ class IptvPlayer(
      * with a single connection work: the player reads this device, never the
      * provider.
      */
-    private fun startTimeshift(url: String, kind: StreamKind): String? {
-        timeshift?.stop()
+    private fun startTimeshift(url: String, kind: StreamKind): TimeshiftSession? {
+        timeshift?.close()
         timeshift = null
         _state.update { it.copy(timeshiftEdgeMs = 0) }
         if (kind != StreamKind.LIVE || !settings.timeshiftEnabled) return null
-        val proxy = com.iptvplayer.core.player.timeshift.TimeshiftProxy(
+        val session = TimeshiftSession(
             client = httpClient,
             storage = settings.timeshiftStorage,
             budgetBytes = settings.timeshiftMb.toLong() * 1024L * 1024L,
-            directory = java.io.File(context.cacheDir, "timeshift"),
+            cacheDir = context.cacheDir,
         )
-        timeshift = proxy
-        return runCatching {
-            proxy.start(url) { seconds ->
-                mainHandler.post {
-                    if (timeshift === proxy) {
-                        _state.update { it.copy(timeshiftEdgeMs = (seconds * 1000).toLong()) }
+        timeshift = session
+        val started = runCatching {
+            session.start(
+                url = url,
+                onEdge = { seconds ->
+                    mainHandler.post {
+                        if (timeshift === session) {
+                            _state.update { it.copy(timeshiftEdgeMs = (seconds * 1000).toLong()) }
+                        }
                     }
-                }
-            }
-        }.getOrNull()
+                },
+                onState = { state ->
+                    mainHandler.post {
+                        if (state == LiveWindow.Failed) onTimeshiftFailed(session)
+                    }
+                },
+            )
+        }
+        if (started.isFailure) {
+            if (timeshift === session) timeshift = null
+            session.close()
+            return null
+        }
+        return session
+    }
+
+    /**
+     * The proxy could not open the upstream before publishing a first segment.
+     * Drop it and play the real upstream directly (non-seekable), leaving the
+     * ladder free to try the user's alternative sources.
+     */
+    private fun onTimeshiftFailed(session: TimeshiftSession) {
+        if (released || timeshift !== session) return
+        if (session.segmentCount > 0) return
+        if (current?.kind != StreamKind.LIVE) return
+        timeshift = null
+        session.close()
+        directLiveFallback = true
+        _state.update { it.copy(timeshiftEdgeMs = 0, seekable = false) }
+        prepare(attempts.getOrNull(attemptIndex))
     }
 
     /**
@@ -585,16 +653,17 @@ class IptvPlayer(
      */
     private fun reconnectLive() {
         val playable = current ?: return
-        if (playable.kind != StreamKind.LIVE || timeshift == null) {
+        if (playable.kind != StreamKind.LIVE || timeshift == null || directLiveFallback) {
             retry()
             return
         }
-        timeshiftUri = startTimeshift(playable.url, playable.kind)
+        startTimeshift(playable.url, playable.kind)
         prepare(attempts.getOrNull(attemptIndex))
     }
 
-    private var timeshift: com.iptvplayer.core.player.timeshift.TimeshiftProxy? = null
-    private var timeshiftUri: String? = null
+    private var timeshift: TimeshiftSession? = null
+    /** True when the proxy failed before its first segment and live plays direct. */
+    private var directLiveFallback = false
 
     /** Back to the live edge after pausing or rewinding the buffer. */
     fun seekToLiveEdge() {
@@ -762,9 +831,9 @@ class IptvPlayer(
     override fun release() {
         if (released) return
         released = true
-        timeshift?.stop()
+        timeshift?.close()
         timeshift = null
-        timeshiftUri = null
+        directLiveFallback = false
         mainHandler.removeCallbacks(reconnect)
         mainHandler.removeCallbacks(stallWatchdog)
         exoPlayer.removeListener(playerListener)
@@ -793,24 +862,16 @@ class IptvPlayer(
                 decoderName = null,
             )
         }
-        // The proxy is an HLS playlist, never the upstream container: the
-        // ladder's hint belongs to the URL it was built for.
-        val opening = playbackSource(timeshiftUri, attempt, source.url)
-        val item = MediaItem.Builder()
-            .setUri(opening.url)
-            .apply { opening.mimeHint?.let { setMimeType(it) } }
-            .apply {
-                if (source.kind == StreamKind.LIVE && settings.liveTargetOffsetMs > 0) {
-                    // Smaller offset: closer to live, more rebuffer risk;
-                    // larger: more stable. 0 keeps the player's default.
-                    setLiveConfiguration(
-                        MediaItem.LiveConfiguration.Builder()
-                            .setTargetOffsetMs(settings.liveTargetOffsetMs.toLong())
-                            .build(),
-                    )
-                }
-            }
-            .build()
+        // The timeshift session is a source factory: loopback HLS while it can
+        // serve a window, the real upstream attempt if it failed before the
+        // first segment, and the attempt's own hint otherwise.
+        val opening = playbackSource(
+            source = timeshift?.source(),
+            attempt = attempt,
+            fallbackUrl = source.url,
+            bypassProxy = directLiveFallback,
+        )
+        val item = buildMediaItem(opening, source.kind)
         // A retry of a failed source starts from the beginning; only the first
         // prepare of a newly selected movie/episode consumes the resume point.
         val player = activePlayer
@@ -825,6 +886,23 @@ class IptvPlayer(
         mainHandler.removeCallbacks(stallWatchdog)
         mainHandler.postDelayed(stallWatchdog, WATCHDOG_INTERVAL_MS)
     }
+
+    private fun buildMediaItem(attempt: PlaybackAttempt, kind: StreamKind): MediaItem =
+        MediaItem.Builder()
+            .setUri(attempt.url)
+            .apply { attempt.mimeHint?.let { setMimeType(it) } }
+            .apply {
+                if (kind == StreamKind.LIVE && settings.liveTargetOffsetMs > 0) {
+                    // Smaller offset: closer to live, more rebuffer risk;
+                    // larger: more stable. 0 keeps the player's default.
+                    setLiveConfiguration(
+                        MediaItem.LiveConfiguration.Builder()
+                            .setTargetOffsetMs(settings.liveTargetOffsetMs.toLong())
+                            .build(),
+                    )
+                }
+            }
+            .build()
 
     /**
      * First guess comes from the URL extension; the rest are the other ways the

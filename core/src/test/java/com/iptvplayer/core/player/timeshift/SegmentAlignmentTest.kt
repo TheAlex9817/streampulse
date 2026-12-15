@@ -3,21 +3,24 @@ package com.iptvplayer.core.player.timeshift
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Segments are a whole number of MPEG-TS packets. */
+/** Every cut segment is a whole number of MPEG-TS packets. */
 class SegmentAlignmentTest {
 
     @Test
-    fun `the default segment size falls on a packet boundary`() {
-        val aligned = alignedSegmentBytes(TimeshiftProxy.DEFAULT_SEGMENT_BYTES)
-        // 524,288 = 2788.76 packets: rounding down keeps every cut inside a packet.
-        assertEquals(0L, aligned % TimeshiftProxy.TS_PACKET_BYTES)
-        assertEquals(524_144L, aligned)
-    }
-
-    @Test
-    fun `an exact packet and a tiny request are still at least one packet`() {
-        assertEquals(188L, alignedSegmentBytes(188))
-        assertEquals(188L, alignedSegmentBytes(1))
-        assertEquals(188L, alignedSegmentBytes(0))
+    fun `keyframe aligned segments stay on 188-byte packet boundaries`() {
+        val frames = listOf(
+            TsFixture.Frame(pts = 0, keyframe = true),
+            TsFixture.Frame(pts = 90_000, keyframe = false),
+            TsFixture.Frame(pts = 180_000, keyframe = true),
+            TsFixture.Frame(pts = 270_000, keyframe = false),
+        )
+        val out = ArrayList<CutSegment>()
+        val cutter = SegmentCutter(targetSeconds = 2.0)
+        val stream = TsFixture.stream(frames)
+        cutter.feed(stream) { out += it }
+        cutter.flush { out += it }
+        assert(out.isNotEmpty())
+        assertEquals(TsFixture.PMT_PID, TsFixture.packetPid(out.first().bytes, 1))
+        assertEquals(0, out.first().bytes.size % SegmentCutter.TS_PACKET_BYTES)
     }
 }

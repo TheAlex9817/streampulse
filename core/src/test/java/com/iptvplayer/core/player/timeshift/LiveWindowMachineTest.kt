@@ -46,6 +46,21 @@ class LiveWindowMachineTest {
     }
 
     @Test
+    fun `transitions notify the player once and stop is final`() {
+        val machine = LiveWindowMachine()
+        val seen = ArrayList<LiveWindow>()
+        machine.listener = { seen += it }
+        machine.onStarted()
+        machine.onSegmentPublished()
+        machine.onSegmentPublished()
+        machine.onUpstreamFailed()
+        machine.onUpstreamFailed()
+        machine.onStopped()
+        machine.onSegmentPublished()
+        assertEquals(listOf(LiveWindow.Live, LiveWindow.Failed, LiveWindow.Stopped), seen)
+    }
+
+    @Test
     fun `a stopped session cannot be revived by a late callback`() {
         val machine = LiveWindowMachine()
         machine.onSegmentPublished()

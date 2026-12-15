@@ -183,14 +183,14 @@ class CoreBenchmarks {
         val cut = 512 * 1024
 
         bench("cut 32MB one copy") {
-            val cutter = SegmentCutter(cut)
+            val cutter = SegmentCutter(fallbackBytes = cut)
             var checksum = 0
             var written = 0
             while (written < total) {
-                cutter.feed(chunk) { checksum += it[0].toInt() }
+                cutter.feed(chunk) { checksum += it.bytes[0].toInt() }
                 written += chunk.size
             }
-            cutter.flush { checksum += it[0].toInt() }
+            cutter.flush { checksum += it.bytes[0].toInt() }
             checksum
         }
 

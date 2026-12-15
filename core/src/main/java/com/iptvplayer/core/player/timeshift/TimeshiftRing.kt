@@ -27,6 +27,7 @@ class TimeshiftRing(
     // playlist render throws ConcurrentModificationException while a segment
     // is being appended, which kills the process.
     private val segments = ArrayDeque<TimeshiftSegment>()
+    private var bytesInRing = 0L
 
     // The longest chunk this ring ever published. The HLS target duration must
     // not shrink while a client holds the playlist: it saw a 5 and would reject
@@ -35,18 +36,22 @@ class TimeshiftRing(
 
     val size: Int get() = synchronized(segments) { segments.size }
 
-    val totalBytes: Long get() = synchronized(segments) { segments.sumOf { it.bytes } }
+    val totalBytes: Long get() = synchronized(segments) { bytesInRing }
 
     /** True once there is enough for a player to open the playlist. */
     val ready: Boolean get() = synchronized(segments) { segments.size >= MIN_SEGMENTS }
 
-    fun add(segment: TimeshiftSegment) {
-        synchronized(segments) {
-            if (segments.any { it.sequence == segment.sequence }) return
-            if (segment.seconds > longest) longest = segment.seconds
-            segments.addLast(segment)
-            evictLocked()
-        }
+    /**
+     * Appends [segment] and performs the one eviction pass for this publish.
+     * Returns the segments that fell out so the session can retire their files
+     * in the same pass, instead of launching a cleanup coroutine per segment.
+     */
+    fun add(segment: TimeshiftSegment): List<TimeshiftSegment> = synchronized(segments) {
+        if (segments.any { it.sequence == segment.sequence }) return emptyList()
+        if (segment.seconds > longest) longest = segment.seconds
+        segments.addLast(segment)
+        bytesInRing += segment.bytes
+        evictLocked()
     }
 
     /**
@@ -56,14 +61,17 @@ class TimeshiftRing(
      * nothing to seek within, and dropping everything on a big stream would
      * make the window flicker to nothing.
      */
-    fun evict() {
-        synchronized(segments) { evictLocked() }
-    }
+    fun evict(): List<TimeshiftSegment> = synchronized(segments) { evictLocked() }
 
-    private fun evictLocked() {
-        while (segments.sumOf { it.bytes } > budgetBytes && segments.size > 2) {
-            segments.removeFirst()
+    private fun evictLocked(): List<TimeshiftSegment> {
+        var evicted: MutableList<TimeshiftSegment>? = null
+        while (bytesInRing > budgetBytes && segments.size > 2) {
+            val dropped = segments.removeFirst()
+            bytesInRing -= dropped.bytes
+            if (evicted == null) evicted = ArrayList()
+            evicted.add(dropped)
         }
+        return evicted ?: emptyList()
     }
 
     fun oldest(): TimeshiftSegment? = synchronized(segments) { segments.firstOrNull() }

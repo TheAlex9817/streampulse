@@ -98,8 +98,12 @@ class IptvApplication : Application(), Configuration.Provider, SingletonImageLoa
         ReminderWorker.createChannel(this)
 
         // Public channel logos are an offline asset: parse it off the main
-        // thread so the first screen is not delayed by it.
+        // thread so the first screen is not delayed by it. A killed process can
+        // leave timeshift session directories behind; reap those here too.
         appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            bestEffort {
+                com.iptvplayer.core.player.timeshift.TimeshiftSession.reapOrphans(cacheDir)
+            }
             com.iptvplayer.core.data.logo.PublicLogoIndex.ensureLoaded(this@IptvApplication)
         }
     }

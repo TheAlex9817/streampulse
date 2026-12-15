@@ -1,9 +1,11 @@
 package com.iptvplayer.core.player.timeshift
 
 /**
- * The segment names this session has stored.
+ * The segment names one session's store has written.
  *
- * Written on every published segment by the copy thread, and read or cleared by
+ * The store itself is keyed by the session id, so this ledger only ever tracks
+ * names inside that session's own directory. Written on every published segment
+ * by the copy thread, and read or cleared by
  * the caller thread when a session starts or stops. A plain `HashSet` here is
  * the same race the ring had: iterating it while the copy thread adds a name
  * throws `ConcurrentModificationException` and kills the process.
