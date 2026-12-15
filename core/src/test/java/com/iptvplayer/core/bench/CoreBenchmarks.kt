@@ -23,21 +23,8 @@ import org.junit.Test
  */
 class CoreBenchmarks {
 
-    // Kept so the JIT cannot throw the work away: an unused result is exactly
-    // what Kotlin 2.5 warns about, and here it would also make the numbers lie.
-    private var sink: Any? = null
-
-    private fun bench(name: String, runs: Int = 5, warmup: Int = 1, block: () -> Any?) {
-        repeat(warmup) { sink = block() }
-        val millis = (1..runs).map {
-            val start = System.nanoTime()
-            sink = block()
-            (System.nanoTime() - start) / 1_000_000.0
-        }.sorted()
-        println(
-            "BENCH %-34s median=%8.2f ms  min=%8.2f  max=%8.2f"
-                .format(name, millis[millis.size / 2], millis.first(), millis.last()),
-        )
+    private fun bench(name: String, runs: Int = Bench.RUNS, warmup: Int = Bench.WARMUP, block: () -> Any?) {
+        Bench.measure(name, runs = runs, warmup = warmup, block = block)
     }
 
     /** 15,296 channels: the size the real panel serves. */
