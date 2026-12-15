@@ -425,7 +425,8 @@ class PlaylistImporter @Inject constructor(
         val url = XtreamUrls.liveStreamUrl(endpoint, id, extension)
         // A panel that flags an archive but reports zero days cannot say how far
         // back it goes: offering one day invents an archive the viewer cannot use.
-        val hasArchive = supportsArchive && archiveDays > 0
+        val availableArchiveDays = catchupDaysOf(supportsArchive, archiveDays)
+        val hasArchive = availableArchiveDays > 0
         return StreamDraft(
             uid = "live:$id",
             remoteId = id,
@@ -444,7 +445,7 @@ class PlaylistImporter @Inject constructor(
             } else {
                 null
             },
-            catchupDays = if (hasArchive) archiveDays else 0,
+            catchupDays = availableArchiveDays,
             catchupType = if (hasArchive) "default" else null,
             isRadio = RadioDetector.isRadio(name, null, url),
         )

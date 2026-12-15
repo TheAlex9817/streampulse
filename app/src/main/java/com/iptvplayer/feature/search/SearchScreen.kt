@@ -60,7 +60,6 @@ import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.EpgSearchResult
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.LocalWindowWidth
-import com.iptvplayer.core.ui.components.chipFocusColor
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.components.MonoLabel
@@ -71,6 +70,7 @@ import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
 import com.iptvplayer.feature.live.ChannelRow
+import com.iptvplayer.feature.common.FilterPill
 
 /** Which group of results the viewer is looking at. */
 private enum class SearchFilter { All, Channels, Programmes, Media }
@@ -373,44 +373,6 @@ private fun FilterPills(
                 onClick = { onSelect(SearchFilter.Media) },
             )
         }
-    }
-}
-
-@Composable
-private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .minTouchTarget()
-            .clip(AppRadius.PillShape)
-            .background(
-                if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainer
-                },
-            )
-            .then(
-                if (selected) {
-                    Modifier
-                } else {
-                    Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppRadius.PillShape)
-                },
-            )
-            .tvFocusable(AppRadius.PillShape, borderColor = chipFocusColor(selected))
-            .clickable(onClick = onClick)
-            .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) {
-                MaterialTheme.colorScheme.onPrimary
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            maxLines = 1,
-        )
     }
 }
 

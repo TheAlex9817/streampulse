@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,8 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -35,11 +32,9 @@ import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,7 +42,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,7 +61,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -88,6 +81,7 @@ import com.iptvplayer.core.ui.theme.LocalExtraColors
 import com.iptvplayer.core.ui.theme.LocalIsTv
 import com.iptvplayer.core.ui.theme.monoStyle
 import com.iptvplayer.feature.live.ChannelLogo
+import com.iptvplayer.feature.live.ChannelPickerDialog
 
 /**
  * A mosaic of live channels with a user-chosen layout and channel per tile.
@@ -114,12 +108,6 @@ fun MultiviewScreen(
     var pickerOpen by remember { mutableStateOf(false) }
     var pickerTarget by remember { mutableStateOf<Int?>(null) }
     var swapSource by remember { mutableStateOf<Int?>(null) }
-    // The tile the D-pad is on. Its quick actions live in the bar above the grid:
-    // inside the tile they were unreachable, because the tile is itself a focus
-    // target and the D-pad jumped to the header instead of into its children.
-    // Starts on the first signal: the initial focus is granted before the tile's
-    // callback can report it, and the bar must exist from the first frame.
-    var focusedSlot by remember { mutableIntStateOf(0) }
     // Edge-to-edge mosaic: no gutters, no rounded corners, no header. UP brings
     // the bar back, which is the way out without leaving the screen.
     var seamless by remember { mutableStateOf(false) }
@@ -338,8 +326,13 @@ fun MultiviewScreen(
         }
 
         if (pickerOpen) {
+            val query by viewModel.query.collectAsStateWithLifecycle()
+            val results by viewModel.results.collectAsStateWithLifecycle()
             ChannelPickerDialog(
-                viewModel = viewModel,
+                title = stringResource(R.string.multiview_pick),
+                query = query,
+                results = results,
+                onQueryChange = viewModel::setQuery,
                 onDismiss = { pickerOpen = false },
                 onPick = { stream ->
                     viewModel.put(stream, pickerTarget)
@@ -661,63 +654,6 @@ private fun AddTile(onClick: () -> Unit) {
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.7f),
             )
-        }
-    }
-}
-
-@Composable
-private fun ChannelPickerDialog(
-    viewModel: MultiviewViewModel,
-    onDismiss: () -> Unit,
-    onPick: (Stream) -> Unit,
-) {
-    val query by viewModel.query.collectAsStateWithLifecycle()
-    val results by viewModel.results.collectAsStateWithLifecycle()
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Column(modifier = Modifier.padding(16.dp).fillMaxWidth().heightIn(max = 560.dp)) {
-                Text(
-                    text = stringResource(R.string.multiview_pick),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = viewModel::setQuery,
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.multiview_search)) },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                )
-                LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
-                    items(results, key = { it.id }) { stream ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onPick(stream) }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ChannelLogo(
-                                url = stream.effectiveLogoUrl,
-                                contentDescription = null,
-                                size = 34.dp,
-                                name = stream.displayName,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = stream.displayName,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }

@@ -4,7 +4,6 @@ package com.iptvplayer.feature.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -17,23 +16,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,7 +64,7 @@ import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.prefs.FloatingPrefs
 import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.feature.live.ChannelLogo
-import kotlin.math.roundToInt
+import com.iptvplayer.feature.live.ChannelPickerDialog
 
 /**
  * Floating mini-players over the full-screen main player.
@@ -373,51 +366,12 @@ fun FloatingPickerDialog(
     onPick: (Stream) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Column(modifier = Modifier.padding(16.dp).fillMaxWidth().heightIn(max = 560.dp)) {
-                Text(
-                    text = stringResource(R.string.multiview_add),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.multiview_search)) },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                )
-                LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
-                    items(results, key = { it.id }) { stream ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onPick(stream) }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ChannelLogo(
-                                url = stream.effectiveLogoUrl,
-                                contentDescription = null,
-                                size = 34.dp,
-                                name = stream.displayName,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = stream.displayName,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+    ChannelPickerDialog(
+        title = stringResource(R.string.multiview_add),
+        query = query,
+        results = results,
+        onQueryChange = onQueryChange,
+        onPick = onPick,
+        onDismiss = onDismiss,
+    )
 }

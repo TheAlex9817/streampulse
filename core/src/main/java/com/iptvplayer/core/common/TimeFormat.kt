@@ -49,15 +49,11 @@ object TimeFormat {
      * farther away and the caller shows a formatted date instead. Composables
      * resolve it with `stringResource`; non-composables use [dayLabel].
      */
-    fun dayLabelRes(epochMillis: Long): Int? {
-        val date = localDate(epochMillis)
-        val today = LocalDate.now()
-        return when (date) {
-            today -> R.string.time_today
-            today.plusDays(1) -> R.string.time_tomorrow
-            today.minusDays(1) -> R.string.time_yesterday
-            else -> null
-        }
+    fun dayLabelRes(epochMillis: Long): Int? = when (relativeDay(epochMillis)) {
+        0 -> R.string.time_today
+        1 -> R.string.time_tomorrow
+        -1 -> R.string.time_yesterday
+        else -> null
     }
 
     /** "Today", "Tomorrow" or "Sat 25", resolved through the app resources. */
@@ -69,14 +65,22 @@ object TimeFormat {
      * Same label without resource access, for the callers that cannot resolve
      * the strings: it stays device-English instead. Prefer the overload above.
      */
-    fun dayLabel(epochMillis: Long): String {
+    fun dayLabel(epochMillis: Long): String = when (relativeDay(epochMillis)) {
+        0 -> "Today"
+        1 -> "Tomorrow"
+        -1 -> "Yesterday"
+        else -> formattedDay(epochMillis)
+    }
+
+    /** 0 today, 1 tomorrow, -1 yesterday, null for any other day. */
+    private fun relativeDay(epochMillis: Long): Int? {
         val date = localDate(epochMillis)
         val today = LocalDate.now()
         return when (date) {
-            today -> "Today"
-            today.plusDays(1) -> "Tomorrow"
-            today.minusDays(1) -> "Yesterday"
-            else -> formattedDay(epochMillis)
+            today -> 0
+            today.plusDays(1) -> 1
+            today.minusDays(1) -> -1
+            else -> null
         }
     }
 

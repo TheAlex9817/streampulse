@@ -78,8 +78,6 @@ class ReminderWorker @AssistedInject constructor(
         }
     }
 
-    private fun playUri(streamId: Long) = "iptvplayer://play/$streamId".toUri()
-
     companion object {
         const val CHANNEL_ID = "reminders"
         const val UNIQUE_NAME = "reminder-worker"

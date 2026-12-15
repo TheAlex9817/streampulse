@@ -53,9 +53,6 @@ import com.iptvplayer.core.ui.components.PillTone
 import com.iptvplayer.core.ui.theme.AppSpacing
 import com.iptvplayer.core.ui.theme.LocalIsTv
 
-/** Above this width the pill header replaces the phone bars. */
-private const val DOCK_MIN_WIDTH_DP = 720
-
 /**
  * App chrome: bottom bar on phones, floating pill header on tablets and
  * televisions.

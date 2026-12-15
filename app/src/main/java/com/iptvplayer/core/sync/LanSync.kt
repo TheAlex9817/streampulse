@@ -4,12 +4,8 @@ import com.iptvplayer.core.common.bestEffort
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.URL
-import java.security.SecureRandom
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -35,16 +31,8 @@ class LanSyncServer @Inject constructor() {
     fun start(payload: () -> String): String? {
         stop()
         val ip = LanAddress.localIpv4() ?: return null
-        val socket = runCatching {
-            ServerSocket().apply {
-                reuseAddress = true
-                bind(InetSocketAddress(InetAddress.getByName(ip), 0), 4)
-            }
-        }.getOrElse {
-            // Some TV network stacks refuse to bind to the interface address.
-            runCatching { ServerSocket(0) }.getOrNull() ?: return null
-        }
-        val token = randomToken()
+        val socket = bindLanSocket(ip, 4) ?: return null
+        val token = lanToken()
         val url = "http://$ip:${socket.localPort}/$token"
         server = socket
         running = true
@@ -92,12 +80,6 @@ class LanSyncServer @Inject constructor() {
         running = false
         bestEffort { server?.close() }
         server = null
-    }
-
-    private fun randomToken(): String {
-        val bytes = ByteArray(16)
-        SecureRandom().nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     private companion object {

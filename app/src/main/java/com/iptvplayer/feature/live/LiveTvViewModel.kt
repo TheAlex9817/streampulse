@@ -302,10 +302,6 @@ class LiveTvViewModel @Inject constructor(
     suspend fun availableEpgChannels(playlistId: Long): List<String> =
         epg.availableChannels(playlistId)
 
-    /** The programme on air right now for one XMLTV channel id, if any. */
-    suspend fun currentProgram(playlistId: Long, xmltvChannelId: String): com.iptvplayer.core.data.model.EpgProgram? =
-        epg.currentProgram(playlistId, xmltvChannelId)
-
     private companion object {
         const val SUBSCRIPTION_TIMEOUT = 5_000L
     }

@@ -4,18 +4,15 @@ import com.iptvplayer.core.common.bestEffort
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
-import java.net.Inet4Address
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
-import java.security.SecureRandom
-import java.util.Collections
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import com.iptvplayer.core.sync.LanAddress
+import com.iptvplayer.core.sync.bindLanSocket
+import com.iptvplayer.core.sync.lanToken
 
 /** The fields a phone sends to the TV. */
 data class RemotePlaylist(
@@ -43,18 +40,9 @@ class QrImportServer @Inject constructor() {
 
     fun start(onReceived: (RemotePlaylist) -> Unit): Session? {
         stop()
-        val ip = localIpv4() ?: return null
-        val server = runCatching {
-            ServerSocket().apply {
-                reuseAddress = true
-                bind(InetSocketAddress(InetAddress.getByName(ip), 0), 4)
-            }
-        }.getOrElse {
-            // Some TV network stacks refuse to bind to the interface address:
-            // fall back to all interfaces and keep the LAN IP in the URL.
-            runCatching { ServerSocket(0) }.getOrNull() ?: return null
-        }
-        val token = randomToken()
+        val ip = LanAddress.localIpv4() ?: return null
+        val server = bindLanSocket(ip, 4) ?: return null
+        val token = lanToken()
         val url = "http://$ip:${server.localPort}/$token"
         val created = Session(url, server)
         created.thread = Thread({ serve(created, token, onReceived) }, "qr-import").apply {
@@ -246,25 +234,6 @@ class QrImportServer @Inject constructor() {
 
     private fun decode(value: String): String =
         runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
-
-    private fun randomToken(): String {
-        val bytes = ByteArray(16)
-        SecureRandom().nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
-    }
-
-    private fun localIpv4(): String? = runCatching {
-        Collections.list(NetworkInterface.getNetworkInterfaces())
-            .filter { it.isUp && !it.isLoopback }
-            // A VPN (tun/ppp) or the mobile stack would hand the phone an
-            // address it cannot reach; prefer the real LAN interfaces.
-            .filterNot { it.name.startsWith("tun") || it.name.startsWith("ppp") || it.name.startsWith("rmnet") }
-            .sortedByDescending { it.name.startsWith("wlan") || it.name.startsWith("eth") }
-            .flatMap { Collections.list(it.inetAddresses) }
-            .filterIsInstance<Inet4Address>()
-            .firstOrNull { it.isSiteLocalAddress && !it.isLoopbackAddress }
-            ?.hostAddress
-    }.getOrNull()
 
     class Session internal constructor(
         val url: String,

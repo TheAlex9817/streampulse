@@ -9,9 +9,7 @@ import com.iptvplayer.core.data.repo.FavouriteRepository
 import com.iptvplayer.core.data.repo.PlaylistRepository
 import java.io.BufferedReader
 import java.io.InputStreamReader
-import java.net.InetSocketAddress
 import java.net.ServerSocket
-import java.security.SecureRandom
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.runBlocking
@@ -25,6 +23,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
+import com.iptvplayer.core.sync.bindLanSocket
+import com.iptvplayer.core.sync.lanToken
 
 /**
  * Edits the channel list from a phone or a PC on the same network.
@@ -53,15 +53,8 @@ class ChannelEditorServer @Inject constructor(
     fun start(): String? {
         stop()
         val ip = LanAddress.localIpv4() ?: return null
-        val socket = runCatching {
-            ServerSocket().apply {
-                reuseAddress = true
-                bind(InetSocketAddress(ip, 0), 8)
-            }
-        }.getOrElse {
-            runCatching { ServerSocket(0) }.getOrNull() ?: return null
-        }
-        token = randomToken()
+        val socket = bindLanSocket(ip, 8) ?: return null
+        token = lanToken()
         server = socket
         running = true
         val url = "http://$ip:${socket.localPort}/$token/"
@@ -277,12 +270,6 @@ class ChannelEditorServer @Inject constructor(
         )
         out.write(bytes)
         out.flush()
-    }
-
-    private fun randomToken(): String {
-        val bytes = ByteArray(16)
-        SecureRandom().nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     private companion object {
