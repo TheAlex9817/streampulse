@@ -143,6 +143,30 @@ class XmltvParserTest {
     }
 
     @Test
+    fun `counts each channel element exactly once`() {
+        val xml = buildString {
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv>\n")
+            append("<channel id=\"one.news\"><display-name>One News</display-name></channel>\n")
+            append("<channel id=\"two.music\"><display-name>Two Music</display-name></channel>\n")
+            append(
+                "<channel id=\"three.sport\"><display-name>Three Sport</display-name>" +
+                    "<icon src=\"http://logo/three.png\"/></channel>\n",
+            )
+            append(
+                "<programme channel=\"one.news\" start=\"20261017080000 +0000\" " +
+                    "stop=\"20261017090000 +0000\"><title>Morning news</title></programme>\n",
+            )
+            append("</tv>")
+        }
+
+        val (programmes, stats) = parse(xml)
+
+        assertEquals(3, stats.channels)
+        assertEquals(1, stats.programmes)
+        assertEquals(1, programmes.size)
+    }
+
+    @Test
     fun `picks the title in the preferred language`() {
         val xml = document(
             """
