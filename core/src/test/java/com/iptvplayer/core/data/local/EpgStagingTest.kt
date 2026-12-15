@@ -25,9 +25,15 @@ class EpgStagingTest {
     private lateinit var db: AppDatabase
     private var playlistId = 0L
 
-    private fun program(title: String, start: Long, end: Long) = EpgProgram(
-        playlistId = playlistId,
-        xmltvChannelId = "one.news",
+    private fun program(
+        title: String,
+        start: Long,
+        end: Long,
+        channel: String = "one.news",
+        owner: Long = playlistId,
+    ) = EpgProgram(
+        playlistId = owner,
+        xmltvChannelId = channel,
         title = title,
         startUtc = start,
         endUtc = end,
@@ -35,7 +41,7 @@ class EpgStagingTest {
 
     private fun titles(): List<String> =
         db.openHelper.readableDatabase
-            .query("SELECT title FROM epg_programs ORDER BY startUtc")
+            .query("SELECT title FROM epg_programs ORDER BY startUtc, title")
             .use { cursor ->
                 buildList {
                     while (cursor.moveToNext()) add(cursor.getString(0))
@@ -82,8 +88,7 @@ class EpgStagingTest {
     }
 
     @Test
-    fun `a finished sync replaces the window and keeps history outside it`() = runBlocking {
-        // A programme kept for the history lives before the window.
+    fun `a finished sync replaces the covered window and prunes expired history`() = runBlocking {
         db.epgDao().insertPrograms(listOf(program("old-history", -10_000, -9_000)))
         val staging = EpgStaging(db)
         staging.clear(playlistId)
@@ -91,8 +96,9 @@ class EpgStagingTest {
 
         staging.swap(playlistId, windowStart = 0, windowEnd = 5_000)
 
-        // The window is the new guide; the history row outside it survives.
-        assertEquals(listOf("old-history", "new-morning"), titles())
+        // Activation, prune, count and validator refresh commit together.
+        assertEquals(listOf("new-morning"), titles())
+        assertEquals(1, db.playlistDao().byId(playlistId)?.epgProgramCount)
         assertEquals(0, stagedRows())
     }
 
@@ -102,5 +108,51 @@ class EpgStagingTest {
         staging.clear(playlistId)
         // No append: the parser produced nothing, so nothing must be swapped.
         assertEquals(listOf("old-morning", "old-afternoon"), titles())
+    }
+
+    @Test
+    fun `swap replaces only channels covered by the new guide`() = runBlocking {
+        val otherPlaylist = db.playlistDao().insert(
+            Playlist(name = "other", type = PlaylistType.M3U, url = "http://host/other.m3u"),
+        )
+        db.epgDao().insertPrograms(
+            listOf(
+                program("kept-channel", 0, 1_000, channel = "kept.chan"),
+                program("other-playlist", 0, 1_000, owner = otherPlaylist),
+            ),
+        )
+        val staging = EpgStaging(db)
+        staging.clear(playlistId)
+        staging.append(listOf(program("new-morning", 0, 1_000)))
+
+        staging.swap(playlistId, windowStart = 0, windowEnd = 5_000)
+
+        assertEquals(
+            listOf("kept-channel", "new-morning", "other-playlist"),
+            titles(),
+        )
+    }
+
+    @Test
+    fun `swap prunes history only for its own playlist`() = runBlocking {
+        val otherPlaylist = db.playlistDao().insert(
+            Playlist(name = "other", type = PlaylistType.M3U, url = "http://host/other.m3u"),
+        )
+        db.epgDao().insertPrograms(
+            listOf(
+                program("old-history", -10_000, -9_000),
+                program("other-history", -10_000, -9_000, owner = otherPlaylist),
+            ),
+        )
+        val staging = EpgStaging(db)
+        staging.clear(playlistId)
+        staging.append(listOf(program("new-morning", 0, 1_000)))
+
+        staging.swap(playlistId, windowStart = 0, windowEnd = 5_000)
+
+        assertEquals(
+            listOf("other-history", "new-morning"),
+            titles(),
+        )
     }
 }

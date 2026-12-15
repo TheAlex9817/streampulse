@@ -2,6 +2,7 @@ package com.iptvplayer.core.data.local
 
 import androidx.room.withTransaction
 import com.iptvplayer.core.data.model.EpgProgram
+import com.iptvplayer.core.data.remote.DownloadMeta
 
 /**
  * The guide is written here first and swapped in only when the parse finishes.
@@ -82,61 +83,104 @@ internal class EpgStaging(private val db: AppDatabase) {
     }
 
     /**
-     * Replaces the playlist's window with what was staged, in one transaction.
-     * Rows outside the window (history the viewer keeps) are not touched.
+     * Replaces only the stored windows of the channels the new guide covers,
+     * then inserts the staged rows, prunes this playlist's history, refreshes
+     * its count and validators and clears staging — all in one transaction.
+     *
+     * Channels absent from the staged guide are left untouched; expired
+     * history is pruned only for this playlist.
      */
-    suspend fun swap(playlistId: Long, windowStart: Long, windowEnd: Long) {
-        db.withTransaction {
-            val database = db.openHelper.writableDatabase
-            database.execSQL(
-                """
-                DELETE FROM epg_programs
-                WHERE playlistId = ? AND endUtc > ? AND startUtc < ?
-                """.trimIndent(),
-                arrayOf(playlistId, windowStart, windowEnd),
-            )
-            database.execSQL(
-                """
-                INSERT OR REPLACE INTO epg_programs
-                    (playlistId, xmltvChannelId, title, subtitle, description, startUtc,
-                     endUtc, category, rating, episodeNumber, iconUrl, isNew)
-                SELECT playlistId, xmltvChannelId, title, subtitle, description, startUtc,
-                       endUtc, category, rating, episodeNumber, iconUrl, isNew
-                FROM epg_staging WHERE playlistId = ?
-                """.trimIndent(),
-                arrayOf(playlistId),
-            )
-            database.execSQL(
-                "DELETE FROM epg_staging WHERE playlistId = ?",
-                arrayOf(playlistId),
-            )
-        }
+    suspend fun swap(
+        playlistId: Long,
+        windowStart: Long,
+        windowEnd: Long,
+        validators: DownloadMeta? = null,
+    ): Int = db.withTransaction {
+        val database = db.openHelper.writableDatabase
+        database.execSQL(
+            """
+            DELETE FROM epg_programs
+            WHERE playlistId = ? AND xmltvChannelId IN (
+                SELECT DISTINCT xmltvChannelId FROM epg_staging WHERE playlistId = ?
+            ) AND endUtc > ? AND startUtc < ?
+            """.trimIndent(),
+            arrayOf(playlistId, playlistId, windowStart, windowEnd),
+        )
+        copyStagingToLive(database, playlistId)
+        database.execSQL(
+            "DELETE FROM epg_staging WHERE playlistId = ?",
+            arrayOf(playlistId),
+        )
+        finishActivation(database, playlistId, windowStart, validators)
     }
 
     /**
      * Merges staged rows into the stored guide without replacing the existing
      * window. Used when the primary source answered 304: the rows already on
      * disk are still current, and only the extra sources were parsed.
+     *
+     * Prune, count and validator updates still commit with the merge.
      */
-    suspend fun merge(playlistId: Long) {
-        db.withTransaction {
-            val database = db.openHelper.writableDatabase
+    suspend fun merge(
+        playlistId: Long,
+        windowStart: Long = Long.MIN_VALUE,
+        validators: DownloadMeta? = null,
+    ): Int = db.withTransaction {
+        val database = db.openHelper.writableDatabase
+        copyStagingToLive(database, playlistId)
+        database.execSQL(
+            "DELETE FROM epg_staging WHERE playlistId = ?",
+            arrayOf(playlistId),
+        )
+        finishActivation(database, playlistId, windowStart, validators)
+    }
+
+    private fun copyStagingToLive(database: androidx.sqlite.db.SupportSQLiteDatabase, playlistId: Long) {
+        database.execSQL(
+            """
+            INSERT OR REPLACE INTO epg_programs
+                (playlistId, xmltvChannelId, title, subtitle, description, startUtc,
+                 endUtc, category, rating, episodeNumber, iconUrl, isNew)
+            SELECT playlistId, xmltvChannelId, title, subtitle, description, startUtc,
+                   endUtc, category, rating, episodeNumber, iconUrl, isNew
+            FROM epg_staging WHERE playlistId = ?
+            """.trimIndent(),
+            arrayOf(playlistId),
+        )
+    }
+
+    private fun finishActivation(
+        database: androidx.sqlite.db.SupportSQLiteDatabase,
+        playlistId: Long,
+        windowStart: Long,
+        validators: DownloadMeta?,
+    ): Int {
+        database.execSQL(
+            "DELETE FROM epg_programs WHERE playlistId = ? AND endUtc < ?",
+            arrayOf(playlistId, windowStart),
+        )
+        val stored = database
+            .query(
+                "SELECT COUNT(*) FROM epg_programs WHERE playlistId = ?",
+                arrayOf(playlistId),
+            )
+            .use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+        if (validators != null) {
             database.execSQL(
                 """
-                INSERT OR REPLACE INTO epg_programs
-                    (playlistId, xmltvChannelId, title, subtitle, description, startUtc,
-                     endUtc, category, rating, episodeNumber, iconUrl, isNew)
-                SELECT playlistId, xmltvChannelId, title, subtitle, description, startUtc,
-                       endUtc, category, rating, episodeNumber, iconUrl, isNew
-                FROM epg_staging WHERE playlistId = ?
+                UPDATE playlists
+                SET epgProgramCount = ?, epgEtag = ?, epgLastModified = ?
+                WHERE id = ?
                 """.trimIndent(),
-                arrayOf(playlistId),
+                arrayOf<Any?>(stored, validators.etag, validators.lastModified, playlistId),
             )
+        } else {
             database.execSQL(
-                "DELETE FROM epg_staging WHERE playlistId = ?",
-                arrayOf(playlistId),
+                "UPDATE playlists SET epgProgramCount = ? WHERE id = ?",
+                arrayOf<Any?>(stored, playlistId),
             )
         }
+        return stored
     }
 }
 

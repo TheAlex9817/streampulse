@@ -105,12 +105,25 @@ class EpgImporterTest {
             .query("SELECT COUNT(*) FROM epg_staging")
             .use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
 
-    private fun oldProgramme(playlistId: Long, title: String): EpgProgram = EpgProgram(
+    private fun oldProgramme(
+        playlistId: Long,
+        title: String,
+        channel: String = "old.chan",
+        startUtc: Long = start,
+        endUtc: Long = end,
+    ): EpgProgram = EpgProgram(
         playlistId = playlistId,
-        xmltvChannelId = "old.chan",
+        xmltvChannelId = channel,
         title = title,
-        startUtc = start,
-        endUtc = end,
+        startUtc = startUtc,
+        endUtc = endUtc,
+    )
+
+    private fun largeGuide(channel: String, count: Int): String = xmltvGuide(
+        *Array(count) { index ->
+            val slot = start + index * 1_000L
+            xmltvProgramme(channel, "$channel-$index", slot, slot + 900L)
+        },
     )
 
     @Test
@@ -170,7 +183,7 @@ class EpgImporterTest {
     @Test
     fun `duplicate programme keys do not roll back the swap`() = runBlocking {
         val p = playlist("/primary.xml")
-        db.epgDao().insertPrograms(listOf(oldProgramme(p.id, "Old Guide")))
+        db.epgDao().insertPrograms(listOf(oldProgramme(p.id, "Old Guide", channel = "dup.chan")))
         val duplicate = xmltvGuide(
             xmltvProgramme("dup.chan", "First", start, end),
             xmltvProgramme("dup.chan", "Second", start, end),
@@ -185,7 +198,7 @@ class EpgImporterTest {
     @Test
     fun `a finished sync swaps the stored window`() = runBlocking {
         val p = playlist("/primary.xml")
-        db.epgDao().insertPrograms(listOf(oldProgramme(p.id, "Old Guide")))
+        db.epgDao().insertPrograms(listOf(oldProgramme(p.id, "Old Guide", channel = "a")))
         server.enqueue(MockResponse().setBody(xmltvGuide(xmltvProgramme("a", "New Guide", start, end))))
 
         val result = importer.sync(p)
@@ -201,6 +214,92 @@ class EpgImporterTest {
         val cancelling = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 if (chain.request().url.encodedPath == "/primary.xml") {
+                    throw CancellationException("cancelled")
+                }
+                chain.proceed(chain.request())
+            }
+            .build()
+
+        try {
+            importerWith(cancelling).sync(p)
+            throw AssertionError("cancellation must propagate")
+        } catch (expected: CancellationException) {
+            // expected
+        }
+
+        assertEquals(listOf("Old Guide"), titles())
+        assertEquals(0, stagedRows())
+    }
+
+    @Test
+    fun `a sync replaces only the channels present in the new guide`() = runBlocking {
+        val p = playlist("/primary.xml")
+        db.epgDao().insertPrograms(
+            listOf(
+                oldProgramme(p.id, "Unpaired Old Guide", channel = "old.chan"),
+                oldProgramme(p.id, "Old A", channel = "a"),
+            ),
+        )
+        server.enqueue(MockResponse().setBody(xmltvGuide(xmltvProgramme("a", "New A", start, end))))
+
+        importer.sync(p)
+
+        assertEquals(setOf("Unpaired Old Guide", "New A"), titles().toSet())
+    }
+
+    @Test
+    fun `prune stays scoped to the synced playlist`() = runBlocking {
+        val p = playlist("/primary.xml")
+        val otherId = db.playlistDao().insert(
+            Playlist(
+                name = "other",
+                type = PlaylistType.M3U,
+                url = server.url("/other.m3u").toString(),
+            ),
+        )
+        db.epgDao().insertPrograms(
+            listOf(
+                oldProgramme(
+                    otherId,
+                    "Other Playlist History",
+                    startUtc = now - 1000L * 86_400_000L,
+                    endUtc = now - 999L * 86_400_000L,
+                ),
+            ),
+        )
+        server.enqueue(MockResponse().setBody(xmltvGuide(xmltvProgramme("a", "New A", start, end))))
+
+        importer.sync(p)
+
+        assertEquals(setOf("Other Playlist History", "New A"), titles().toSet())
+    }
+
+    @Test
+    fun `a source that fails after staging a batch leaves the previous guide`() = runBlocking {
+        val p = playlist("/primary.xml")
+        db.epgDao().insertPrograms(listOf(oldProgramme(p.id, "Old Guide")))
+        val broken = largeGuide("bulk.chan", 1_300) + "<broken"
+        server.enqueue(MockResponse().setBody(broken))
+
+        try {
+            importer.sync(p)
+            throw AssertionError("the broken source must fail the sync")
+        } catch (expected: java.io.IOException) {
+            // expected
+        }
+
+        assertEquals(listOf("Old Guide"), titles())
+        assertEquals(0, stagedRows())
+    }
+
+    @Test
+    fun `cancellation after the first source was staged keeps the previous guide`() = runBlocking {
+        val p = playlist("/primary.xml", "/extra.xml")
+        db.epgDao().insertPrograms(listOf(oldProgramme(p.id, "Old Guide")))
+        server.enqueue(MockResponse().setBody(largeGuide("bulk.chan", 1_300)))
+        val cancelling = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (chain.request().url.encodedPath == "/extra.xml") {
                     throw CancellationException("cancelled")
                 }
                 chain.proceed(chain.request())

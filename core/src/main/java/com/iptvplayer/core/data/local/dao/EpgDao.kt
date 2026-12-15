@@ -129,6 +129,7 @@ interface EpgDao {
     suspend fun deleteWindowForPlaylist(playlistId: Long, windowStart: Long, windowEnd: Long)
 
 
-    @Query("DELETE FROM epg_programs WHERE endUtc < :before")
-    suspend fun pruneBefore(before: Long)
+    /** Removes expired programmes for one playlist only. */
+    @Query("DELETE FROM epg_programs WHERE playlistId = :playlistId AND endUtc < :before")
+    suspend fun pruneBeforeForPlaylist(playlistId: Long, before: Long)
 }

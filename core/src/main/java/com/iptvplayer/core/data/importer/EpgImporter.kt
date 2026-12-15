@@ -9,8 +9,15 @@ import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.remote.DownloadMeta
 import com.iptvplayer.core.data.remote.DownloadOutcome
 import com.iptvplayer.core.data.remote.HttpDownloads
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.Locale
 import javax.inject.Inject
@@ -58,16 +65,6 @@ class EpgImporter @Inject constructor(
         val staging = EpgStaging(db)
         staging.clear(playlist.id)
 
-        // The parser callback cannot suspend and the download must not sit
-        // inside a Room transaction (that would hold the write lock over the
-        // network), so each batch lands in staging as it is parsed.
-        fun flush(batches: ArrayList<EpgProgram>) {
-            if (batches.isEmpty()) return
-            val chunk = ArrayList(batches)
-            batches.clear()
-            runBlocking { staging.append(chunk) }
-        }
-
         var programmes = 0
         var skipped = 0
         var notModified = 0
@@ -88,27 +85,61 @@ class EpgImporter @Inject constructor(
             val mark = staging.mark(playlist.id)
             try {
                 val conditional = url == primary
-                val outcome = downloads.open(
-                    url = url,
-                    etag = if (conditional) playlist.epgEtag else null,
-                    lastModified = if (conditional) playlist.epgLastModified else null,
-                ) { input ->
-                    parser.parse(input, windowStart, windowEnd) { programme ->
-                        buffer += EpgProgram(
-                            playlistId = playlist.id,
-                            xmltvChannelId = programme.channelId,
-                            title = programme.title,
-                            subtitle = programme.subtitle,
-                            description = programme.description,
-                            startUtc = programme.startUtc,
-                            endUtc = programme.endUtc,
-                            category = programme.category,
-                            rating = programme.rating,
-                            episodeNumber = programme.episodeNumber,
-                            iconUrl = programme.iconUrl,
-                            isNew = programme.isNew,
-                        )
-                        if (buffer.size >= BATCH_SIZE) flush(buffer)
+                // Parser on IO produces batches into a bounded channel; one
+                // writer coroutine owns staging, so parsing and writing overlap
+                // without holding the database transaction over the network.
+                val batches = Channel<List<EpgProgram>>(capacity = CHANNEL_CAPACITY)
+                val outcome = coroutineScope {
+                    val writer = launch(Dispatchers.IO) {
+                        try {
+                            for (batch in batches) staging.append(batch)
+                        } catch (t: Throwable) {
+                            batches.close(t)
+                            throw t
+                        }
+                    }
+                    try {
+                        val result = downloads.open(
+                            url = url,
+                            etag = if (conditional) playlist.epgEtag else null,
+                            lastModified = if (conditional) playlist.epgLastModified else null,
+                        ) { input ->
+                            val stats = parser.parse(input, windowStart, windowEnd) { programme ->
+                                buffer += EpgProgram(
+                                    playlistId = playlist.id,
+                                    xmltvChannelId = programme.channelId,
+                                    title = programme.title,
+                                    subtitle = programme.subtitle,
+                                    description = programme.description,
+                                    startUtc = programme.startUtc,
+                                    endUtc = programme.endUtc,
+                                    category = programme.category,
+                                    rating = programme.rating,
+                                    episodeNumber = programme.episodeNumber,
+                                    iconUrl = programme.iconUrl,
+                                    isNew = programme.isNew,
+                                )
+                                if (buffer.size >= BATCH_SIZE) {
+                                    val chunk = ArrayList(buffer)
+                                    buffer.clear()
+                                    batches.trySendBlocking(chunk).getOrThrow()
+                                }
+                            }
+                            if (buffer.isNotEmpty()) {
+                                val chunk = ArrayList(buffer)
+                                buffer.clear()
+                                batches.trySendBlocking(chunk).getOrThrow()
+                            }
+                            batches.close()
+                            stats
+                        }
+                        batches.close()
+                        writer.join()
+                        result
+                    } catch (e: Throwable) {
+                        batches.close()
+                        writer.join()
+                        throw e
                     }
                 }
                 when (outcome) {
@@ -117,23 +148,23 @@ class EpgImporter @Inject constructor(
                         notModified++
                     }
                     is DownloadOutcome.Loaded -> {
-                        flush(buffer)
                         programmes += outcome.value.programmes
                         skipped += outcome.value.skipped
                         if (conditional) pendingMeta = outcome.meta
                     }
                 }
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) {
+                if (e is CancellationException) {
                     // Nothing was swapped: drop the staged rows and keep the
                     // guide the viewer already had.
-                    staging.clear(playlist.id)
+                    buffer.clear()
+                    withContext(NonCancellable) { staging.clear(playlist.id) }
                     throw e
                 }
                 // Rows parsed from a broken source (buffered or already staged)
                 // must never be part of the guide that gets swapped in.
                 buffer.clear()
-                staging.discardAfter(playlist.id, mark)
+                withContext(NonCancellable) { staging.discardAfter(playlist.id, mark) }
                 if (firstFailure == null) firstFailure = e
             }
         }
@@ -162,30 +193,16 @@ class EpgImporter @Inject constructor(
                 // The primary rows are still the live ones on disk; merge only
                 // the extra sources' rows instead of replacing the window.
                 if (programmes > 0) {
-                    staging.merge(playlist.id)
+                    staging.merge(playlist.id, windowStart, pendingMeta)
                 } else {
                     staging.clear(playlist.id)
                 }
             }
             // Swap only when there is something to swap: an empty answer must
             // not delete the guide the viewer already has.
-            programmes > 0 -> staging.swap(playlist.id, windowStart, windowEnd)
+            programmes > 0 -> staging.swap(playlist.id, windowStart, windowEnd, pendingMeta)
             else -> staging.clear(playlist.id)
         }
-        // Validators describe the source that is now in the guide; storing
-        // them before the swap would make a failed swap look current.
-        if (programmes > 0) {
-            pendingMeta?.let { meta ->
-                db.playlistDao().updateEpgValidators(
-                    playlist.id,
-                    meta.etag,
-                    meta.lastModified,
-                )
-            }
-        }
-        db.epgDao().pruneBefore(windowStart)
-        val stored = db.epgDao().programCount(playlist.id)
-        db.playlistDao().updateEpgCount(playlist.id, stored)
 
         return EpgSyncResult(
             programmes = programmes,
@@ -203,6 +220,7 @@ class EpgImporter @Inject constructor(
 
     private companion object {
         const val BATCH_SIZE = 1000
+        const val CHANNEL_CAPACITY = 4
         const val HOUR_MS = 3_600_000L
         const val DAY_MS = 86_400_000L
     }
