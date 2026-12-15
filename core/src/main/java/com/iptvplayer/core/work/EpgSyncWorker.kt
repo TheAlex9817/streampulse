@@ -30,9 +30,14 @@ class EpgSyncWorker @AssistedInject constructor(
         if (!snapshot.epgSyncEnabled && !onDemand) return Result.success()
 
         val targetId = inputData.getLong(KEY_PLAYLIST_ID, NO_PLAYLIST)
-        val targets = playlists.playlists()
-            .filter { it.epgSources().isNotEmpty() }
-            .filter { targetId <= 0L || it.id == targetId }
+        val targets = if (targetId > 0L) {
+            // Explicit guide sync for one playlist: disabled rows are part of
+            // the library and must still be syncable on demand.
+            listOfNotNull(playlists.playlist(targetId))
+                .filter { it.epgSources().isNotEmpty() }
+        } else {
+            playlists.playlists().filter { it.epgSources().isNotEmpty() }
+        }
         if (targets.isEmpty()) return Result.success()
 
         var failures = 0

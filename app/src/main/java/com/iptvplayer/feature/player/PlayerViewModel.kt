@@ -228,6 +228,7 @@ class PlayerViewModel @Inject constructor(
     private var epgJob: Job? = null
     private var channelListJob: Job? = null
     private var statsJob: Job? = null
+    private var seriesMetaJob: Job? = null
     private var hintStreamId: Long? = null
     private var resumeWhenVisible = false
 
@@ -744,6 +745,7 @@ class PlayerViewModel @Inject constructor(
         epgJob?.cancel()
         channelListJob?.cancel()
         statsJob?.cancel()
+        seriesMetaJob?.cancel()
         recording.stop()
         _player.value?.release()
         _player.value = null
@@ -876,14 +878,28 @@ class PlayerViewModel @Inject constructor(
     private suspend fun switchToEpisode(target: Episode) = switchLock.withLock {
         persistProgress()
         recording.stop()
+        // An episode is not a channel: retire the previous channel state and
+        // the work that could still publish it, so nothing stale lands later.
+        epgJob?.cancel()
+        epgJob = null
+        channelListJob?.cancel()
+        channelListJob = null
+        statsJob?.cancel()
+        statsJob = null
+        _stream.value = null
         _episode.value = target
         watchKey = WatchHistory.episodeKey(target.id)
         _now.value = null
         _next.value = null
 
-        viewModelScope.launch {
-            _seriesTitle.value = catalog.channel(target.streamId)?.displayName
-            _episodeList.value = series.episodes(target.streamId).first()
+        seriesMetaJob?.cancel()
+        seriesMetaJob = viewModelScope.launch {
+            val title = catalog.channel(target.streamId)?.displayName
+            val episodes = series.episodes(target.streamId).first()
+            if (_episode.value?.id == target.id) {
+                _seriesTitle.value = title
+                _episodeList.value = episodes
+            }
         }
 
         val resume = history.position(WatchHistory.episodeKey(target.id))

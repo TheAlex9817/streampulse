@@ -37,6 +37,11 @@ class LiveWindowMachine {
     val isClosed: Boolean
         get() = state == LiveWindow.Ended || state == LiveWindow.Failed
 
+    /** A new session starts connecting; only an explicit restart resets Stopped. */
+    fun onStarted() {
+        state = LiveWindow.Connecting
+    }
+
     fun onSegmentPublished() {
         if (state == LiveWindow.Connecting) state = LiveWindow.Live
     }

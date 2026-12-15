@@ -57,6 +57,7 @@ class TimeshiftProxy(
      */
     fun start(url: String, onEdge: ((Double) -> Unit)? = null): String {
         stop()
+        window.onStarted()
         // A cancelled scope cannot be reused: each stream gets a fresh one.
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         this.onEdge = onEdge

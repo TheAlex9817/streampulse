@@ -158,16 +158,8 @@ class LiveTvViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptySet())
 
-    private var resumeChecked = false
-
     /** The channel to reopen on launch, once, when the setting is on. */
-    suspend fun streamToResume(): Stream? {
-        if (resumeChecked) return null
-        resumeChecked = true
-        val snapshot = settings.settings.first()
-        if (!snapshot.resumeLastChannel) return null
-        return snapshot.lastChannelId?.let { catalog.channel(it) }
-    }
+    suspend fun streamToResume(): Stream? = channelToResume()
 
     private var resumeHandled = false
 

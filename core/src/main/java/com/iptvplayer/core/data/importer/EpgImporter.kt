@@ -6,6 +6,7 @@ import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.parser.XmltvParser
 import com.iptvplayer.core.data.prefs.SettingsRepository
+import com.iptvplayer.core.data.remote.DownloadMeta
 import com.iptvplayer.core.data.remote.DownloadOutcome
 import com.iptvplayer.core.data.remote.HttpDownloads
 import kotlinx.coroutines.flow.first
@@ -67,13 +68,11 @@ class EpgImporter @Inject constructor(
             runBlocking { staging.append(chunk) }
         }
 
-        fun discard() {
-            runBlocking { staging.clear(playlist.id) }
-        }
-
         var programmes = 0
         var skipped = 0
         var notModified = 0
+        var primaryNotModified = false
+        var pendingMeta: DownloadMeta? = null
         val failures = ArrayList<Throwable>()
         // Conditional GET is per URL: the stored validator belongs to the primary
         // source and cannot be sent for another. Extras go unconditional, but the
@@ -81,6 +80,10 @@ class EpgImporter @Inject constructor(
         val primary = sources.first()
 
         for (url in sources) {
+            // Everything this source stages lives after this watermark, so a
+            // source that fails halfway can be removed without the rows of the
+            // sources that succeeded.
+            val mark = staging.mark(playlist.id)
             try {
                 val conditional = url == primary
                 val outcome = downloads.open(
@@ -107,27 +110,28 @@ class EpgImporter @Inject constructor(
                     }
                 }
                 when (outcome) {
-                    is DownloadOutcome.NotModified -> notModified++
+                    is DownloadOutcome.NotModified -> {
+                        if (conditional) primaryNotModified = true
+                        notModified++
+                    }
                     is DownloadOutcome.Loaded -> {
                         flush(buffer)
                         programmes += outcome.value.programmes
                         skipped += outcome.value.skipped
-                        if (conditional) {
-                            db.playlistDao().updateEpgValidators(
-                                playlist.id,
-                                outcome.meta.etag,
-                                outcome.meta.lastModified,
-                            )
-                        }
+                        if (conditional) pendingMeta = outcome.meta
                     }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) {
                     // Nothing was swapped: drop the staged rows and keep the
                     // guide the viewer already had.
-                    discard()
+                    staging.clear(playlist.id)
                     throw e
                 }
+                // Rows parsed from a broken source (buffered or already staged)
+                // must never be part of the guide that gets swapped in.
+                buffer.clear()
+                staging.discardAfter(playlist.id, mark)
                 failures += e
             }
         }
@@ -135,13 +139,13 @@ class EpgImporter @Inject constructor(
         // One broken source must not throw away what the others wrote; only a
         // sync with nothing usable is a failure.
         if (failures.isNotEmpty() && programmes == 0 && notModified == 0) {
-            discard()
+            staging.clear(playlist.id)
             throw failures.first()
         }
 
         if (notModified == sources.size) {
             // The guide has not changed: keep the stored rows and validators.
-            discard()
+            staging.clear(playlist.id)
             return EpgSyncResult(
                 programmes = 0,
                 channels = db.epgDao().epgChannelCount(playlist.id, now),
@@ -150,12 +154,31 @@ class EpgImporter @Inject constructor(
             )
         }
 
-        // Swap only when there is something to swap: an empty answer must not
-        // delete the guide the viewer already has.
+        when {
+            primaryNotModified -> {
+                // The primary rows are still the live ones on disk; merge only
+                // the extra sources' rows instead of replacing the window.
+                if (programmes > 0) {
+                    staging.merge(playlist.id)
+                } else {
+                    staging.clear(playlist.id)
+                }
+            }
+            // Swap only when there is something to swap: an empty answer must
+            // not delete the guide the viewer already has.
+            programmes > 0 -> staging.swap(playlist.id, windowStart, windowEnd)
+            else -> staging.clear(playlist.id)
+        }
+        // Validators describe the source that is now in the guide; storing
+        // them before the swap would make a failed swap look current.
         if (programmes > 0) {
-            staging.swap(playlist.id, windowStart, windowEnd)
-        } else {
-            discard()
+            pendingMeta?.let { meta ->
+                db.playlistDao().updateEpgValidators(
+                    playlist.id,
+                    meta.etag,
+                    meta.lastModified,
+                )
+            }
         }
         db.epgDao().pruneBefore(windowStart)
         val stored = db.epgDao().programCount(playlist.id)

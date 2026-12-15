@@ -34,30 +34,47 @@ class RefreshPlaylistsWorker @AssistedInject constructor(
         // which the periodic work (no flag set) still honours.
         val onDemand = inputData.getBoolean(KEY_ON_DEMAND, false)
 
-        val failures: List<Pair<Long, String>> = if (targetId > 0L) {
-            listOfNotNull(
-                runCatching { playlists.refresh(targetId) }
-                    .onFailure { rethrowIfCancelled(it) }
-                    .exceptionOrNull()
-                    ?.let { targetId to (it.message ?: "Import failed") },
-            )
+        val enabledPlaylists = if (targetId > 0L) emptyList() else playlists.playlists()
+        val attemptedIds = if (targetId > 0L) {
+            setOf(targetId)
+        } else {
+            enabledPlaylists.mapTo(HashSet()) { it.id }
+        }
+        val failed = HashMap<Long, String>()
+
+        if (targetId > 0L) {
+            runCatching { playlists.refresh(targetId) }
+                .onFailure {
+                    rethrowIfCancelled(it)
+                    failed[targetId] = it.message ?: "Import failed"
+                }
         } else {
             if (!snapshot.autoRefreshEnabled && !onDemand) return Result.success()
-            playlists.refreshAll().map { (playlist, message) -> playlist.id to message }
-        }
-
-        if (snapshot.epgSyncEnabled || onDemand) {
-            val withGuide = playlists.playlists().filter { it.epgSources().isNotEmpty() }
-            val targets = if (targetId > 0L) withGuide.filter { it.id == targetId } else withGuide
-            for (playlist in targets) {
-                // Cancelling this worker (or replacing the one-shot refresh)
-                // must stop the loop instead of being counted as a failure.
-                runCatching { epg.sync(playlist.id) }.onFailure { rethrowIfCancelled(it) }
+            playlists.refreshAll().forEach { (playlist, message) ->
+                failed[playlist.id] = message
             }
         }
 
-        val everythingFailed = failures.isNotEmpty() &&
-            (targetId > 0L || failures.size == playlists.count())
+        if (snapshot.epgSyncEnabled || onDemand) {
+            val targets = if (targetId > 0L) {
+                // An explicit refresh of a playlist must reach its guide even
+                // when the playlist is currently disabled in the library.
+                listOfNotNull(playlists.playlist(targetId))
+                    .filter { it.epgSources().isNotEmpty() }
+            } else {
+                enabledPlaylists.filter { it.epgSources().isNotEmpty() }
+            }
+            for (playlist in targets) {
+                // Cancelling this worker (or replacing the one-shot refresh)
+                // must stop the loop instead of being counted as a failure.
+                runCatching { epg.sync(playlist.id) }.onFailure {
+                    rethrowIfCancelled(it)
+                    failed[playlist.id] = it.message ?: "Guide sync failed"
+                }
+            }
+        }
+
+        val everythingFailed = attemptedIds.isNotEmpty() && attemptedIds.all { it in failed }
         return when {
             !everythingFailed -> Result.success()
             // Back off instead of hammering an unreachable provider.

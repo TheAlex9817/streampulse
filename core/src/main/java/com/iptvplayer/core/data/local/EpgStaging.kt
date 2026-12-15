@@ -23,6 +23,29 @@ internal class EpgStaging(private val db: AppDatabase) {
         }
     }
 
+    /**
+     * Row id watermark before a source is parsed, so rows parsed from a source
+     * that later fails can be dropped without touching the other sources.
+     */
+    suspend fun mark(playlistId: Long): Long = db.withTransaction {
+        db.openHelper.readableDatabase
+            .query(
+                "SELECT COALESCE(MAX(id), 0) FROM epg_staging WHERE playlistId = ?",
+                arrayOf(playlistId),
+            )
+            .use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+    }
+
+    /** Drops only the rows appended after [mark]. */
+    suspend fun discardAfter(playlistId: Long, mark: Long) {
+        db.withTransaction {
+            db.openHelper.writableDatabase.execSQL(
+                "DELETE FROM epg_staging WHERE playlistId = ? AND id > ?",
+                arrayOf(playlistId, mark),
+            )
+        }
+    }
+
     /** Appends one parsed batch. */
     suspend fun append(programs: List<EpgProgram>) {
         if (programs.isEmpty()) return
@@ -70,7 +93,33 @@ internal class EpgStaging(private val db: AppDatabase) {
             )
             database.execSQL(
                 """
-                INSERT INTO epg_programs
+                INSERT OR REPLACE INTO epg_programs
+                    (playlistId, xmltvChannelId, title, subtitle, description, startUtc,
+                     endUtc, category, rating, episodeNumber, iconUrl, isNew)
+                SELECT playlistId, xmltvChannelId, title, subtitle, description, startUtc,
+                       endUtc, category, rating, episodeNumber, iconUrl, isNew
+                FROM epg_staging WHERE playlistId = ?
+                """.trimIndent(),
+                arrayOf(playlistId),
+            )
+            database.execSQL(
+                "DELETE FROM epg_staging WHERE playlistId = ?",
+                arrayOf(playlistId),
+            )
+        }
+    }
+
+    /**
+     * Merges staged rows into the stored guide without replacing the existing
+     * window. Used when the primary source answered 304: the rows already on
+     * disk are still current, and only the extra sources were parsed.
+     */
+    suspend fun merge(playlistId: Long) {
+        db.withTransaction {
+            val database = db.openHelper.writableDatabase
+            database.execSQL(
+                """
+                INSERT OR REPLACE INTO epg_programs
                     (playlistId, xmltvChannelId, title, subtitle, description, startUtc,
                      endUtc, category, rating, episodeNumber, iconUrl, isNew)
                 SELECT playlistId, xmltvChannelId, title, subtitle, description, startUtc,

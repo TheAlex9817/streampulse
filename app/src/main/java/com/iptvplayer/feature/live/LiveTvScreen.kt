@@ -127,14 +127,9 @@ fun LiveTvScreen(
 
     val openChannel: (Stream) -> Unit = { stream -> onOpenStream(stream, filters.categoryId) }
 
-    // Opt-in: reopen the last channel once.
+    // Opt-in: reopen the last channel once per screen instance.
     LaunchedEffect(Unit) {
         viewModel.channelToResume()?.let(openChannel)
-    }
-
-    // Reopen the last channel once per screen instance, if the viewer chose it.
-    LaunchedEffect(Unit) {
-        viewModel.streamToResume()?.let(openChannel)
     }
     val allCategories = stringResource(R.string.live_all_categories)
     val allPlaylists = stringResource(R.string.live_all_playlists)

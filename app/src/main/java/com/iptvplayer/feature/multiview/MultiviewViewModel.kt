@@ -241,7 +241,9 @@ class MultiviewViewModel @Inject constructor(
             current[target]?.player?.release()
             current[target] = createSlot(stream, muted = target != _active.value)
             _slots.value = current
-            if (current.getOrNull(_active.value) == null) setActive(target)
+            if (target == _active.value || current.getOrNull(_active.value) == null) {
+                setActive(target)
+            }
             persist()
         }
     }

@@ -17,6 +17,9 @@ interface FavouriteDao {
     @Query("DELETE FROM favourites WHERE playlistId = :playlistId AND uid = :uid")
     suspend fun delete(playlistId: Long, uid: String)
 
+    @Query("DELETE FROM favourites WHERE playlistId = :playlistId AND uid = :uid AND kind = :kind")
+    suspend fun delete(playlistId: Long, uid: String, kind: StreamKind)
+
     @Query("SELECT uid FROM favourites WHERE playlistId = :playlistId AND kind = :kind")
     fun observeUids(playlistId: Long, kind: StreamKind): Flow<List<String>>
 
@@ -29,6 +32,9 @@ interface FavouriteDao {
 
     @Query("SELECT COUNT(*) FROM favourites WHERE playlistId = :playlistId AND uid = :uid")
     suspend fun isFavourite(playlistId: Long, uid: String): Boolean
+
+    @Query("SELECT COUNT(*) FROM favourites WHERE playlistId = :playlistId AND uid = :uid AND kind = :kind")
+    suspend fun isFavourite(playlistId: Long, uid: String, kind: StreamKind): Boolean
 
     /** Every favourite row, for the backup export (one query instead of one per playlist and kind). */
     @Query("SELECT * FROM favourites")

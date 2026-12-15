@@ -314,46 +314,50 @@ class BackupManager @Inject constructor(
             }
         }
 
-        // New profiles are in place first; the old rows are duplicates now.
-        for (p in backup.profiles) {
-            profiles.add(Profile(name = p.name, avatarIndex = p.avatarIndex, pin = p.pin, isDefault = p.isDefault))
-        }
-        oldProfiles.forEach { db.profileDao().delete(it.id) }
-        // Watch history is not part of a backup and points at the profiles that
-        // just disappeared: kept, it would surface "continue watching" rows for
-        // people who no longer exist.
-        db.watchHistoryDao().clear()
-
-        // Old rows would duplicate the restored ones (and cascade identical
-        // streams/favourites). Only rows of playlists that just failed to import
-        // are kept, so their channel list is not lost, and only when this
-        // library actually held the same source.
-        val survivors = ArrayList<Playlist>()
-        for (old in oldPlaylists) {
-            val kept = backup.playlists.withIndex().any { (index, bp) ->
-                newIds[index] == null && oldMatchesBackup(old, bp)
-            }
-            if (kept) {
-                survivors += old
-            } else {
-                db.playlistDao().deleteById(old.id)
-            }
-        }
-
-        val idByIndex = HashMap<Int, Long>()
-        backup.playlists.forEachIndexed { index, bp ->
-            val newId = newIds[index]
-            when {
-                newId != null -> idByIndex[index] = newId
-                else -> survivors.firstOrNull { oldMatchesBackup(it, bp) }?.let { idByIndex[index] = it.id }
-            }
-        }
-
-        // The tail writes are atomic: a crash halfway through would otherwise
-        // leave the restored library with a random half of its favourites and
-        // reminders. The playlist imports above stay outside on purpose: they
-        // download over the network and must not hold the write lock.
+        // Profiles, watch history and the restored rows are replaced in one
+        // transaction: a failure halfway must not leave a mix of old and new.
+        // The playlist imports above stay outside on purpose: they download over
+        // the network and must not hold the write lock.
         db.withTransaction {
+            // New profiles are in place first; the old rows are duplicates now.
+            for (p in backup.profiles) {
+                profiles.add(Profile(name = p.name, avatarIndex = p.avatarIndex, pin = p.pin, isDefault = p.isDefault))
+            }
+            oldProfiles.forEach { db.profileDao().delete(it.id) }
+            if (backup.profiles.isNotEmpty()) {
+                // Watch history is not part of a backup and points at the
+                // profiles that just disappeared: kept, it would surface
+                // "continue watching" rows for people who no longer exist.
+                // A backup without profiles leaves the current profiles alone,
+                // so their history must stay too.
+                db.watchHistoryDao().clear()
+            }
+
+            // Old rows would duplicate the restored ones (and cascade identical
+            // streams/favourites). Only rows of playlists that just failed to
+            // import are kept, so their channel list is not lost, and only when
+            // this library actually held the same source.
+            val survivors = ArrayList<Playlist>()
+            for (old in oldPlaylists) {
+                val kept = backup.playlists.withIndex().any { (index, bp) ->
+                    newIds[index] == null && oldMatchesBackup(old, bp)
+                }
+                if (kept) {
+                    survivors += old
+                } else {
+                    db.playlistDao().deleteById(old.id)
+                }
+            }
+
+            val idByIndex = HashMap<Int, Long>()
+            backup.playlists.forEachIndexed { index, bp ->
+                val newId = newIds[index]
+                when {
+                    newId != null -> idByIndex[index] = newId
+                    else -> survivors.firstOrNull { oldMatchesBackup(it, bp) }?.let { idByIndex[index] = it.id }
+                }
+            }
+
             for (f in backup.favourites) {
                 val kind = StreamKind.entries.firstOrNull { it.name == f.kind } ?: continue
                 val playlistId = idByIndex[f.playlistIndex] ?: continue

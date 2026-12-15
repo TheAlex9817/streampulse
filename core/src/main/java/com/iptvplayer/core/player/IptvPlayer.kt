@@ -486,11 +486,11 @@ class IptvPlayer(
         alternatives: List<String> = emptyList(),
     ) {
         // A channel can force the software decoder when its hardware one fails.
-        softwareOnly = stream.forceSoftwareDecoder || !settings.useHardwareDecoding
+        val useSoftwareOnly = stream.forceSoftwareDecoder || !settings.useHardwareDecoding
         // The channel's own language choice wins over the global setting. The
         // TrackSelectionParameters overload merges, keeping video-size caps.
         trackSelector.setParameters(buildTrackParameters(stream))
-        play(stream.streamUrl, stream.kind, mimeHint, startPositionMs, alternatives)
+        playInternal(stream.streamUrl, stream.kind, mimeHint, startPositionMs, alternatives, useSoftwareOnly)
         // A subtitle the user picked for this channel comes back with it.
         stream.subtitleUri?.let { raw ->
             val uri = android.net.Uri.parse(raw)
@@ -514,10 +514,21 @@ class IptvPlayer(
         startPositionMs: Long = 0L,
         alternatives: List<String> = emptyList(),
     ) {
+        // Episodes and bare URLs follow the global decoder setting.
+        playInternal(url, kind, mimeHint, startPositionMs, alternatives, !settings.useHardwareDecoding)
+    }
+
+    private fun playInternal(
+        url: String,
+        kind: StreamKind,
+        mimeHint: String?,
+        startPositionMs: Long,
+        alternatives: List<String>,
+        useSoftwareOnly: Boolean,
+    ) {
         if (released) return
         recoveryBudget.reset()
-        // Episodes and bare URLs follow the global decoder setting.
-        softwareOnly = !settings.useHardwareDecoding
+        softwareOnly = useSoftwareOnly
         mainHandler.removeCallbacks(reconnect)
         networkRetries = 0
         // A new stream gets a new ring. The old one is dropped: its segments
