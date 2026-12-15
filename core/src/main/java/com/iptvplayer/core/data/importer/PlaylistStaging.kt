@@ -16,6 +16,12 @@ import com.iptvplayer.core.data.model.StreamKind
  * `customName`, `manualNumber`, `tag`, offsets, languages, logo override,
  * decoder flag, subtitle URI, TV home flag) are never part of the UPDATE/INSERT,
  * so a refresh cannot overwrite them even when the provider changes a row.
+ *
+ * Existing rows keep their stored `sortIndex`, so inserting a channel at the
+ * top of the provider list only inserts the new row instead of rewriting every
+ * later row's order. New rows get a gap around their existing neighbours
+ * (stored positions use sparse strides); a rare exhausted gap renumbers the
+ * kind once.
  */
 internal class PlaylistStaging(private val db: AppDatabase) {
 
@@ -141,6 +147,7 @@ internal class PlaylistStaging(private val db: AppDatabase) {
         statement.bindLong(15, if (draft.isRadio) 1 else 0)
         statement.bindStagingNullable(16, draft.categoryRemoteId)
         statement.bindStagingNullable(17, draft.categoryName)
+        statement.bindLong(18, staged.sortIndex.toLong())
     }
 
     private fun applyEpgOverrides(playlistId: Long) {
@@ -158,11 +165,118 @@ internal class PlaylistStaging(private val db: AppDatabase) {
     ) {
         val database = db.openHelper.writableDatabase
         resolveCategories(playlistId, kind, stagedCategories, database)
+        resolveCategories(playlistId, kind, stagedCategories, database)
         val args = arrayOf<Any?>(playlistId, kind.name)
         database.execSQL(DELETE_MISSING_SQL, args)
         database.execSQL(UPDATE_CHANGED_SQL, args)
+        assignInsertSortIndexes(playlistId, kind, database)
         database.execSQL(INSERT_MISSING_SQL, args)
         db.catalogDao().deleteEmptyCategories(playlistId)
+    }
+
+    /**
+     * Gives rows missing from `streams` a `sortIndex` relative to the existing
+     * rows around them in provider order. Existing rows are never touched unless
+     * the gap around an insertion is exhausted (or legacy dense positions make
+     * room impossible), in which case the whole kind is renumbered once.
+     */
+    private fun assignInsertSortIndexes(
+        playlistId: Long,
+        kind: StreamKind,
+        database: androidx.sqlite.db.SupportSQLiteDatabase,
+    ) {
+        val args = arrayOf<Any?>(playlistId, kind.name)
+        val hasExisting = database.query(
+            "SELECT EXISTS(SELECT 1 FROM streams WHERE playlistId = ? AND kind = ?)",
+            args,
+        ).use { cursor -> cursor.moveToFirst() && cursor.getInt(0) != 0 }
+        if (!hasExisting) {
+            // First import of a kind: lay down sparse positions so later
+            // insertions between two rows have room without a renumber.
+            database.execSQL(INITIAL_STAGING_SORT_SQL, args)
+            return
+        }
+        val hasMissing = database.query(
+            """
+            SELECT EXISTS(
+                SELECT 1 FROM import_staging s
+                WHERE s.playlistId = ? AND s.kind = ?
+                  AND NOT EXISTS (
+                    SELECT 1 FROM streams e
+                    WHERE e.playlistId = s.playlistId
+                      AND e.kind = s.kind AND e.uid = s.uid
+                  )
+            )
+            """.trimIndent(),
+            args,
+        ).use { cursor -> cursor.moveToFirst() && cursor.getInt(0) != 0 }
+        if (!hasMissing) return
+
+        val assignments = ArrayList<Pair<String, Int>>()
+        val leading = ArrayList<String>()
+        var previousStored: Int? = null
+        var gapMissing = 0
+        var conflict = false
+        database.query(ORDERED_STAGED_SQL, args).use { cursor ->
+            while (cursor.moveToNext()) {
+                val uid = cursor.getString(0)
+                val stored = if (cursor.isNull(1)) null else cursor.getInt(1)
+                if (stored == null) {
+                    val previous = previousStored
+                    if (previous == null) {
+                        leading += uid
+                    } else {
+                        val target = previous.toLong() + gapMissing + 1
+                        if (target > Int.MAX_VALUE) {
+                            conflict = true
+                        } else {
+                            assignments += uid to target.toInt()
+                            gapMissing++
+                        }
+                    }
+                } else {
+                    val previous = previousStored
+                    if (previous == null) {
+                        if (leading.isNotEmpty()) {
+                            val start = stored.toLong() - leading.size
+                            if (start < Int.MIN_VALUE) {
+                                conflict = true
+                            } else {
+                                leading.forEachIndexed { index, leadingUid ->
+                                    assignments += leadingUid to (start + index).toInt()
+                                }
+                            }
+                            leading.clear()
+                        }
+                    } else if (gapMissing > 0) {
+                        val lastAssigned = previous.toLong() + gapMissing
+                        if (lastAssigned >= stored.toLong()) conflict = true
+                    }
+                    previousStored = stored
+                    gapMissing = 0
+                }
+            }
+        }
+
+        if (conflict) {
+            database.execSQL(RENUMBER_KIND_SQL, args)
+            database.execSQL(INITIAL_STAGING_SORT_SQL, args)
+            return
+        }
+        if (assignments.isEmpty()) return
+        val update = database.compileStatement(UPDATE_STAGING_SORT_SQL)
+        try {
+            for ((uid, target) in assignments) {
+                update.clearBindings()
+                update.bindLong(1, target.toLong())
+                update.bindLong(2, playlistId)
+                update.bindString(3, kind.name)
+                update.bindString(4, uid)
+                update.executeUpdateDelete()
+            }
+        } finally {
+            update.close()
+        }
     }
 
     private suspend fun resolveCategories(
@@ -267,6 +381,7 @@ internal class PlaylistStaging(private val db: AppDatabase) {
                 categoryRemoteId TEXT,
                 categoryName TEXT,
                 categoryId INTEGER,
+                ordinal INTEGER NOT NULL,
                 PRIMARY KEY (playlistId, kind, uid)
             )
         """
@@ -275,8 +390,44 @@ internal class PlaylistStaging(private val db: AppDatabase) {
             INSERT OR IGNORE INTO import_staging
                 (playlistId, kind, uid, remoteId, name, url, logoUrl, epgKey,
                  tvgName, channelNumber, sortIndex, catchupSource, catchupDays,
-                 catchupType, isRadio, categoryRemoteId, categoryName)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 catchupType, isRadio, categoryRemoteId, categoryName, ordinal)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """
+
+        const val ORDERED_STAGED_SQL = """
+            SELECT s.uid, e.sortIndex
+            FROM import_staging s
+            LEFT JOIN streams e
+              ON e.playlistId = s.playlistId
+             AND e.kind = s.kind AND e.uid = s.uid
+            WHERE s.playlistId = ? AND s.kind = ?
+            ORDER BY s.ordinal ASC
+        """
+
+        const val SORT_INDEX_STRIDE = 1024L
+
+        const val INITIAL_STAGING_SORT_SQL = """
+            UPDATE import_staging SET sortIndex = ordinal * $SORT_INDEX_STRIDE
+            WHERE playlistId = ? AND kind = ?
+        """
+
+        const val UPDATE_STAGING_SORT_SQL = """
+            UPDATE import_staging SET sortIndex = ?
+            WHERE playlistId = ? AND kind = ? AND uid = ?
+        """
+
+        const val RENUMBER_KIND_SQL = """
+            UPDATE streams SET sortIndex = (
+                SELECT s.ordinal * $SORT_INDEX_STRIDE FROM import_staging s
+                WHERE s.playlistId = streams.playlistId
+                  AND s.kind = streams.kind AND s.uid = streams.uid
+            )
+            WHERE playlistId = ? AND kind = ?
+              AND EXISTS (
+                SELECT 1 FROM import_staging s
+                WHERE s.playlistId = streams.playlistId
+                  AND s.kind = streams.kind AND s.uid = streams.uid
+              )
         """
 
         const val EPG_OVERRIDES_SQL = """
@@ -345,11 +496,6 @@ internal class PlaylistStaging(private val db: AppDatabase) {
                     WHERE s.playlistId = streams.playlistId
                       AND s.kind = streams.kind AND s.uid = streams.uid
                 ),
-                sortIndex = (
-                    SELECT s.sortIndex FROM import_staging s
-                    WHERE s.playlistId = streams.playlistId
-                      AND s.kind = streams.kind AND s.uid = streams.uid
-                ),
                 catchupSource = (
                     SELECT s.catchupSource FROM import_staging s
                     WHERE s.playlistId = streams.playlistId
@@ -384,7 +530,6 @@ internal class PlaylistStaging(private val db: AppDatabase) {
                     s.epgKey IS NOT streams.epgKey OR
                     s.tvgName IS NOT streams.tvgName OR
                     s.channelNumber IS NOT streams.channelNumber OR
-                    s.sortIndex IS NOT streams.sortIndex OR
                     s.catchupSource IS NOT streams.catchupSource OR
                     s.catchupDays IS NOT streams.catchupDays OR
                     s.catchupType IS NOT streams.catchupType OR

@@ -512,4 +512,202 @@ class PlaylistImporterTest {
             }
             assertEquals(listOf("New channel"), stored(p.id).map { it.name })
         }
+
+    private fun installStreamWriteCounters() {
+        val database = db.openHelper.writableDatabase
+        database.execSQL(
+            "CREATE TABLE stream_write_counter (updates INTEGER NOT NULL, inserts INTEGER NOT NULL, deletes INTEGER NOT NULL)",
+        )
+        database.execSQL("INSERT INTO stream_write_counter VALUES (0, 0, 0)")
+        database.execSQL(
+            """
+            CREATE TRIGGER count_stream_update AFTER UPDATE ON streams
+            BEGIN UPDATE stream_write_counter SET updates = updates + 1; END
+            """.trimIndent(),
+        )
+        database.execSQL(
+            """
+            CREATE TRIGGER count_stream_insert AFTER INSERT ON streams
+            BEGIN UPDATE stream_write_counter SET inserts = inserts + 1; END
+            """.trimIndent(),
+        )
+        database.execSQL(
+            """
+            CREATE TRIGGER count_stream_delete AFTER DELETE ON streams
+            BEGIN UPDATE stream_write_counter SET deletes = deletes + 1; END
+            """.trimIndent(),
+        )
+    }
+
+    private fun streamWriteCount(column: String): Int =
+        db.openHelper.readableDatabase.query("SELECT $column FROM stream_write_counter").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            cursor.getInt(0)
+        }
+
+    @Test
+    fun `inserting one channel at the top updates O(1) rows`() = runBlocking {
+        val p = playlist()
+        val count = 2_000
+        val base = (0 until count).map { extInf("Channel $it", "http://host/$it.ts") }
+        enqueue(m3u(*base.toTypedArray()))
+        importer.refresh(p)
+        val before = stored(p.id)
+        assertEquals(count, before.size)
+
+        installStreamWriteCounters()
+        enqueue(m3u(extInf("New top", "http://host/new.ts"), *base.toTypedArray()))
+        val result = importer.refresh(p)
+
+        assertEquals(count + 1, result.live)
+        assertEquals(0, streamWriteCount("updates"))
+        assertEquals(1, streamWriteCount("inserts"))
+        assertEquals(0, streamWriteCount("deletes"))
+        val after = stored(p.id)
+        assertEquals("New top", after.first().name)
+        assertEquals(before.map { it.uid }, after.drop(1).map { it.uid })
+        assertTrue(after.zipWithNext().all { (left, right) -> left.sortIndex < right.sortIndex })
+    }
+
+    @Test
+    fun `a provider change writes only the changed row`() = runBlocking {
+        val p = playlist()
+        val base = (0 until 200).map { extInf("Channel $it", "http://host/$it.ts") }
+        enqueue(m3u(*base.toTypedArray()))
+        importer.refresh(p)
+
+        installStreamWriteCounters()
+        val changed = base.toMutableList()
+        changed[100] = extInf("Renamed", "http://host/100.ts")
+        enqueue(m3u(*changed.toTypedArray()))
+        importer.refresh(p)
+
+        assertEquals(1, streamWriteCount("updates"))
+        assertEquals(0, streamWriteCount("inserts"))
+        assertEquals(0, streamWriteCount("deletes"))
+        assertEquals("Renamed", stored(p.id)[100].name)
+    }
+
+    @Test
+    fun `inserting a channel in the middle keeps provider order even from dense legacy rows`() =
+        runBlocking {
+            val p = playlist()
+            db.catalogDao().insertStreams(
+                listOf(
+                    Stream(
+                        playlistId = p.id,
+                        uid = "http://host/1.ts",
+                        name = "One",
+                        streamUrl = "http://host/1.ts",
+                        sortIndex = 0,
+                    ),
+                    Stream(
+                        playlistId = p.id,
+                        uid = "http://host/2.ts",
+                        name = "Two",
+                        streamUrl = "http://host/2.ts",
+                        sortIndex = 1,
+                    ),
+                ),
+            )
+            enqueue(
+                m3u(
+                    extInf("One", "http://host/1.ts"),
+                    extInf("Middle", "http://host/middle.ts"),
+                    extInf("Two", "http://host/2.ts"),
+                ),
+            )
+            importer.refresh(p)
+
+            val rows = stored(p.id)
+            assertEquals(listOf("One", "Middle", "Two"), rows.map { it.name })
+            assertTrue(rows.zipWithNext().all { (left, right) -> left.sortIndex < right.sortIndex })
+        }
+
+    @Test
+    fun `a refresh clears provider fields the provider stopped sending`() = runBlocking {
+        val p = playlist()
+        enqueue(
+            m3u(
+                "#EXTINF:-1 tvg-id=\"provider.id\" tvg-name=\"Guide name\"" +
+                    " tvg-logo=\"http://logo/1.png\" tvg-chno=\"7\" catchup=\"default\"" +
+                    " catchup-days=\"5\" catchup-source=\"http://catch/1\",Provider\n" +
+                    "http://host/1.ts",
+            ),
+        )
+        importer.refresh(p)
+        val original = stored(p.id).single()
+        db.catalogDao().updateStreams(
+            listOf(
+                original.copy(
+                    hidden = true,
+                    customName = "Mine",
+                    manualNumber = 3,
+                    tag = "fav",
+                    showOnTvHome = true,
+                ),
+            ),
+        )
+
+        enqueue(m3u(extInf("Provider", "http://host/1.ts")))
+        importer.refresh(p)
+
+        val refreshed = db.catalogDao().streamById(original.id)
+        assertNotNull(refreshed)
+        assertNull(refreshed?.logoUrl)
+        assertNull(refreshed?.epgKey)
+        assertNull(refreshed?.tvgName)
+        assertNull(refreshed?.channelNumber)
+        assertNull(refreshed?.catchupSource)
+        assertEquals(0, refreshed?.catchupDays)
+        assertNull(refreshed?.catchupType)
+        assertEquals(true, refreshed?.hidden)
+        assertEquals("Mine", refreshed?.customName)
+        assertEquals(3, refreshed?.manualNumber)
+        assertEquals("fav", refreshed?.tag)
+        assertEquals(true, refreshed?.showOnTvHome)
+    }
+
+    @Test
+    fun `a provider removed channel is deleted while user columns of survivors survive`() =
+        runBlocking {
+            val p = playlist()
+            enqueue(
+                m3u(
+                    extInf("One", "http://host/1.ts"),
+                    extInf("Two", "http://host/2.ts"),
+                    extInf("Three", "http://host/3.ts"),
+                ),
+            )
+            importer.refresh(p)
+            val survivor = stored(p.id).first { it.name == "Two" }
+            db.catalogDao().updateStreams(
+                listOf(
+                    survivor.copy(
+                        hidden = true,
+                        customName = "My two",
+                        manualNumber = 2,
+                        tag = "keep",
+                        epgOffsetMinutes = 15,
+                    ),
+                ),
+            )
+
+            enqueue(
+                m3u(
+                    extInf("Two", "http://host/2.ts"),
+                    extInf("Four", "http://host/4.ts"),
+                ),
+            )
+            importer.refresh(p)
+
+            assertEquals(listOf("Two", "Four"), stored(p.id).map { it.name })
+            val refreshed = stored(p.id).first { it.name == "Two" }
+            assertEquals(survivor.id, refreshed.id)
+            assertEquals("My two", refreshed.customName)
+            assertEquals(true, refreshed.hidden)
+            assertEquals(2, refreshed.manualNumber)
+            assertEquals("keep", refreshed.tag)
+            assertEquals(15, refreshed.epgOffsetMinutes)
+        }
 }

@@ -343,8 +343,102 @@ class RoomBenchmarks {
         }
     }
 
-    private fun playlistFixture(count: Int): String = buildString {
+    /**
+     * M7 phase 2 apply-diff benchmark: refresh the fixed 20k catalogue with one
+     * extra channel inserted at the top of the provider list.
+     */
+    @Test
+    fun `catalog import insert at top 20k apply diff benchmark`() {
+        val db = database()
+        val context = RuntimeEnvironment.getApplication()
+        val playlistId = runBlocking { seedPlaylist(db) }
+        val topUrl = "http://127.0.0.1:8080/live/user/pass/new-top.ts"
+        val topEntry = "#EXTINF:-1 tvg-id=\"new-top\" tvg-name=\"New Top SD\"" +
+            " group-title=\"Group 0\" tvg-logo=\"http://127.0.0.1:8000/logo/new.png\"" +
+            " tvg-chno=\"0\",New Top SD\n$topUrl"
+        val baseSpool = stageSpool(context, playlistFixture(20_000))
+        val topSpool = stageSpool(context, playlistFixture(20_000, topEntry))
+        try {
+            val playlist = runBlocking { db.playlistDao().byId(playlistId)!! }
+            val staging = PlaylistStaging(db)
+            val baseFetch = ImportFetchResult(
+                spool = baseSpool,
+                modes = mapOf(StreamKind.LIVE to ImportKindMode.REPLACE),
+                epgUrls = emptyList(),
+            )
+            val topFetch = ImportFetchResult(
+                spool = topSpool,
+                modes = mapOf(StreamKind.LIVE to ImportKindMode.REPLACE),
+                epgUrls = emptyList(),
+            )
+            val database = db.openHelper.writableDatabase
+            fun resetToBase() {
+                database.execSQL("DELETE FROM streams WHERE playlistId = ?", arrayOf<Any?>(playlistId))
+                database.execSQL("DELETE FROM categories WHERE playlistId = ?", arrayOf<Any?>(playlistId))
+                runBlocking {
+                    db.withTransaction { staging.apply(playlist, baseFetch) }
+                }
+            }
+            Bench.measure(
+                name = "catalog import insert at top 20k",
+                runs = 5,
+                warmup = 1,
+                prepare = { resetToBase() },
+            ) {
+                val result = runBlocking {
+                    db.withTransaction { staging.apply(playlist, topFetch) }
+                }
+                assertEquals(20_001, result.live)
+                result
+            }
+            val ordered = runBlocking {
+                db.catalogDao().firstStreams(playlistId, StreamKind.LIVE, null, 3)
+            }
+            assertEquals("New Top SD", ordered.first().name)
+            assertEquals("Channel 0 4K", ordered[1].name)
+            assertEquals("Channel 1 FHD", ordered[2].name)
+        } finally {
+            baseSpool.delete()
+            topSpool.delete()
+            db.close()
+        }
+    }
+
+    private fun stageSpool(context: android.content.Context, fixture: String): ImportSpool {
+        val spool = ImportSpool.create(context)
+        val categories = LinkedHashSet<String>()
+        var ordinal = 0
+        M3uParser().parse(ByteArrayInputStream(fixture.toByteArray(Charsets.UTF_8))) { entry ->
+            val group = entry.group?.takeIf { it.isNotBlank() } ?: "Uncategorised"
+            if (categories.add(group)) spool.category(StreamKind.LIVE, null, group)
+            spool.draft(
+                StreamKind.LIVE,
+                ordinal++,
+                PlaylistDraft(
+                    uid = entry.url,
+                    remoteId = null,
+                    name = entry.name,
+                    url = entry.url,
+                    logoUrl = entry.logoUrl,
+                    epgKey = entry.tvgId?.takeIf { it.isNotBlank() },
+                    tvgName = entry.tvgName,
+                    channelNumber = entry.channelNumber,
+                    categoryRemoteId = null,
+                    categoryName = group,
+                    catchupSource = entry.catchupSource,
+                    catchupDays = entry.catchupDays,
+                    catchupType = entry.catchupType,
+                    isRadio = false,
+                ),
+            )
+        }
+        spool.close()
+        return spool
+    }
+
+    private fun playlistFixture(count: Int, topEntry: String? = null): String = buildString {
         append("#EXTM3U url-tvg=\"http://127.0.0.1/guide.xml\"\n")
+        if (topEntry != null) append(topEntry).append('\n')
         for (index in 0 until count) {
             val quality = when (index % 10) {
                 0 -> "4K"
