@@ -1,0 +1,901 @@
+package com.iptvplayer.core.playback
+
+import android.content.Context
+import android.os.Looper
+import androidx.media3.common.PlaybackException
+import com.iptvplayer.core.account.AccountHealth
+import com.iptvplayer.core.account.AccountRefresher
+import com.iptvplayer.core.account.AccountSnapshot
+import com.iptvplayer.core.common.CatchupResolver
+import com.iptvplayer.core.common.CatchupTemplate
+import com.iptvplayer.core.common.RadioDetector
+import com.iptvplayer.core.data.model.Episode
+import com.iptvplayer.core.data.model.EpgProgram
+import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.data.model.WatchHistory
+import com.iptvplayer.core.data.prefs.PlaybackEngine
+import com.iptvplayer.core.data.prefs.SettingsRepository
+import com.iptvplayer.core.data.repo.CatalogRepository
+import com.iptvplayer.core.data.repo.EpgRepository
+import com.iptvplayer.core.data.repo.PlaylistRepository
+import com.iptvplayer.core.data.repo.SeriesRepository
+import com.iptvplayer.core.data.repo.StreamSourceRepository
+import com.iptvplayer.core.data.repo.StreamStatsRepository
+import com.iptvplayer.core.data.repo.WatchHistoryRepository
+import com.iptvplayer.core.pip.PipController
+import com.iptvplayer.core.player.ExternalPlayer
+import com.iptvplayer.core.player.IptvPlayer
+import com.iptvplayer.core.player.IptvPlayerFactory
+import com.iptvplayer.core.player.PlaybackReload
+import com.iptvplayer.core.player.PlaybackStatus
+import com.iptvplayer.core.player.PlaybackTuning
+import com.iptvplayer.core.player.PlayerState
+import com.iptvplayer.core.player.StreamInfo
+import com.iptvplayer.core.player.TrackChoice
+import com.iptvplayer.core.work.RecordingManager
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Transport-level state: changes only on real playback events. */
+data class TransportState(
+    val status: PlaybackStatus = PlaybackStatus.Idle,
+    val isLive: Boolean = true,
+    /** False for a live stream with no DVR window: nothing to rewind into. */
+    val seekable: Boolean = false,
+) {
+    val isPlaying: Boolean get() = status == PlaybackStatus.Playing
+    val isBusy: Boolean get() = status == PlaybackStatus.Buffering
+    val hasError: Boolean get() = status is PlaybackStatus.Failed
+}
+
+/** Slow telemetry: roughly 1 Hz, read only by the info panel. */
+data class MediaStats(
+    val timeshiftEdgeMs: Long = 0,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val attempt: Int = 0,
+    val error: PlaybackException? = null,
+    val isCasting: Boolean = false,
+    val info: StreamInfo = StreamInfo(),
+    val droppedFrames: Int = 0,
+    val decoderName: String? = null,
+    val matchDisplayFrameRate: Boolean = true,
+)
+
+/** Audio/subtitle choices, updated when the player reports its tracks. */
+data class TrackState(
+    val audioTracks: List<TrackChoice> = emptyList(),
+    val textTracks: List<TrackChoice> = emptyList(),
+)
+
+/**
+ * The app-scoped owner of playback.
+ *
+ * One instance lives for the whole process and owns the single active
+ * [IptvPlayer], its timeshift session and the [PlaybackHandle] owner token that
+ * projects it to the media controls. Screens are views of this session:
+ * leaving a player screen does not release the player, and starting a new
+ * stream reuses or replaces it under one owner instead of letting two
+ * ViewModels fight over global state.
+ *
+ * Commands are validated on the main thread because ExoPlayer only accepts
+ * calls on the thread that created it. The state flows are safe to read from
+ * any thread.
+ */
+@Singleton
+class PlaybackSessionController @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+    private val playerFactory: IptvPlayerFactory,
+    private val settings: SettingsRepository,
+    private val catalog: CatalogRepository,
+    private val epg: EpgRepository,
+    private val series: SeriesRepository,
+    private val playlists: PlaylistRepository,
+    private val recording: RecordingManager,
+    private val pipController: PipController,
+    private val history: WatchHistoryRepository,
+    private val streamSources: StreamSourceRepository,
+    private val streamStats: StreamStatsRepository,
+    private val accountRefresher: AccountRefresher,
+) {
+
+    /** App-scoped work: the session outlives every screen that observes it. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _stream = MutableStateFlow<Stream?>(null)
+    val stream: StateFlow<Stream?> = _stream.asStateFlow()
+
+    private val _episode = MutableStateFlow<Episode?>(null)
+    val episode: StateFlow<Episode?> = _episode.asStateFlow()
+
+    private val _seriesTitle = MutableStateFlow<String?>(null)
+    val seriesTitle: StateFlow<String?> = _seriesTitle.asStateFlow()
+
+    private val _episodeList = MutableStateFlow<List<Episode>>(emptyList())
+    val episodeList: StateFlow<List<Episode>> = _episodeList.asStateFlow()
+
+    private val _channelList = MutableStateFlow<List<Stream>>(emptyList())
+    val channelList: StateFlow<List<Stream>> = _channelList.asStateFlow()
+
+    private val _now = MutableStateFlow<EpgProgram?>(null)
+    val now: StateFlow<EpgProgram?> = _now.asStateFlow()
+
+    private val _next = MutableStateFlow<EpgProgram?>(null)
+    val next: StateFlow<EpgProgram?> = _next.asStateFlow()
+
+    private val _accountHint = MutableStateFlow<String?>(null)
+    val accountHint: StateFlow<String?> = _accountHint.asStateFlow()
+
+    private val _player = MutableStateFlow<IptvPlayer?>(null)
+    val player: StateFlow<IptvPlayer?> = _player.asStateFlow()
+
+    private val _transport = MutableStateFlow(TransportState())
+    val transport: StateFlow<TransportState> = _transport.asStateFlow()
+
+    private val _stats = MutableStateFlow(MediaStats())
+    val stats: StateFlow<MediaStats> = _stats.asStateFlow()
+
+    private val _tracks = MutableStateFlow(TrackState())
+    val tracks: StateFlow<TrackState> = _tracks.asStateFlow()
+
+    /** Leaf state: ticks every 500 ms while a stream plays. */
+    private val _position = MutableStateFlow(0L)
+    val position: StateFlow<Long> = _position.asStateFlow()
+
+    private val _bufferedPosition = MutableStateFlow(0L)
+    val bufferedPosition: StateFlow<Long> = _bufferedPosition.asStateFlow()
+
+    private val _speed = MutableStateFlow(1f)
+    val speed: StateFlow<Float> = _speed.asStateFlow()
+
+    private val _playing = MutableStateFlow(false)
+    val playing: StateFlow<Boolean> = _playing.asStateFlow()
+
+    private val _nowPlaying = MutableStateFlow<NowPlaying?>(null)
+    val nowPlaying: StateFlow<NowPlaying?> = _nowPlaying.asStateFlow()
+
+    /** True while there is a stream or episode loaded in the session. */
+    val isActive: Boolean get() = _stream.value != null || _episode.value != null
+
+    /** Position read on demand by remote control, instead of a ticking flow. */
+    fun positionMs(): Long = _position.value
+
+    private var handleOwner: PlaybackHandle.Owner? = null
+    private val switchLock = Mutex()
+    private val playerLock = Mutex()
+    private var playbackJob: Job? = null
+    private var positionJob: Job? = null
+    private var epgJob: Job? = null
+    private var channelListJob: Job? = null
+    private var statsJob: Job? = null
+    private var seriesMetaJob: Job? = null
+
+    @Volatile private var selectedCategoryId: Long? = null
+    @Volatile private var cachedChannelKey: Pair<Long, StreamKind>? = null
+    @Volatile private var cachedChannels: List<Stream> = emptyList()
+    private var hintStreamId: Long? = null
+    private var resumeWhenVisible = false
+    private var backgroundStarted = false
+    private var watchKey: String? = null
+
+    // ------------------------------------------------------------ commands
+
+    /** Starts the channel/movie of a player route. Explicit user navigation. */
+    fun startStream(
+        streamId: Long,
+        categoryId: Long? = null,
+        catchupStartUtc: Long? = null,
+        catchupEndUtc: Long? = null,
+    ) {
+        requireMainThread()
+        selectedCategoryId = categoryId
+        scope.launch {
+            val start = catalog.channel(streamId)
+            if (start == null) {
+                markFailed()
+                return@launch
+            }
+            // An adopted multiview tile is already playing this exact channel:
+            // finishing its handoff must not restart it.
+            if (_stream.value?.id == start.id && _episode.value == null) return@launch
+            val target = if (catchupStartUtc != null && catchupEndUtc != null) {
+                val playlist = playlists.playlist(start.playlistId)
+                val archive = CatchupResolver.resolve(
+                    type = start.catchupType,
+                    liveUrl = start.streamUrl,
+                    source = start.catchupSource,
+                    startUtcMs = catchupStartUtc,
+                    endUtcMs = catchupEndUtc,
+                    nowUtcMs = System.currentTimeMillis(),
+                    channel = start.epgKey ?: start.uid,
+                    id = start.remoteId ?: start.uid,
+                    login = playlist?.username.orEmpty(),
+                    password = playlist?.password.orEmpty(),
+                )
+                if (archive != null) {
+                    start.copy(streamUrl = CatchupTemplate.absolute(archive, start.streamUrl))
+                } else {
+                    start
+                }
+            } else {
+                start
+            }
+            switchTo(target)
+        }
+    }
+
+    /** Starts one episode of a series. Explicit user navigation. */
+    fun startEpisode(episodeId: Long) {
+        requireMainThread()
+        scope.launch {
+            val target = series.episode(episodeId)
+            if (target == null) {
+                markFailed()
+                return@launch
+            }
+            if (_episode.value?.id == episodeId && _stream.value == null) return@launch
+            switchToEpisode(target)
+        }
+    }
+
+    /** Route with no playable content: reports the same error the UI expects. */
+    fun markFailed(message: String = "") {
+        requireMainThread()
+        _transport.value = TransportState(status = PlaybackStatus.Failed(message))
+    }
+
+    /**
+     * Takes over a player that another owner (Multiview) was already decoding,
+     * so fullscreen keeps the same player instead of creating a second one.
+     */
+    fun adopt(stream: Stream, existing: IptvPlayer, releasePrevious: Boolean = true) {
+        requireMainThread()
+        scope.launch {
+            switchLock.withLock {
+                if (_player.value === existing && _stream.value?.id == stream.id) return@withLock
+                persistProgress()
+                ensureHandle()
+                recording.stop()
+                if (_player.value !== existing) {
+                    cancelPlayerJobs()
+                    if (releasePrevious) _player.value?.release()
+                }
+                loadContext(stream)
+                _stream.value = stream
+                _episode.value = null
+                watchKey = if (stream.kind != StreamKind.LIVE) {
+                    WatchHistory.streamKey(stream.id)
+                } else {
+                    null
+                }
+                publishStream(stream)
+                _player.value = existing
+                attachPlayer(existing)
+                maybeStartBackgroundService(stream)
+                sampleQuality(stream)
+            }
+        }
+    }
+
+    fun play() {
+        requireMainThread()
+        _player.value?.activePlayer?.play()
+    }
+
+    fun pause() {
+        requireMainThread()
+        _player.value?.activePlayer?.pause()
+    }
+
+    fun togglePlayPause() {
+        requireMainThread()
+        val player = _player.value?.activePlayer ?: return
+        // Follow the session's own transport state, not the raw Media3 flag:
+        // it is the same state the notification and the remote read.
+        if (_playing.value) player.pause() else player.play()
+    }
+
+    fun next() {
+        requireMainThread()
+        zap(1)
+    }
+
+    fun previous() {
+        requireMainThread()
+        zap(-1)
+    }
+
+    fun zapTo(target: Stream) {
+        requireMainThread()
+        if (target.id == _stream.value?.id) return
+        scope.launch { switchTo(target) }
+    }
+
+    fun zapToEpisode(target: Episode) {
+        requireMainThread()
+        if (target.id == _episode.value?.id) return
+        scope.launch { switchToEpisode(target) }
+    }
+
+    fun seekTo(positionMs: Long) {
+        requireMainThread()
+        _player.value?.activePlayer?.seekTo(positionMs)
+    }
+
+    /** Seeks by [deltaMs], bounded by the buffer while watching live. */
+    fun seekBy(deltaMs: Long) {
+        requireMainThread()
+        val upper = if (_stream.value?.kind == StreamKind.LIVE) {
+            _bufferedPosition.value.takeIf { it > 0 } ?: Long.MAX_VALUE
+        } else {
+            Long.MAX_VALUE
+        }
+        seekTo((_position.value + deltaMs).coerceIn(0L, upper))
+    }
+
+    fun goLive() {
+        requireMainThread()
+        _player.value?.seekToLiveEdge()
+    }
+
+    fun setVolume(value: Float) {
+        requireMainThread()
+        _player.value?.setVolume(value.coerceIn(0f, 1f))
+    }
+
+    fun retry() {
+        requireMainThread()
+        _player.value?.retry()
+    }
+
+    fun retryNextSource() {
+        requireMainThread()
+        _player.value?.retryNextSource()
+    }
+
+    fun selectAudioTrack(choice: TrackChoice) {
+        requireMainThread()
+        _player.value?.selectAudioTrack(choice)
+        _stream.value?.let { stream ->
+            scope.launch { catalog.setStreamPreferences(stream, audioLanguage = choice.language) }
+        }
+    }
+
+    fun selectTextTrack(choice: TrackChoice?) {
+        requireMainThread()
+        _player.value?.selectTextTrack(choice)
+        _stream.value?.let { stream ->
+            scope.launch { catalog.setStreamPreferences(stream, subtitleLanguage = choice?.language) }
+        }
+    }
+
+    fun addExternalSubtitle(uri: android.net.Uri, mime: String?, language: String?) {
+        requireMainThread()
+        _player.value?.addExternalSubtitle(uri, mime, language)
+    }
+
+    fun setSpeed(value: Float) {
+        requireMainThread()
+        _speed.value = value
+        _player.value?.setSpeed(value)
+    }
+
+    fun setVideoSharpening(value: Boolean) {
+        requireMainThread()
+        scope.launch { settings.setVideoSharpening(value) }
+        _player.value?.setVideoSharpening(value)
+    }
+
+    /** Rebuilds the pipeline in place when audio delay changes. */
+    fun setAudioDelay(ms: Int) {
+        requireMainThread()
+        scope.launch {
+            val snapshot = settings.settings.first()
+            val current = PlaybackTuning(snapshot.audioDelayMs, snapshot.useHardwareDecoding)
+            if (!PlaybackReload.needsReload(current, current.copy(audioDelayMs = ms))) return@launch
+            settings.setAudioDelay(ms)
+            reloadPlayer()
+        }
+    }
+
+    /** Rebuilds the pipeline in place when hardware decoding changes. */
+    fun setHardwareDecoding(value: Boolean) {
+        requireMainThread()
+        scope.launch {
+            val snapshot = settings.settings.first()
+            val current = PlaybackTuning(snapshot.audioDelayMs, snapshot.useHardwareDecoding)
+            if (!PlaybackReload.needsReload(current, current.copy(hardwareDecoding = value))) return@launch
+            settings.setHardwareDecoding(value)
+            reloadPlayer()
+        }
+    }
+
+    /**
+     * Called when the player screen leaves the foreground. Background audio
+     * keeps running when its foreground service was started; otherwise the
+     * stream pauses and [onForeground] resumes it.
+     */
+    fun onBackground() {
+        requireMainThread()
+        scope.launch { persistProgress() }
+        if (backgroundStarted) {
+            resumeWhenVisible = false
+            return
+        }
+        val active = _player.value ?: return
+        resumeWhenVisible = active.activePlayer.isPlaying
+        active.activePlayer.pause()
+    }
+
+    fun onForeground() {
+        requireMainThread()
+        if (!resumeWhenVisible) return
+        resumeWhenVisible = false
+        _player.value?.activePlayer?.play()
+    }
+
+    /** Stops playback for good. Only an explicit user action (or handoff) calls this. */
+    fun stop() {
+        requireMainThread()
+        scope.launch {
+            switchLock.withLock {
+                stopInternal()
+            }
+        }
+    }
+
+    suspend fun findByNumber(number: Int): Stream? {
+        val playlistId = _stream.value?.playlistId ?: return null
+        return playlistChannels(playlistId, StreamKind.LIVE)
+            .firstOrNull { (it.manualNumber ?: it.channelNumber) == number }
+    }
+
+    // ------------------------------------------------------------ session internals
+
+    private fun requireMainThread() {
+        check(Looper.getMainLooper().isCurrentThread) {
+            "PlaybackSessionController commands must run on the main thread"
+        }
+    }
+
+    private fun ensureHandle() {
+        if (handleOwner?.isActive == true) return
+        handleOwner = PlaybackHandle.install(
+            actions = PlaybackHandle.Actions(
+                play = { play() },
+                pause = { pause() },
+                next = { next() },
+                previous = { previous() },
+                seek = { position -> seekTo(position) },
+                stop = { pause() },
+            ),
+            positionMs = { _position.value },
+        )
+    }
+
+    private fun publishStream(stream: Stream?) {
+        _stream.value = stream
+        val nowPlaying = stream?.let {
+            NowPlaying(it.id, it.displayName, it.streamUrl, it.kind)
+        }
+        _nowPlaying.value = nowPlaying
+        handleOwner?.setNowPlaying(nowPlaying)
+    }
+
+    private fun attachPlayer(created: IptvPlayer) {
+        playbackJob?.cancel()
+        playbackJob = scope.launch {
+            created.state.collect { state -> publishState(state) }
+        }
+        positionJob?.cancel()
+        positionJob = scope.launch {
+            var ticks = 0
+            while (true) {
+                val p = _player.value?.activePlayer
+                if (p != null) {
+                    _position.value = p.currentPosition
+                    _bufferedPosition.value = p.bufferedPosition
+                }
+                // Persist every 10 s: often enough to survive a process death,
+                // rare enough to stay off the write path during playback.
+                ticks++
+                if (ticks % 20 == 0) persistProgress()
+                delay(500)
+            }
+        }
+    }
+
+    private fun cancelPlayerJobs() {
+        playbackJob?.cancel()
+        playbackJob = null
+        positionJob?.cancel()
+        positionJob = null
+    }
+
+    private fun cancelContextJobs() {
+        epgJob?.cancel()
+        epgJob = null
+        channelListJob?.cancel()
+        channelListJob = null
+        statsJob?.cancel()
+        statsJob = null
+        seriesMetaJob?.cancel()
+        seriesMetaJob = null
+    }
+
+    private fun publishState(state: PlayerState) {
+        _transport.value = TransportState(
+            status = state.status,
+            isLive = state.isLive,
+            seekable = state.seekable,
+        )
+        _stats.value = MediaStats(
+            timeshiftEdgeMs = state.timeshiftEdgeMs,
+            videoWidth = state.videoWidth,
+            videoHeight = state.videoHeight,
+            attempt = state.attempt,
+            error = state.error,
+            isCasting = state.isCasting,
+            info = state.info,
+            droppedFrames = state.droppedFrames,
+            decoderName = state.decoderName,
+            matchDisplayFrameRate = state.matchDisplayFrameRate,
+        )
+        _tracks.value = TrackState(
+            audioTracks = state.audioTracks,
+            textTracks = state.textTracks,
+        )
+        _playing.value = state.isPlaying
+        handleOwner?.setPlaying(state.isPlaying)
+
+        pipController.updatePlayback(
+            isPlaying = state.isPlaying,
+            videoWidth = state.videoWidth,
+            videoHeight = state.videoHeight,
+        )
+        val terminal = state.status == PlaybackStatus.Paused ||
+            state.status == PlaybackStatus.Ended ||
+            state.status is PlaybackStatus.Failed
+        if (backgroundStarted && terminal) stopBackgroundService()
+        if (state.status == PlaybackStatus.Ended) {
+            watchKey?.let { key ->
+                scope.launch { history.clear(key) }
+            }
+        }
+        val failed = state.status is PlaybackStatus.Failed
+        val stream = _stream.value
+        if (failed && stream != null && hintStreamId != stream.id) {
+            hintStreamId = stream.id
+            scope.launch { _accountHint.value = buildAccountHint(stream) }
+        }
+    }
+
+    private fun stopBackgroundService() {
+        if (!backgroundStarted) return
+        backgroundStarted = false
+        PlaybackService.stop(context)
+    }
+
+    private fun stopInternal() {
+        cancelContextJobs()
+        cancelPlayerJobs()
+        recording.stop()
+        _player.value?.release()
+        _player.value = null
+        stopBackgroundService()
+        handleOwner?.release()
+        handleOwner = null
+        pipController.clearPlayback()
+        hintStreamId = null
+        resumeWhenVisible = false
+        watchKey = null
+        selectedCategoryId = null
+        _stream.value = null
+        _episode.value = null
+        _seriesTitle.value = null
+        _episodeList.value = emptyList()
+        _channelList.value = emptyList()
+        _now.value = null
+        _next.value = null
+        _accountHint.value = null
+        _transport.value = TransportState()
+        _stats.value = MediaStats()
+        _tracks.value = TrackState()
+        _position.value = 0L
+        _bufferedPosition.value = 0L
+        _speed.value = 1f
+        _playing.value = false
+        _nowPlaying.value = null
+    }
+
+    private fun zap(offset: Int) {
+        val episodes = _episodeList.value
+        if (episodes.isNotEmpty()) {
+            zapEpisode(episodes, offset)
+            return
+        }
+        val list = _channelList.value
+        val current = _stream.value ?: return
+        if (list.size < 2) return
+        val index = list.indexOfFirst { it.id == current.id }
+        if (index < 0) return
+        val target = list[(index + offset + list.size) % list.size]
+        scope.launch { switchTo(target) }
+    }
+
+    private fun zapEpisode(episodes: List<Episode>, offset: Int) {
+        val current = _episode.value ?: return
+        if (episodes.size < 2) return
+        val index = episodes.indexOfFirst { it.id == current.id }
+        if (index < 0) return
+        val target = episodes[(index + offset + episodes.size) % episodes.size]
+        scope.launch { switchToEpisode(target) }
+    }
+
+    private suspend fun switchTo(target: Stream, startOverride: Long? = null) = switchLock.withLock {
+        // The external engine is a hand-off: another app plays it.
+        if (settings.settings.first().playbackEngine == PlaybackEngine.External) {
+            ExternalPlayer.open(context, target.streamUrl, target.displayName)
+            return@withLock
+        }
+
+        // Save the previous movie/episode before the key changes.
+        persistProgress()
+        // A recording is tied to one channel: zapping stops it instead of
+        // leaving a parallel download of the old stream running.
+        recording.stop()
+        ensureHandle()
+        publishStream(target)
+        _episode.value = null
+        _seriesTitle.value = null
+        _episodeList.value = emptyList()
+        watchKey = if (target.kind != StreamKind.LIVE) {
+            WatchHistory.streamKey(target.id)
+        } else {
+            null
+        }
+        loadContext(target)
+
+        val stored = if (target.kind != StreamKind.LIVE) {
+            history.position(WatchHistory.streamKey(target.id))
+        } else {
+            0L
+        }
+        _accountHint.value = null
+        hintStreamId = null
+        val resume = PlaybackReload.resumePosition(target.kind, startOverride, stored)
+        // The user's extra URLs for this channel ride after the playlist one.
+        val alternatives = if (target.kind == StreamKind.LIVE) {
+            streamSources.forStream(target.id).map { it.url }
+        } else {
+            emptyList()
+        }
+        val active = player()
+        active.play(target, startPositionMs = resume, alternatives = alternatives)
+        maybeStartBackgroundService(target)
+        sampleQuality(target)
+    }
+
+    /** Bookkeeping shared by every way of starting a stream. */
+    private fun loadContext(target: Stream) {
+        _now.value = null
+        _next.value = null
+        // The guide read is bound to this target: cancelled on the next switch,
+        // and published only while this channel is still the one on screen.
+        epgJob?.cancel()
+        epgJob = scope.launch {
+            val (current, upcoming) = epg.nowNext(target)
+            if (_stream.value?.id == target.id) {
+                _now.value = current
+                _next.value = upcoming
+            }
+        }
+        // Same for the zap list: a slower read of the previous target must not
+        // overwrite the list of the channel being watched.
+        channelListJob?.cancel()
+        channelListJob = scope.launch {
+            val channels = playlistChannels(target.playlistId, target.kind)
+            // Zapping follows the category the viewer is actually browsing:
+            // the whole playlist when none is selected.
+            val categoryId = selectedCategoryId
+            _channelList.value = if (categoryId == null) channels else channels.filter {
+                it.categoryId == categoryId
+            }
+        }
+    }
+
+    private fun sampleQuality(target: Stream) {
+        // One sample after the stream has settled: what the channel really
+        // delivers, for the quality badge in the list.
+        statsJob?.cancel()
+        if (target.kind != StreamKind.LIVE) return
+        statsJob = scope.launch {
+            delay(QUALITY_SAMPLE_DELAY_MS)
+            if (_stream.value?.id != target.id) return@launch
+            // Through the timeshift proxy the bytes come from loopback, so a
+            // measured throughput would describe the disk, not the channel.
+            if (_stats.value.timeshiftEdgeMs > 0) return@launch
+            val info = _stats.value.info
+            val bitrate = if (info.videoBitrate > 0) {
+                info.videoBitrate.toLong()
+            } else {
+                info.bitrate
+            }
+            streamStats.record(
+                streamId = target.id,
+                width = info.videoWidth,
+                height = info.videoHeight,
+                bitrateBps = bitrate,
+            )
+        }
+    }
+
+    /**
+     * Starts the foreground service while the app is still in front, which is
+     * the only moment Android lets it start. Radio always gets it; video only
+     * when the viewer asked for background audio.
+     */
+    private suspend fun maybeStartBackgroundService(stream: Stream) {
+        val radio = RadioDetector.isRadio(stream.name, null, stream.streamUrl)
+        if (!radio && !settings.settings.first().backgroundAudio) return
+        PlaybackService.start(context, stream.displayName)
+        backgroundStarted = true
+    }
+
+    private suspend fun switchToEpisode(target: Episode) = switchLock.withLock {
+        persistProgress()
+        recording.stop()
+        ensureHandle()
+        // An episode is not a channel: retire the previous channel state and
+        // the work that could still publish it, so nothing stale lands later.
+        epgJob?.cancel()
+        epgJob = null
+        channelListJob?.cancel()
+        channelListJob = null
+        statsJob?.cancel()
+        statsJob = null
+        publishStream(null)
+        _episode.value = target
+        watchKey = WatchHistory.episodeKey(target.id)
+        _now.value = null
+        _next.value = null
+
+        seriesMetaJob?.cancel()
+        seriesMetaJob = scope.launch {
+            val title = catalog.channel(target.streamId)?.displayName
+            val episodes = series.episodes(target.streamId).first()
+            if (_episode.value?.id == target.id) {
+                _seriesTitle.value = title
+                _episodeList.value = episodes
+            }
+        }
+
+        val resume = history.position(WatchHistory.episodeKey(target.id))
+        player().play(target.streamUrl, StreamKind.SERIES, startPositionMs = resume)
+    }
+
+    private suspend fun player(): IptvPlayer = playerLock.withLock {
+        _player.value?.let { return it }
+        val created = playerFactory.create()
+        _player.value = created
+        attachPlayer(created)
+        created
+    }
+
+    private suspend fun reloadPlayer() {
+        val target = _stream.value ?: return
+        val current = _player.value?.activePlayer
+        val captured = current?.currentPosition
+        val wasPlaying = current?.isPlaying == true
+        playerLock.withLock {
+            _player.value?.release()
+            _player.value = null
+        }
+        cancelPlayerJobs()
+        switchTo(target, startOverride = captured)
+        if (!wasPlaying) _player.value?.activePlayer?.pause()
+    }
+
+    private suspend fun persistProgress() {
+        val key = watchKey ?: return
+        val player = _player.value?.activePlayer ?: return
+        val position = player.currentPosition
+        val duration = player.duration
+        if (duration <= 0 || position <= 0) return
+        val episode = _episode.value
+        val stream = _stream.value
+        if (episode != null) {
+            history.save(
+                WatchHistory(
+                    key = key,
+                    playlistId = episode.playlistId,
+                    streamId = episode.streamId,
+                    episodeId = episode.id,
+                    kind = StreamKind.SERIES,
+                    title = episode.title,
+                    subtitle = _seriesTitle.value,
+                    artworkUrl = episode.logoUrl,
+                    positionMs = position,
+                    durationMs = duration,
+                ),
+            )
+        } else if (stream != null && stream.kind != StreamKind.LIVE) {
+            history.save(
+                WatchHistory(
+                    key = key,
+                    playlistId = stream.playlistId,
+                    streamId = stream.id,
+                    kind = stream.kind,
+                    title = stream.displayName,
+                    artworkUrl = stream.effectiveLogoUrl,
+                    positionMs = position,
+                    durationMs = duration,
+                ),
+            )
+        }
+    }
+
+    /**
+     * The playlist's channels, loaded once per playlist/kind for the lifetime
+     * of the session. Every zap used to read all 20k rows again.
+     */
+    private suspend fun playlistChannels(playlistId: Long, kind: StreamKind): List<Stream> {
+        val key = playlistId to kind
+        if (cachedChannelKey == key) return cachedChannels
+        val loaded = catalog.channelsOf(playlistId, kind)
+        cachedChannelKey = key
+        cachedChannels = loaded
+        return loaded
+    }
+
+    /**
+     * Asks the provider why it refused, then explains it in one sentence.
+     * M3U and Stalker playlists have no account API, so they stay silent.
+     */
+    private suspend fun buildAccountHint(target: Stream): String? {
+        val playlist = playlists.playlist(target.playlistId) ?: return null
+        val fresh = accountRefresher.refresh(playlist.id)
+        val snapshot = fresh ?: AccountSnapshot(
+            status = playlist.accountStatus,
+            expiresAtEpochSeconds = playlist.accountExpiresAt,
+            maxConnections = playlist.accountMaxConnections,
+            activeConnections = playlist.accountActiveConnections,
+            trial = playlist.accountTrial,
+        )
+        val nowSeconds = System.currentTimeMillis() / 1000
+        return AccountHealth.failureHint(
+            state = AccountHealth.state(snapshot, nowSeconds),
+            connections = AccountHealth.connections(
+                snapshot.activeConnections,
+                snapshot.maxConnections,
+            ),
+            daysLeft = AccountHealth.daysLeft(
+                snapshot.expiresAtEpochSeconds,
+                nowSeconds,
+            ),
+            exhausted = AccountHealth.exhausted(
+                snapshot.activeConnections,
+                snapshot.maxConnections,
+            ),
+        )
+    }
+
+    private companion object {
+        /** Long enough for the bitrate estimate to settle, short enough for a zap. */
+        const val QUALITY_SAMPLE_DELAY_MS = 20_000L
+    }
+}

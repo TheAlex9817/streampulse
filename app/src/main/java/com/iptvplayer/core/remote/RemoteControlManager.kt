@@ -12,7 +12,7 @@ import com.iptvplayer.core.common.bestEffort
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.di.ApplicationScope
-import com.iptvplayer.core.playback.PlaybackHandle
+import com.iptvplayer.core.playback.PlaybackSessionController
 import com.iptvplayer.core.sync.LanAddress
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -41,6 +41,7 @@ class RemoteControlManager @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val settings: SettingsRepository,
     private val catalog: CatalogRepository,
+    private val playbackSession: PlaybackSessionController,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
 
@@ -65,13 +66,13 @@ class RemoteControlManager @Inject constructor(
 
     private val target = object : RemoteTarget {
         override fun state(): RemoteState {
-            val now = PlaybackHandle.nowPlaying.value
-            val playing = PlaybackHandle.playing.value
+            val now = playbackSession.nowPlaying.value
+            val playing = playbackSession.playing.value
             return RemoteState(
                 device = _status.value.deviceName,
                 title = now?.title.orEmpty(),
                 playing = playing,
-                positionMs = if (playing) PlaybackHandle.positionMs() else 0L,
+                positionMs = if (playing) playbackSession.positionMs() else 0L,
                 kind = now?.kind?.name ?: "LIVE",
             )
         }
@@ -92,17 +93,17 @@ class RemoteControlManager @Inject constructor(
         }
 
         override fun control(action: String, positionMs: Long?): Boolean {
-            if (PlaybackHandle.actions == null) return false
+            if (!playbackSession.isActive) return false
             if (action == RemoteActions.SEEK && (positionMs == null || positionMs < 0)) return false
             main.post {
-                val actions = PlaybackHandle.actions ?: return@post
+                if (!playbackSession.isActive) return@post
                 bestEffort {
                     when (action) {
-                        RemoteActions.PLAY, RemoteActions.RESUME -> actions.play()
-                        RemoteActions.PAUSE, RemoteActions.STOP -> actions.stop()
-                        RemoteActions.NEXT -> actions.next()
-                        RemoteActions.PREVIOUS -> actions.previous()
-                        RemoteActions.SEEK -> actions.seek(positionMs ?: 0L)
+                        RemoteActions.PLAY, RemoteActions.RESUME -> playbackSession.play()
+                        RemoteActions.PAUSE, RemoteActions.STOP -> playbackSession.pause()
+                        RemoteActions.NEXT -> playbackSession.next()
+                        RemoteActions.PREVIOUS -> playbackSession.previous()
+                        RemoteActions.SEEK -> playbackSession.seekTo(positionMs ?: 0L)
                     }
                 }
             }

@@ -56,6 +56,10 @@ class IptvApplication : Application(), Configuration.Provider, SingletonImageLoa
     @Inject
     lateinit var remoteControl: com.iptvplayer.core.remote.RemoteControlManager
 
+    /** App-scoped playback owner; the background service drives this session. */
+    @Inject
+    lateinit var playbackSession: com.iptvplayer.core.playback.PlaybackSessionController
+
     @Inject
     @ApplicationScope
     lateinit var appScope: CoroutineScope

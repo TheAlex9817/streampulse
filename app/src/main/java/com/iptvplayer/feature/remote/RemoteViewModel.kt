@@ -3,7 +3,7 @@ package com.iptvplayer.feature.remote
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.iptvplayer.core.playback.PlaybackHandle
+import com.iptvplayer.core.playback.PlaybackSessionController
 import com.iptvplayer.core.remote.RemoteBrowser
 import com.iptvplayer.core.remote.RemoteClient
 import com.iptvplayer.core.remote.RemoteCommand
@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class RemoteViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
+    private val playbackSession: PlaybackSessionController,
 ) : ViewModel() {
 
     data class Peer(val device: RemoteDevice, val state: RemoteState?)
@@ -51,7 +52,7 @@ class RemoteViewModel @Inject constructor(
     val refused: StateFlow<Boolean> = _refused.asStateFlow()
 
     /** What this device is showing, to send it to the peer. */
-    val nowPlaying = PlaybackHandle.nowPlaying
+    val nowPlaying = playbackSession.nowPlaying
 
     private var browser: RemoteBrowser? = null
     private var poll: Job? = null
@@ -136,7 +137,7 @@ class RemoteViewModel @Inject constructor(
 
     /** Sends whatever this device is playing right now. */
     fun sendCurrent() {
-        val now = PlaybackHandle.nowPlaying.value ?: return
+        val now = playbackSession.nowPlaying.value ?: return
         send(
             RemoteCommand(
                 action = com.iptvplayer.core.remote.RemoteActions.PLAY,

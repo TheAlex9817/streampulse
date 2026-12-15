@@ -15,6 +15,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
 import androidx.core.content.ContextCompat
+import com.iptvplayer.IptvApplication
 import com.iptvplayer.MainActivity
 import com.iptvplayer.core.R
 import kotlinx.coroutines.CoroutineScope
@@ -27,10 +28,10 @@ import kotlinx.coroutines.launch
  * Keeps the process alive while audio plays with the screen off and exposes it
  * to the system media controls.
  *
- * It does not own the player: the ViewModel publishes the actions through
- * [PlaybackHandle]. A [MediaSession] receives the headset buttons and the
- * notification is a MediaStyle one bound to that session, so the system draws
- * the transport controls.
+ * It does not own the player or its state: it is an OS adapter for the
+ * app-scoped [PlaybackSessionController]. Every transport button and media
+ * session callback goes through that single session, so the notification, the
+ * headset and the remote all drive the same player.
  */
 class PlaybackService : Service() {
 
@@ -38,23 +39,51 @@ class PlaybackService : Service() {
     private lateinit var session: MediaSession
     private var title: String = ""
     private var foregroundStarted = false
+    private var observing = false
+
+    /** Test seam; production resolves the app-scoped session from the application. */
+    internal var sessionOverride: PlaybackSessionController? = null
+
+    private val playbackSession: PlaybackSessionController?
+        get() = sessionOverride ?: (application as? IptvApplication)?.playbackSession
 
     override fun onCreate() {
         super.onCreate()
         session = MediaSession(this, "StreamPulse").apply {
             setCallback(
                 object : MediaSession.Callback() {
-                    override fun onPlay() = PlaybackHandle.actions?.play() ?: Unit
-                    override fun onPause() = PlaybackHandle.actions?.pause() ?: Unit
-                    override fun onSkipToNext() = PlaybackHandle.actions?.next() ?: Unit
-                    override fun onSkipToPrevious() = PlaybackHandle.actions?.previous() ?: Unit
-                    override fun onStop() = PlaybackHandle.actions?.pause() ?: Unit
+                    override fun onPlay() {
+                        playbackSession?.play()
+                    }
+
+                    override fun onPause() {
+                        playbackSession?.pause()
+                    }
+
+                    override fun onSkipToNext() {
+                        playbackSession?.next()
+                    }
+
+                    override fun onSkipToPrevious() {
+                        playbackSession?.previous()
+                    }
+
+                    override fun onStop() {
+                        playbackSession?.pause()
+                    }
                 },
             )
             isActive = true
         }
+        observeSession()
+    }
+
+    private fun observeSession() {
+        if (observing) return
+        val active = playbackSession ?: return
+        observing = true
         scope.launch {
-            PlaybackHandle.playing.collect { playing ->
+            active.playing.collect { playing ->
                 if (foregroundStarted) publish(playing)
             }
         }
@@ -63,18 +92,19 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        observeSession()
         when (intent?.action) {
             ACTION_PREVIOUS -> {
-                PlaybackHandle.actions?.previous()
+                playbackSession?.previous()
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE -> {
-                val actions = PlaybackHandle.actions ?: return START_NOT_STICKY
-                if (PlaybackHandle.playing.value) actions.pause() else actions.play()
+                val active = playbackSession ?: return START_NOT_STICKY
+                active.togglePlayPause()
                 return START_NOT_STICKY
             }
             ACTION_NEXT -> {
-                PlaybackHandle.actions?.next()
+                playbackSession?.next()
                 return START_NOT_STICKY
             }
         }
@@ -85,14 +115,15 @@ class PlaybackService : Service() {
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, getString(R.string.playback_background_title))
                 .build(),
         )
-        val notification = notification(PlaybackHandle.playing.value)
+        val playing = playbackSession?.playing?.value == true
+        val notification = notification(playing)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
         foregroundStarted = true
-        publish(PlaybackHandle.playing.value)
+        publish(playing)
         return START_NOT_STICKY
     }
 

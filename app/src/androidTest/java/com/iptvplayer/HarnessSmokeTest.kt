@@ -14,6 +14,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -33,9 +34,13 @@ class HarnessSmokeTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
+    private val isTvDevice: Boolean
+        get() = com.iptvplayer.core.common.DeviceType.isTv(compose.activity)
+
     @Before
-    fun freezePhoneWidth() {
+    fun pinInitialLayout() {
         setDensity("reset")
+        // A television always uses the dock; a phone starts on the compact path.
         waitForDockLayout(expected = false)
     }
 
@@ -53,6 +58,7 @@ class HarnessSmokeTest {
 
     @Test
     fun phonePathReachesLiveScreen() {
+        assumeFalse("A TV has no compact phone branch", isTvDevice)
         waitForDockLayout(expected = false)
         assertLiveScreenReached()
         assertTrue("Search tab should be in the phone bottom bar", searchTabInBottomHalf())
@@ -70,11 +76,11 @@ class HarnessSmokeTest {
     fun backStackSurvivesConfigurationChange() {
         waitForDockLayout(expected = false)
         compose.onNodeWithContentDescription("Settings").performClick()
-        compose.onNodeWithText("Profiles").assertIsDisplayed()
+        compose.onAllNodesWithText("Profiles").onFirst().assertIsDisplayed()
 
         compose.activityRule.scenario.recreate()
 
-        compose.onNodeWithText("Profiles").assertIsDisplayed()
+        compose.onAllNodesWithText("Profiles").onFirst().assertIsDisplayed()
     }
 
     @Test
@@ -102,9 +108,10 @@ class HarnessSmokeTest {
     }
 
     private fun waitForDockLayout(expected: Boolean) {
+        val dock = expected || isTvDevice
         compose.waitUntil(timeoutMillis = 10_000) {
             runCatching {
-                if (expected) searchTabInTopHalf() else searchTabInBottomHalf()
+                if (dock) searchTabInTopHalf() else searchTabInBottomHalf()
             }.getOrDefault(false)
         }
     }

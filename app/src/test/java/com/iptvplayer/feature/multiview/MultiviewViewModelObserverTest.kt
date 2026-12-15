@@ -14,6 +14,7 @@ import com.iptvplayer.testsupport.callOnClearedForTest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -87,6 +88,7 @@ class MultiviewViewModelObserverTest {
             playlists = stack.playlists,
             playerFactory = stack.playerFactory,
             pipController = stack.pip,
+            playbackSession = stack.playbackSession,
             settings = stack.settings,
             context = stack.context,
         )
@@ -119,6 +121,49 @@ class MultiviewViewModelObserverTest {
                     val ratio = stack.pip.state.value.aspectRatio
                     kotlin.math.abs(ratio.numerator.toFloat() / ratio.denominator - 16f / 9f) < 0.02f
                 },
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
+    fun `fullscreen hands the tile player to the app session and restores on return`() = runBlocking {
+        val viewModel = MultiviewViewModel(
+            savedStateHandle = SavedStateHandle(),
+            catalog = stack.catalog,
+            playlists = stack.playlists,
+            playerFactory = stack.playerFactory,
+            pipController = stack.pip,
+            playbackSession = stack.playbackSession,
+            settings = stack.settings,
+            context = stack.context,
+        )
+        try {
+            assertTrue(
+                "mosaic did not restore",
+                awaitCondition { viewModel.slots.value.getOrNull(0)?.stream?.id == first.id },
+            )
+            val tilePlayer = viewModel.slots.value[0]!!.player
+
+            val handed = viewModel.handoffFullscreen(0)
+
+            assertEquals(first.id, handed?.id)
+            assertTrue(
+                "the session did not take the handed-off stream",
+                awaitCondition { stack.playbackSession.stream.value?.id == first.id },
+            )
+            org.junit.Assert.assertSame(
+                "fullscreen must reuse the tile player instead of a second owner",
+                tilePlayer,
+                stack.playbackSession.player.value,
+            )
+            assertTrue("handoff must release the mosaic slots", viewModel.slots.value.all { it == null })
+
+            viewModel.restoreAfterHandoff()
+            assertTrue(
+                "mosaic did not rebuild after returning from fullscreen",
+                awaitCondition { viewModel.slots.value.getOrNull(0)?.stream?.id == first.id },
             )
         } finally {
             viewModel.callOnClearedForTest()

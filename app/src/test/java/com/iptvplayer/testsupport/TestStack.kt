@@ -27,6 +27,7 @@ import com.iptvplayer.core.data.repo.StreamSourceRepository
 import com.iptvplayer.core.data.repo.StreamStatsRepository
 import com.iptvplayer.core.data.repo.WatchHistoryRepository
 import com.iptvplayer.core.pip.PipController
+import com.iptvplayer.core.playback.PlaybackSessionController
 import com.iptvplayer.core.player.IptvPlayerFactory
 import com.iptvplayer.core.reminders.ReminderSwitcher
 import com.iptvplayer.core.security.ParentalGate
@@ -97,8 +98,25 @@ internal class TestStack {
         db.watchHistoryDao(),
         SettingsActiveProfile(settings, profiles),
     )
+    val playbackSession = PlaybackSessionController(
+        context = context,
+        playerFactory = playerFactory,
+        settings = settings,
+        catalog = catalog,
+        epg = epg,
+        series = series,
+        playlists = playlists,
+        recording = recording,
+        pipController = pip,
+        history = history,
+        streamSources = streamSources,
+        streamStats = streamStats,
+        accountRefresher = accountRefresher,
+    )
 
     fun close() {
+        playbackSession.stop()
+        shadowOf(Looper.getMainLooper()).idle()
         scope.cancel()
         db.close()
         dir.deleteRecursively()

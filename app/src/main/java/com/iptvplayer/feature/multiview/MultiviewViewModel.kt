@@ -10,6 +10,7 @@ import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.data.repo.PlaylistRepository
 import com.iptvplayer.core.pip.PipController
+import com.iptvplayer.core.playback.PlaybackSessionController
 import com.iptvplayer.core.player.IptvPlayer
 import com.iptvplayer.core.player.IptvPlayerFactory
 import com.iptvplayer.core.ui.navigation.MultiviewRoute
@@ -48,6 +49,7 @@ class MultiviewViewModel @Inject constructor(
     private val playlists: PlaylistRepository,
     private val playerFactory: IptvPlayerFactory,
     private val pipController: PipController,
+    private val playbackSession: PlaybackSessionController,
     private val settings: SettingsRepository,
     @param:dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
 ) : ViewModel() {
@@ -103,6 +105,7 @@ class MultiviewViewModel @Inject constructor(
 
     private var searchJob: Job? = null
     private var stateJob: Job? = null
+    private var handedOff = false
 
     init {
         launchSearch()
@@ -270,6 +273,35 @@ class MultiviewViewModel @Inject constructor(
         _slots.value = mutable
         setActive(_active.value)
         persist()
+    }
+
+    /**
+     * Fullscreen hands the focused tile's session to the app-scoped
+     * [PlaybackSessionController] instead of letting the player route create a
+     * second owner. The other tiles are released first: nine decoders must not
+     * stay alive behind the fullscreen player.
+     */
+    fun handoffFullscreen(index: Int): Stream? {
+        val slot = _slots.value.getOrNull(index) ?: return null
+        _slots.value.forEachIndexed { i, other ->
+            if (i != index && other != null) other.player.release()
+        }
+        _slots.value = List(_slots.value.size) { null }
+        _active.value = 0
+        stateJob?.cancel()
+        stateJob = null
+        handedOff = true
+        playbackSession.adopt(slot.stream, slot.player)
+        return slot.stream
+    }
+
+    /** Rebuilds the mosaic after coming back from a fullscreen handoff. */
+    fun restoreAfterHandoff() {
+        if (!handedOff) return
+        handedOff = false
+        if (_slots.value.all { it == null }) {
+            viewModelScope.launch { restore() }
+        }
     }
 
     fun setPipMode(inPip: Boolean) {

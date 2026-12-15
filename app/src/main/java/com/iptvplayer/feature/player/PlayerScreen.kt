@@ -88,7 +88,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -157,6 +156,7 @@ import com.iptvplayer.core.ui.theme.LocalIsTv
 import com.iptvplayer.feature.live.ChannelLogo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 
 /**
@@ -202,9 +202,14 @@ fun PlayerScreen(
             }
         }
     }
+    // The screen is a view of the app-scoped session. Explicit user entry starts
+    // playback; leaving through back stops it. Rotation/navigation never owns it.
+    LaunchedEffect(Unit) { viewModel.start() }
     val stream by viewModel.stream.collectAsStateWithLifecycle()
     val player by viewModel.player.collectAsStateWithLifecycle()
-    val playback by viewModel.playback.collectAsStateWithLifecycle()
+    val transport by viewModel.transport.collectAsStateWithLifecycle()
+    val stats by viewModel.stats.collectAsStateWithLifecycle()
+    val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val aspectRatio by viewModel.aspectRatio.collectAsStateWithLifecycle()
     val now by viewModel.now.collectAsStateWithLifecycle()
     val next by viewModel.next.collectAsStateWithLifecycle()
@@ -226,13 +231,10 @@ fun PlayerScreen(
     val videoSharpening by viewModel.videoSharpening.collectAsStateWithLifecycle()
     val forceDisplayMode by viewModel.forceDisplayMode.collectAsStateWithLifecycle()
     val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
-    val position by viewModel.position.collectAsStateWithLifecycle()
-    val bufferedPosition by viewModel.bufferedPosition.collectAsStateWithLifecycle()
-    // Drag gestures must read the newest position without restarting the
-    // detector on every 500 ms poll (which would cancel a drag in progress).
-    val latestPosition by rememberUpdatedState(position)
-    val latestBuffered by rememberUpdatedState(bufferedPosition)
+    // Position and buffered position are leaf state: read on demand by gestures
+    // and collected only inside the timeline composable, never at the root.
     var seekPreview by remember { mutableStateOf<Long?>(null) }
+    var seekBuffered by remember { mutableStateOf(0L) }
     var volumePreview by remember { mutableStateOf<Float?>(null) }
     var volume by remember { mutableFloatStateOf(1f) }
     val floating by viewModel.floating.collectAsStateWithLifecycle()
@@ -273,9 +275,9 @@ fun PlayerScreen(
     }
     var interaction by remember { mutableIntStateOf(0) }
 
-    val failed = playback.hasError
+    val failed = transport.hasError
     val accountHint by viewModel.accountHint.collectAsStateWithLifecycle()
-    val playing = playback.isPlaying
+    val playing = transport.isPlaying
     val focusManager = LocalFocusManager.current
     val playerFocus = remember { FocusRequester() }
     // Focus entry point for the overlay: the D-pad lands here when the controls
@@ -330,9 +332,9 @@ fun PlayerScreen(
     // pause video, change the mode, wait for the system to confirm it, resume.
     // Opt-in, because it blanks the screen for a moment on some TVs.
     var requestedMode by remember { mutableIntStateOf(0) }
-    LaunchedEffect(playback.info.frameRate, forceDisplayMode) {
+    LaunchedEffect(stats.info.frameRate, forceDisplayMode) {
         if (!forceDisplayMode) return@LaunchedEffect
-        val fps = playback.info.frameRate
+        val fps = stats.info.frameRate
         if (fps <= 0f) return@LaunchedEffect
         val host = context.findActivity() ?: return@LaunchedEffect
         @Suppress("DEPRECATION")
@@ -352,7 +354,7 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         requestedMode = best.id
-        val wasPlaying = playback.isPlaying
+        val wasPlaying = transport.isPlaying
         if (wasPlaying) viewModel.pause()
         com.iptvplayer.core.common.switchDisplayMode(host, best.id)
         // Let the panel settle before the first frame goes back.
@@ -380,6 +382,12 @@ fun PlayerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Leaving the player is an explicit user action: it stops the session and
+    // releases its player before popping the route.
+    val leavePlayer: () -> Unit = {
+        viewModel.stop()
+        onBack()
+    }
     // Back peels one layer at a time: the channel list, then the overlay, and
     // only then the player. Leaving the app straight from the overlay is the
     // one-way door a remote makes very easy to fall into.
@@ -388,7 +396,7 @@ fun PlayerScreen(
             infoOpen -> infoOpen = false
             channelListOpen -> channelListOpen = false
             controlsVisible -> controlsVisible = false
-            else -> onBack()
+            else -> leavePlayer()
         }
     }
 
@@ -480,14 +488,18 @@ fun PlayerScreen(
                 detectHorizontalDragGestures(
                     onDragStart = {
                         // Nothing buffered: there is no range to seek in.
-                        seekPreview = latestPosition.takeIf { latestBuffered > 0 }
+                        val buffered = viewModel.bufferedPosition.value
+                        seekBuffered = buffered
+                        seekPreview = viewModel.position.value.takeIf { buffered > 0 }
                     },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
                         val current = seekPreview ?: return@detectHorizontalDragGestures
                         val deltaMs = (dragAmount / density * SEEK_MS_PER_DP).toLong()
+                        val buffered = viewModel.bufferedPosition.value
+                        seekBuffered = buffered
                         seekPreview = (current + deltaMs)
-                            .coerceIn(0L, latestBuffered.coerceAtLeast(0L))
+                            .coerceIn(0L, buffered.coerceAtLeast(0L))
                     },
                     onDragEnd = {
                         seekPreview?.let(viewModel::seekTo)
@@ -525,7 +537,10 @@ fun PlayerScreen(
                     }
                 },
                 update = { view ->
-                    view.player = player?.activePlayer
+                    // Assigning the player restarts the surface pipeline, so it
+                    // only happens when the session hands over a new player.
+                    val target = player?.activePlayer
+                    if (view.player !== target) view.player = target
                     view.resizeMode = aspectRatio.resizeMode
                     // Subtitle style follows the viewer's size choice; the
                     // embedded style is kept for colours and fonts.
@@ -561,7 +576,7 @@ fun PlayerScreen(
             LoadingBox()
         }
 
-        if (playback.isBusy && !failed && !inPip) {
+        if (transport.isBusy && !failed && !inPip) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         }
 
@@ -585,8 +600,8 @@ fun PlayerScreen(
                 ) { it / 12 },
             exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(120)),
         ) {
-            val streamQuality = remember(playback.info) {
-                val info = playback.info
+            val streamQuality = remember(stats.info) {
+                val info = stats.info
                 listOfNotNull(
                     info.resolutionLabel?.takeIf { it.isNotBlank() },
                     info.videoCodec?.takeIf { it.isNotBlank() },
@@ -610,8 +625,8 @@ fun PlayerScreen(
                 canPick = canPick,
                 isRecording = isRecording,
                 onRecord = viewModel::toggleRecording,
-                audioTracks = playback.audioTracks,
-                textTracks = playback.textTracks,
+                audioTracks = tracks.audioTracks,
+                textTracks = tracks.textTracks,
                 onSelectAudio = viewModel::selectAudioTrack,
                 onSelectText = viewModel::selectTextTrack,
                 onAddSubtitle = {
@@ -629,15 +644,15 @@ fun PlayerScreen(
                 onHardwareDecoding = viewModel::setHardwareDecoding,
                 videoSharpening = videoSharpening,
                 onVideoSharpening = viewModel::setVideoSharpening,
-                position = position,
-                bufferedPosition = bufferedPosition,
+                positionFlow = viewModel.position,
+                bufferedPositionFlow = viewModel.bufferedPosition,
                 onSeek = viewModel::seekTo,
-                isLive = playback.isLive,
-                seekable = playback.seekable,
-                timeshiftEdgeMs = playback.timeshiftEdgeMs,
+                isLive = transport.isLive,
+                seekable = transport.seekable,
+                timeshiftEdgeMs = stats.timeshiftEdgeMs,
                 onGoLive = viewModel::goLive,
                 mainControlFocus = mainControlFocus,
-                onBack = onBack,
+                onBack = leavePlayer,
                 onPrevious = { keepAlive(); viewModel.previous() },
                 onPlayPause = { keepAlive(); viewModel.togglePlayPause() },
                 onNext = { keepAlive(); viewModel.next() },
@@ -684,23 +699,23 @@ fun PlayerScreen(
 
         if (failed && !inPip) {
             PlayerErrorOverlay(
-                message = playback.status.let { status ->
+                message = transport.status.let { status ->
                     (status as? com.iptvplayer.core.player.PlaybackStatus.Failed)?.message.orEmpty()
                 },
                 hint = accountHint,
                 offline = !com.iptvplayer.core.common.Connectivity.isOnline(context),
                 onRetry = viewModel::retry,
                 onNextSource = viewModel::retryNextSource,
-                onBack = onBack,
+                onBack = leavePlayer,
             )
         }
 
         if (infoOpen && !inPip) {
             InfoPanel(
-                info = playback.info,
-                isLive = playback.isLive,
-                decoderName = playback.decoderName,
-                droppedFrames = playback.droppedFrames,
+                info = stats.info,
+                isLive = transport.isLive,
+                decoderName = stats.decoderName,
+                droppedFrames = stats.droppedFrames,
                 onDismiss = { infoOpen = false },
             )
         }
@@ -780,7 +795,7 @@ fun PlayerScreen(
             GestureHud(
                 seekPreview = seekPreview,
                 volumePreview = volumePreview,
-                bufferedPosition = bufferedPosition,
+                bufferedPosition = seekBuffered,
                 modifier = Modifier.align(Alignment.Center),
             )
         }
@@ -817,8 +832,8 @@ private fun PlayerOverlay(
     onHardwareDecoding: (Boolean) -> Unit,
     videoSharpening: Boolean,
     onVideoSharpening: (Boolean) -> Unit,
-    position: Long,
-    bufferedPosition: Long,
+    positionFlow: StateFlow<Long>,
+    bufferedPositionFlow: StateFlow<Long>,
     onSeek: (Long) -> Unit,
     isLive: Boolean,
     seekable: Boolean,
@@ -1086,40 +1101,22 @@ private fun PlayerOverlay(
             .then(if (wide) Modifier.width(TIMESHIFT_WIDTH) else Modifier.fillMaxWidth())
 
         // Programme information only means something while watching a channel.
-        if (stream?.kind == StreamKind.LIVE) {
-            ProgrammePanel(
+        // This subtree alone collects the 500 ms position tick.
+        if (stream != null && stream.kind == StreamKind.LIVE) {
+            LiveTimeline(
+                stream = stream,
                 now = now,
                 next = next,
-                isLive = isLive && seekable,
-                position = position,
-                buffered = bufferedPosition,
-                channelLine = listOfNotNull(
-                    stream.let { channel ->
-                        channel.channelNumber?.let {
-                            stringResource(R.string.player_channel_number, it)
-                        }
-                    },
-                    streamQuality,
-                ).joinToString(" · ").ifBlank { null },
+                isLive = isLive,
+                seekable = seekable,
+                timeshiftEdgeMs = timeshiftEdgeMs,
+                streamQuality = streamQuality,
                 onGoLive = onGoLive,
+                onSeek = onSeek,
+                positionFlow = positionFlow,
+                bufferedPositionFlow = bufferedPositionFlow,
                 modifier = measure,
             )
-            // No DVR window, no scrub bar: a live MPEG-TS stream cannot be
-            // moved in time, and a bar that snaps back is a lie.
-            if (seekable) {
-                Spacer(Modifier.height(AppSpacing.Sm))
-                TimeshiftBar(
-                    position = position,
-                    bufferedPosition = bufferedPosition,
-                    behindMs = if (timeshiftEdgeMs > 0) {
-                        (timeshiftEdgeMs - position).coerceAtLeast(0L)
-                    } else {
-                        null
-                    },
-                    onSeek = onSeek,
-                    modifier = measure,
-                )
-            }
             Spacer(Modifier.height(AppSpacing.Md))
         }
 
@@ -2299,6 +2296,60 @@ private fun GestureHud(
             style = MaterialTheme.typography.titleMedium,
             color = Color.White,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+        )
+    }
+}
+
+/**
+ * Leaf consumer of the position flows: only the programme panel and the
+ * timeshift bar recompose on each 500 ms tick instead of the whole player.
+ */
+@Composable
+private fun LiveTimeline(
+    stream: Stream,
+    now: EpgProgram?,
+    next: EpgProgram?,
+    isLive: Boolean,
+    seekable: Boolean,
+    timeshiftEdgeMs: Long,
+    streamQuality: String?,
+    onGoLive: () -> Unit,
+    onSeek: (Long) -> Unit,
+    positionFlow: StateFlow<Long>,
+    bufferedPositionFlow: StateFlow<Long>,
+    modifier: Modifier = Modifier,
+) {
+    val position by positionFlow.collectAsStateWithLifecycle()
+    val bufferedPosition by bufferedPositionFlow.collectAsStateWithLifecycle()
+    ProgrammePanel(
+        now = now,
+        next = next,
+        isLive = isLive && seekable,
+        position = position,
+        buffered = bufferedPosition,
+        channelLine = listOfNotNull(
+            stream.channelNumber?.let {
+                stringResource(R.string.player_channel_number, it)
+            },
+            streamQuality,
+        ).joinToString(" · ").ifBlank { null },
+        onGoLive = onGoLive,
+        modifier = modifier,
+    )
+    // No DVR window, no scrub bar: a live MPEG-TS stream cannot be
+    // moved in time, and a bar that snaps back is a lie.
+    if (seekable) {
+        Spacer(Modifier.height(AppSpacing.Sm))
+        TimeshiftBar(
+            position = position,
+            bufferedPosition = bufferedPosition,
+            behindMs = if (timeshiftEdgeMs > 0) {
+                (timeshiftEdgeMs - position).coerceAtLeast(0L)
+            } else {
+                null
+            },
+            onSeek = onSeek,
+            modifier = modifier,
         )
     }
 }

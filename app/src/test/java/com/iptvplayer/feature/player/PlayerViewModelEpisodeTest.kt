@@ -84,20 +84,13 @@ class PlayerViewModelEpisodeTest {
     fun `switching to an episode clears the previous live stream`() = runBlocking {
         val viewModel = PlayerViewModel(
             savedStateHandle = SavedStateHandle(),
+            session = stack.playbackSession,
             catalog = stack.catalog,
-            epg = stack.epg,
-            series = stack.series,
             recording = stack.recording,
             playerFactory = stack.playerFactory,
-            pipController = stack.pip,
-            history = stack.history,
             floatingPrefs = stack.floatingPrefs,
             settings = stack.settings,
-            playlists = stack.playlists,
             reminderSwitcher = stack.reminderSwitcher,
-            streamSources = stack.streamSources,
-            streamStats = stack.streamStats,
-            accountRefresher = stack.accountRefresher,
             context = stack.context,
         )
         try {

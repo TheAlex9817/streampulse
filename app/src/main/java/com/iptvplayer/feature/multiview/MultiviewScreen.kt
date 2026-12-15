@@ -114,7 +114,10 @@ fun MultiviewScreen(
     var actionsFor by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(inPip) { viewModel.setPipMode(inPip) }
-    LaunchedEffect(Unit) { viewModel.resumeAll() }
+    LaunchedEffect(Unit) {
+        viewModel.restoreAfterHandoff()
+        viewModel.resumeAll()
+    }
     DisposableEffect(Unit) {
         onDispose { viewModel.pauseAll() }
     }
@@ -262,7 +265,10 @@ fun MultiviewScreen(
                                         pickerTarget = index
                                         pickerOpen = true
                                     },
-                                    onFullscreen = { onFullscreen(slot.stream) },
+                                    onFullscreen = {
+                                        viewModel.handoffFullscreen(index)
+                                        onFullscreen(slot.stream)
+                                    },
                                     onLongPress = { actionsFor = index },
                                     onActivate = {
                                         if (swapSource != null && swapSource != index) {
@@ -306,6 +312,7 @@ fun MultiviewScreen(
                             }) { Text(stringResource(R.string.multiview_replace)) }
                             TextButton(onClick = {
                                 actionsFor = null
+                                viewModel.handoffFullscreen(index)
                                 onFullscreen(slot.stream)
                             }) { Text(stringResource(R.string.multiview_fullscreen)) }
                             TextButton(onClick = {
