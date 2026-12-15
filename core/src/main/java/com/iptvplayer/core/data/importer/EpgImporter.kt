@@ -28,7 +28,7 @@ data class EpgSyncResult(
  *
  * A playlist can declare several guide sources (an M3U header often lists
  * more than one). They are imported one after another into the same window,
- * which is cleared once, before the first batch of the whole sync.
+ * which is cleared once before the first source is parsed.
  *
  * Programmes are written in batches while the guide is still being parsed, so a
  * 200 MB file never has to fit in memory. Re-syncing is idempotent and a
@@ -73,7 +73,9 @@ class EpgImporter @Inject constructor(
         var notModified = 0
         var primaryNotModified = false
         var pendingMeta: DownloadMeta? = null
-        val failures = ArrayList<Throwable>()
+        // Only the first failure can ever be thrown (when no source produced
+        // anything); keeping the whole list was dead bookkeeping.
+        var firstFailure: Throwable? = null
         // Conditional GET is per URL: the stored validator belongs to the primary
         // source and cannot be sent for another. Extras go unconditional, but the
         // big download — the one that matters — is still skipped when unchanged.
@@ -132,15 +134,16 @@ class EpgImporter @Inject constructor(
                 // must never be part of the guide that gets swapped in.
                 buffer.clear()
                 staging.discardAfter(playlist.id, mark)
-                failures += e
+                if (firstFailure == null) firstFailure = e
             }
         }
 
         // One broken source must not throw away what the others wrote; only a
         // sync with nothing usable is a failure.
-        if (failures.isNotEmpty() && programmes == 0 && notModified == 0) {
+        val failure = firstFailure
+        if (failure != null && programmes == 0 && notModified == 0) {
             staging.clear(playlist.id)
-            throw failures.first()
+            throw failure
         }
 
         if (notModified == sources.size) {

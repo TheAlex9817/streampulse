@@ -40,18 +40,20 @@ class RefreshPlaylistsWorker @AssistedInject constructor(
         } else {
             enabledPlaylists.mapTo(HashSet()) { it.id }
         }
-        val failed = HashMap<Long, String>()
+        // Retry only needs to know which attempted playlists failed; the
+        // provider's message has no reader here, so it is not kept.
+        val failed = HashSet<Long>()
 
         if (targetId > 0L) {
             runCatching { playlists.refresh(targetId) }
                 .onFailure {
                     rethrowIfCancelled(it)
-                    failed[targetId] = it.message ?: "Import failed"
+                    failed += targetId
                 }
         } else {
             if (!snapshot.autoRefreshEnabled && !onDemand) return Result.success()
-            playlists.refreshAll().forEach { (playlist, message) ->
-                failed[playlist.id] = message
+            playlists.refreshAll().forEach { (playlist, _) ->
+                failed += playlist.id
             }
         }
 
@@ -69,7 +71,7 @@ class RefreshPlaylistsWorker @AssistedInject constructor(
                 // must stop the loop instead of being counted as a failure.
                 runCatching { epg.sync(playlist.id) }.onFailure {
                     rethrowIfCancelled(it)
-                    failed[playlist.id] = it.message ?: "Guide sync failed"
+                    failed += playlist.id
                 }
             }
         }

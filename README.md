@@ -5,17 +5,18 @@ The goal is a player that goes past TiViMate and IPTV Smarters: fast zapping on 
 20k-channel list, a usable EPG grid, playlists that refresh themselves, and a real
 movie/series library.
 
-This README describes **slices 1 and 2**, implemented and verified on a device:
-playlist management, live TV, XMLTV EPG, background sync, VOD and series.
+This README describes the app as it stands: playlist management, live TV, XMLTV
+EPG, background sync, VOD and series, plus the player, multiview and TV features
+listed below.
 
 ## Quick path
 
 ```bash
-# Requirements: JDK 17+ and Android SDK 36 (compileSdk). Everything else is in the wrapper.
+# Requirements: JDK 17+ and Android SDK 37 (compileSdk 37.2). Everything else is in the wrapper.
 export JAVA_HOME=/path/to/jdk-21
 
 ./gradlew :app:installDebug          # build and install on the connected device
-./gradlew :app:testDebugUnitTest     # 28 unit tests, no device needed
+./gradlew testDebugUnitTest          # full unit suite (app + core), no device needed
 
 adb shell am start -n com.iptvplayer.debug/com.iptvplayer.MainActivity
 ```
@@ -44,7 +45,7 @@ XMLTV address field.
 | EPG import | Streaming parser: gzip and BOM aware, imports in batches, keeps a configurable window of days. A playlist can declare several guide sources (an M3U header often does); all of them are imported into the same window, and one broken source does not discard what the others wrote. |
 | EPG mapping | When a channel's tvg-id does not match the guide, tap the edit icon on its row to bind it to one of the XMLTV ids present in the imported guide; clear the mapping any time. The now/next label refreshes immediately. |
 | Search | Channels, movies and series by name, plus programmes via an SQL JOIN; a programme hit opens the channel at that point, a movie plays and a series opens its detail. |
-| Favourites | Star channels, movies and series; the star survives a playlist refresh (keyed by uid). A “Favourites” chip filters any browse screen to starred items only. |
+| Favourites | Star channels, movies and series; the star survives a playlist refresh (keyed by `uid` and `kind`, so a live and a movie channel cannot collide). A “Favourites” chip filters any browse screen to starred items only. |
 | Channel management | From a channel's row: rename it, give it a manual number, tag it, or hide it. Tags become filter chips. A group manager renames, reorders and hides categories (hidden ones included, so it is reversible). A per-channel guide offset fixes a provider whose EPG clock is off, and one action in Settings hides the SD twin of every HD channel. A logo pack (a ZIP of images named after the channels) replaces the provider logos, matched by channel name. The provider's own values are never overwritten, and a playlist refresh keeps your choices. |
 | Subtitles & audio | Subtitles can be turned on globally with a text size, colour and edge style, or per channel by setting an audio/subtitle language on it; the channel's choice wins over the global one. A local subtitle file (SRT/VTT/SSA) can be added to the stream that is playing from the tracks menu. An audio delay (0-2 s) corrects lip-sync by inserting a PCM delay line into the audio sink, and is only wired when it is set. A button in the player overlay hands the stream to another app (VLC, MX Player) with the right MIME type. |
 | Background audio | Radio channels (detected by their label or an audio extension) and any channel when Settings → Playback says so keep playing with the screen off: the player holds a network wake mode and a foreground media-playback service exposes a MediaSession, so the notification, the headset buttons and the system media controls can play, pause and zap. |
@@ -64,18 +65,16 @@ XMLTV address field.
 | Settings | Theme (dark/light/system), night mode, screen brightness, hardware decoding, tunneled playback, buffer size, audio language, subtitle style, User-Agent, Xtream output format (TS/HLS), refresh interval, EPG days, Wi-Fi-only sync. |
 | Android TV | Leanback launcher entry plus banner, focus-driven D-pad navigation, navigation rail instead of a bottom bar. Channels you pin from their row menu are published to the TV home screen as one "StreamPulse" row of cards; selecting a card deep-links back into the player. |
 
-## Not in this slice
+## Out of scope
 
-Planned next: full CastPlayer switching needs a Chromecast device to verify. Full DVR (rewind hours) and proper container muxing are also out for now.
-Local playlist **files** are also out: the add-playlist screen accepts links
-(`http`/`https`) only. Full DVR (rewind hours) and proper container muxing are
-also out for now.
+Full CastPlayer switching needs a Chromecast device to verify. Full DVR (rewind
+hours) and proper container muxing are also out for now.
 
 ## Architecture
 
 | Topic | Decision |
 |-------|----------|
-| Modules | Single `:app` module. Packages split by feature (`feature/live`, `feature/movies`, `feature/series`, …) over shared `core/{data,player,ui,work,di}`. |
+| Modules | `:app` holds the Compose screens and feature ViewModels; `:core` holds Room, parsers, playback, WorkManager and the shared UI components. Packages split by feature (`feature/live`, `feature/movies`, `feature/series`, …) over shared `core/{data,player,ui,work,di}`. |
 | Models | Room entities are the domain models. Avoids a mapping layer that would only add noise at this size. |
 | Streams | Stable `uid` per stream (URL + name), so a refresh deduplicates instead of duplicating. `sortIndex` is assigned at import and is the zapping order. |
 | EPG keys | Programmes are tied to the raw XMLTV channel id through `Stream.epgKey`, so the grid does not depend on tvg names matching channel names. |
@@ -87,11 +86,15 @@ also out for now.
 
 ## Testing
 
-- `./gradlew :app:testDebugUnitTest` — 28 unit tests covering the M3U parser
-  (header attributes such as `url-tvg`, `#EXTGRP`, `#EXTVLCOPT`, charset
-  fallbacks), the XMLTV parser (BOM/gzip, timestamp offsets, entity handling,
-  malformed programmes) and the Xtream client (defensive `get_series_info`
-  parsing: object/array/empty shapes, base64 titles, missing `container_extension`).
+- `./gradlew testDebugUnitTest` runs the full JVM unit suite for both modules:
+  **515 tests** in 114 classes at this commit, no device needed. It covers the
+  M3U, XMLTV, XSPF/OTC/Enigma2 and Xtream parsers, Room/Robolectric database and
+  migration tests, multi-source EPG staging and sync, backup/restore, background
+  workers, favourites, player and timeshift logic, LAN sync, and the feature
+  ViewModels (live resume, player zapping/episode switch, multiview).
+- `./gradlew :core:testDebugUnitTest --tests '*CoreBenchmarks*' --tests '*RoomBenchmarks*' -i`
+  runs the fixed-fixture benchmarks (real in-memory Room, 20k rows) and prints
+  median, mean and variance per run.
 - Manual device testing runs against two local fixtures: an M3U plus a `guide.xml`
   served over HTTP (`python3 -m http.server`) and a fake Xtream panel
   (`/tmp/opencode/xtream/panel.py`), both reached from the phone with
@@ -103,9 +106,11 @@ also out for now.
 
 - Conventional Commits, no AI attribution in messages.
 - Code, comments and UI strings in English.
-- Room schemas are committed under `app/schemas/`.
+- Room schemas are committed under `core/schemas/`.
 
 ## Next step
 
-Search across movies and series, then per-channel EPG mapping, favourites and
-reminders. Recording/timeshift and profiles come after.
+The measured optimization pass lives in `docs/deep-optimize/`; the pending
+architecture proposal awaits operator approval there. Full CastPlayer switching
+still needs a Chromecast device to verify. Full DVR (rewind hours) and proper
+container muxing remain out of scope.

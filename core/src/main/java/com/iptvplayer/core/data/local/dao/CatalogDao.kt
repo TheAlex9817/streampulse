@@ -58,6 +58,11 @@ interface CatalogDao {
      * It deliberately does not touch the `favourites` table: Room invalidates a
      * paging source when any table it reads changes, and a favourite toggle
      * would then reload the whole list, dropping the focus the viewer had.
+     *
+     * Quality order is one rank expression: measured height first, then the
+     * same name tokens (`4K`/`UHD`, `FHD`/`1080`, ...), with `qualitySort =
+     * false` short-circuiting to the import order. [pagingSourceFavourites]
+     * mirrors it; keep the two in step.
      */
     @Query(
         """
@@ -107,7 +112,10 @@ interface CatalogDao {
         hideLocked: Boolean,
     ): PagingSource<Int, Stream>
 
-    /** The favourites-only view: here a favourite write must refresh the list. */
+    /**
+     * The favourites-only view: here a favourite write must refresh the list.
+     * Mirrors [pagingSource]'s quality rank.
+     */
     @Query(
         """
         SELECT s.* FROM streams s

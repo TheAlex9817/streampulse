@@ -158,7 +158,11 @@ class LiveTvViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptySet())
 
-    /** The channel to reopen on launch, once, when the setting is on. */
+    /**
+     * Compatibility alias for [channelToResume]: both entry points share the
+     * same once-per-ViewModel gate, so a second resume path cannot reopen the
+     * channel after the player returns.
+     */
     suspend fun streamToResume(): Stream? = channelToResume()
 
     private var resumeHandled = false

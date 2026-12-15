@@ -12,7 +12,10 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.flow.first
 
-/** Downloads the XMLTV guide of every playlist that has one. */
+/**
+ * Downloads the XMLTV guide of every enabled playlist that has one, or of the
+ * single playlist named in its input data for an on-demand sync.
+ */
 @HiltWorker
 class EpgSyncWorker @AssistedInject constructor(
     @Assisted context: Context,
@@ -48,8 +51,13 @@ class EpgSyncWorker @AssistedInject constructor(
                 failures++
             }
         }
-        val allFailed = failures == targets.size
-        return if (allFailed && runAttemptCount < RefreshPlaylistsWorker.MAX_RETRIES) Result.retry() else Result.success()
+        // Retry only when the whole attempt failed, matching RefreshPlaylistsWorker.
+        val everythingFailed = failures == targets.size
+        return if (everythingFailed && runAttemptCount < RefreshPlaylistsWorker.MAX_RETRIES) {
+            Result.retry()
+        } else {
+            Result.success()
+        }
     }
 
     companion object {

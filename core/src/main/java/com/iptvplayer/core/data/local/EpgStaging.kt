@@ -47,8 +47,8 @@ internal class EpgStaging(private val db: AppDatabase) {
     }
 
     /** Appends one parsed batch. */
-    suspend fun append(programs: List<EpgProgram>) {
-        if (programs.isEmpty()) return
+    suspend fun append(programmes: List<EpgProgram>) {
+        if (programmes.isEmpty()) return
         db.withTransaction {
             val statement = db.openHelper.writableDatabase.compileStatement(
                 """
@@ -59,7 +59,7 @@ internal class EpgStaging(private val db: AppDatabase) {
                 """.trimIndent(),
             )
             try {
-                programs.forEach { program ->
+                programmes.forEach { program ->
                     statement.clearBindings()
                     statement.bindLong(1, program.playlistId)
                     statement.bindString(2, program.xmltvChannelId)

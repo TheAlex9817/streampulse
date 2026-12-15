@@ -123,7 +123,7 @@ fun LiveTvScreen(
 
     val openChannel: (Stream) -> Unit = { stream -> onOpenStream(stream, filters.categoryId) }
 
-    // Opt-in: reopen the last channel once per screen instance.
+    // The single resume path: the ViewModel answers at most once per instance.
     LaunchedEffect(Unit) {
         viewModel.channelToResume()?.let(openChannel)
     }
