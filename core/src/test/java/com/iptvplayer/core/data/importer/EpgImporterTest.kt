@@ -11,6 +11,7 @@ import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.remote.HttpDownloads
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,6 +98,13 @@ class EpgImporterTest {
                 }
             }
 
+    private fun importerWith(client: OkHttpClient) = EpgImporter(db, HttpDownloads(client), settings)
+
+    private fun stagedRows(): Int =
+        db.openHelper.readableDatabase
+            .query("SELECT COUNT(*) FROM epg_staging")
+            .use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+
     private fun oldProgramme(playlistId: Long, title: String): EpgProgram = EpgProgram(
         playlistId = playlistId,
         xmltvChannelId = "old.chan",
@@ -172,5 +180,41 @@ class EpgImporterTest {
         importer.sync(p)
 
         assertEquals(listOf("Second"), titles())
+    }
+
+    @Test
+    fun `a finished sync swaps the stored window`() = runBlocking {
+        val p = playlist("/primary.xml")
+        db.epgDao().insertPrograms(listOf(oldProgramme(p.id, "Old Guide")))
+        server.enqueue(MockResponse().setBody(xmltvGuide(xmltvProgramme("a", "New Guide", start, end))))
+
+        val result = importer.sync(p)
+
+        assertEquals(listOf("New Guide"), titles())
+        assertEquals(1, result.channels)
+    }
+
+    @Test
+    fun `a cancelled sync leaves the stored guide and clears staging`() = runBlocking {
+        val p = playlist("/primary.xml")
+        db.epgDao().insertPrograms(listOf(oldProgramme(p.id, "Old Guide")))
+        val cancelling = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (chain.request().url.encodedPath == "/primary.xml") {
+                    throw CancellationException("cancelled")
+                }
+                chain.proceed(chain.request())
+            }
+            .build()
+
+        try {
+            importerWith(cancelling).sync(p)
+            throw AssertionError("cancellation must propagate")
+        } catch (expected: CancellationException) {
+            // expected
+        }
+
+        assertEquals(listOf("Old Guide"), titles())
+        assertEquals(0, stagedRows())
     }
 }

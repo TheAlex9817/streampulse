@@ -2,6 +2,7 @@ package com.iptvplayer.core.bench
 
 import androidx.paging.PagingSource
 import androidx.room.Room
+import androidx.room.withTransaction
 import com.iptvplayer.core.data.local.AppDatabase
 import com.iptvplayer.core.data.local.EpgStaging
 import com.iptvplayer.core.data.model.Category
@@ -10,6 +11,8 @@ import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.data.parser.M3uParser
+import java.io.ByteArrayInputStream
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -177,6 +180,102 @@ class RoomBenchmarks {
             }
         } finally {
             db.close()
+        }
+    }
+
+    /**
+     * The M7 phase 0 baseline for the streaming import: parsing the fixed 20k
+     * fixture and writing every row to a temp staging table while the import
+     * transaction is open. Phase 1 adds the apply-diff half and has to beat
+     * this number without holding the writer lock across the network.
+     */
+    @Test
+    fun `catalog import parse and stage benchmark on 20k streams`() {
+        val db = database()
+        try {
+            val playlistId = seedPlaylist(db)
+            val parser = M3uParser()
+            val fixture = playlistFixture(20_000).toByteArray(Charsets.UTF_8)
+            val database = db.openHelper.writableDatabase
+            database.execSQL(
+                """
+                CREATE TEMP TABLE import_staging (
+                    playlistId INTEGER NOT NULL,
+                    uid TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    epgKey TEXT,
+                    groupName TEXT,
+                    ordinal INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            Bench.measure(
+                name = "catalog import parse+stage 20k",
+                runs = 5,
+                warmup = 1,
+                prepare = { database.execSQL("DELETE FROM import_staging") },
+            ) {
+                runBlocking {
+                    db.withTransaction {
+                        val statement = database.compileStatement(
+                            """
+                            INSERT INTO import_staging
+                                (playlistId, uid, name, url, epgKey, groupName, ordinal)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """.trimIndent(),
+                        )
+                        var ordinal = 0
+                        try {
+                            parser.parse(ByteArrayInputStream(fixture)) { entry ->
+                                statement.clearBindings()
+                                statement.bindLong(1, playlistId)
+                                statement.bindString(2, entry.url)
+                                statement.bindString(3, entry.name)
+                                statement.bindString(4, entry.url)
+                                if (entry.tvgId == null) {
+                                    statement.bindNull(5)
+                                } else {
+                                    statement.bindString(5, entry.tvgId)
+                                }
+                                if (entry.group == null) {
+                                    statement.bindNull(6)
+                                } else {
+                                    statement.bindString(6, entry.group)
+                                }
+                                statement.bindLong(7, ordinal.toLong())
+                                statement.executeInsert()
+                                ordinal++
+                            }
+                        } finally {
+                            statement.close()
+                        }
+                        ordinal
+                    }
+                }
+            }
+            val staged = database.query("SELECT COUNT(*) FROM import_staging").use { cursor ->
+                if (cursor.moveToFirst()) cursor.getInt(0) else 0
+            }
+            assertEquals(20_000, staged)
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun playlistFixture(count: Int): String = buildString {
+        append("#EXTM3U url-tvg=\"http://127.0.0.1/guide.xml\"\n")
+        for (index in 0 until count) {
+            val quality = when (index % 10) {
+                0 -> "4K"
+                1 -> "FHD"
+                2, 3 -> "HD"
+                else -> "SD"
+            }
+            append("#EXTINF:-1 tvg-id=\"ch${index % 200}\" tvg-name=\"Channel $index $quality\"")
+            append(" group-title=\"Group ${index % 40}\" tvg-logo=\"http://127.0.0.1:8000/logo/$index.png\"")
+            append(" tvg-chno=\"${index + 1}\",Channel $index $quality\n")
+            append("http://127.0.0.1:8080/live/user/pass/$index.ts\n")
         }
     }
 

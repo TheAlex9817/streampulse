@@ -1,0 +1,356 @@
+package com.iptvplayer.core.data.importer
+
+import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.Room
+import com.iptvplayer.core.data.local.AppDatabase
+import com.iptvplayer.core.data.model.Playlist
+import com.iptvplayer.core.data.model.PlaylistType
+import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.data.prefs.SettingsRepository
+import com.iptvplayer.core.data.remote.CertificatePolicy
+import com.iptvplayer.core.data.remote.HttpDownloads
+import com.iptvplayer.core.data.remote.StalkerClient
+import com.iptvplayer.core.data.remote.XtreamClient
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/**
+ * Characterization of [PlaylistImporter.refresh] before the M7 rebuild.
+ *
+ * These pin the behaviour the streaming pipeline must keep: a 304 and an empty
+ * answer never touch the stored catalogue, a failure in a later kind rolls the
+ * whole import back, cancellation propagates without being recorded as an
+ * error, duplicate M3U URLs import once, categories are created (and reused),
+ * and the provider never rewrites user-owned columns.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class PlaylistImporterTest {
+
+    private lateinit var context: Context
+    private lateinit var db: AppDatabase
+    private lateinit var scope: CoroutineScope
+    private lateinit var settings: SettingsRepository
+    private lateinit var importer: PlaylistImporter
+    private lateinit var server: MockWebServer
+
+    @Before
+    fun setUp() = runBlocking {
+        context = RuntimeEnvironment.getApplication()
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val dir = Files.createTempDirectory("playlist-importer").toFile()
+        val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+            File(dir, "settings.preferences_pb")
+        }
+        settings = SettingsRepository(dataStore)
+        importer = importerWith(OkHttpClient())
+        server = MockWebServer()
+        server.start()
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+        scope.cancel()
+        db.close()
+    }
+
+    private fun importerWith(client: OkHttpClient) = PlaylistImporter(
+        context = context,
+        db = db,
+        downloads = HttpDownloads(client),
+        xtreamClient = XtreamClient(client, client),
+        stalkerClient = StalkerClient(client),
+        settings = settings,
+        certificatePolicy = CertificatePolicy(),
+    )
+
+    private suspend fun playlist(
+        type: PlaylistType = PlaylistType.M3U,
+        url: String = server.url("/list.m3u").toString(),
+        username: String? = null,
+        password: String? = null,
+        etag: String? = null,
+        liveCount: Int = 0,
+    ): Playlist {
+        val draft = Playlist(
+            name = "p",
+            type = type,
+            url = url,
+            username = username,
+            password = password,
+            etag = etag,
+            liveCount = liveCount,
+        )
+        return draft.copy(id = db.playlistDao().insert(draft))
+    }
+
+    private fun enqueue(body: String) {
+        server.enqueue(MockResponse().setBody(body))
+    }
+
+    private fun extInf(name: String, url: String, group: String? = null): String {
+        val groupAttr = group?.let { " group-title=\"$it\"" }.orEmpty()
+        return "#EXTINF:-1$groupAttr,$name\n$url"
+    }
+
+    private fun m3u(vararg entries: String): String =
+        buildString {
+            append("#EXTM3U\n")
+            entries.forEach { append(it).append('\n') }
+        }
+
+    private suspend fun stored(playlistId: Long, kind: StreamKind = StreamKind.LIVE): List<Stream> =
+        db.catalogDao().streamsOfPlaylist(playlistId, kind)
+
+    private suspend fun errorOf(playlist: Playlist): String? =
+        db.playlistDao().byId(playlist.id)?.lastError
+
+    @Test
+    fun `a 304 answer keeps the stored catalogue and sends the validator`() = runBlocking {
+        val p = playlist(etag = "v1", liveCount = 1)
+        db.catalogDao().insertStreams(
+            listOf(
+                Stream(
+                    playlistId = p.id,
+                    kind = StreamKind.LIVE,
+                    uid = "http://old/1.ts",
+                    name = "Old channel",
+                    streamUrl = "http://old/1.ts",
+                ),
+            ),
+        )
+        server.enqueue(MockResponse().setResponseCode(304))
+
+        val result = importer.refresh(p)
+
+        assertTrue(result.notModified)
+        assertEquals(1, result.live)
+        assertEquals("v1", server.takeRequest().getHeader("If-None-Match"))
+        assertEquals(listOf("Old channel"), stored(p.id).map { it.name })
+        assertNull(errorOf(p))
+    }
+
+    @Test
+    fun `an empty answer is a failure and keeps the stored channels`() = runBlocking {
+        val p = playlist()
+        db.catalogDao().insertStreams(
+            listOf(
+                Stream(
+                    playlistId = p.id,
+                    kind = StreamKind.LIVE,
+                    uid = "http://old/1.ts",
+                    name = "Old channel",
+                    streamUrl = "http://old/1.ts",
+                ),
+            ),
+        )
+        enqueue("#EXTM3U\n")
+
+        try {
+            importer.refresh(p)
+            fail("an empty playlist must not be imported as success")
+        } catch (expected: IOException) {
+            assertTrue(expected.message.orEmpty().contains("no channels"))
+        }
+
+        assertEquals(listOf("Old channel"), stored(p.id).map { it.name })
+        assertEquals("The provider returned no channels", errorOf(p))
+    }
+
+    @Test
+    fun `a failure in a later kind rolls the whole import back`() = runBlocking {
+        val p = playlist(
+            type = PlaylistType.XTREAM,
+            url = server.url("/").toString().trimEnd('/'),
+            username = "user",
+            password = "pass",
+            liveCount = 1,
+        )
+        db.catalogDao().insertStreams(
+            listOf(
+                Stream(
+                    playlistId = p.id,
+                    kind = StreamKind.LIVE,
+                    uid = "live:99",
+                    remoteId = "99",
+                    name = "Old live",
+                    streamUrl = "http://panel/live/99.ts",
+                ),
+            ),
+        )
+        enqueue(
+            """
+            {"user_info":{"auth":1,"status":"Active","username":"user",
+             "allowed_output_formats":["ts"]},"server_info":{"timezone":"UTC"}}
+            """.trimIndent(),
+        )
+        enqueue("""[{"category_id":"1","category_name":"Sports"}]""")
+        enqueue("""[{"stream_id":1,"name":"New live","category_id":"1"}]""")
+        enqueue("""[{"category_id":"2","category_name":"Movies"}]""")
+        server.enqueue(MockResponse().setResponseCode(500))
+
+        try {
+            importer.refresh(p)
+            fail("the movie catalogue answered 500")
+        } catch (expected: IOException) {
+            assertTrue(expected.message.orEmpty().contains("500"))
+        }
+
+        // The live rows written before the failure were rolled back with it.
+        assertEquals(listOf("Old live"), stored(p.id).map { it.name })
+        assertNotNull(errorOf(p))
+    }
+
+    @Test
+    fun `cancellation propagates and is not recorded as an import error`() = runBlocking {
+        val p = playlist()
+        db.catalogDao().insertStreams(
+            listOf(
+                Stream(
+                    playlistId = p.id,
+                    kind = StreamKind.LIVE,
+                    uid = "http://old/1.ts",
+                    name = "Old channel",
+                    streamUrl = "http://old/1.ts",
+                ),
+            ),
+        )
+        // Cancellation reaches the importer the same way a cancelled coroutine
+        // does: as a CancellationException thrown from the download.
+        val cancelling = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (chain.request().url.encodedPath == "/list.m3u") {
+                    throw CancellationException("cancelled")
+                }
+                chain.proceed(chain.request())
+            }
+            .build()
+
+        try {
+            importerWith(cancelling).refresh(p)
+            fail("cancellation must propagate")
+        } catch (expected: CancellationException) {
+            // expected
+        }
+
+        assertEquals(listOf("Old channel"), stored(p.id).map { it.name })
+        assertNull(errorOf(p))
+    }
+
+    @Test
+    fun `a duplicate uid imports once`() = runBlocking {
+        val p = playlist()
+        enqueue(
+            m3u(
+                extInf("First", "http://host/1.ts"),
+                extInf("First again", "http://host/1.ts"),
+            ),
+        )
+
+        val result = importer.refresh(p)
+
+        assertEquals(1, result.live)
+        assertEquals(listOf("First"), stored(p.id).map { it.name })
+    }
+
+    @Test
+    fun `groups become categories and a refresh reuses them`() = runBlocking {
+        val p = playlist()
+        val fixture = m3u(
+            extInf("One", "http://host/1.ts", group = "Sports"),
+            extInf("Two", "http://host/2.ts", group = "Sports"),
+            extInf("Three", "http://host/3.ts", group = "News"),
+        )
+        enqueue(fixture)
+
+        importer.refresh(p)
+
+        val categories = db.catalogDao().observeCategories(StreamKind.LIVE, p.id).first()
+        assertEquals(listOf("Sports", "News"), categories.map { it.name })
+        val categoryName = categories.associate { it.id to it.name }
+        assertEquals(
+            listOf("Sports", "Sports", "News"),
+            stored(p.id).sortedBy { it.sortIndex }.map { categoryName[it.categoryId] },
+        )
+
+        enqueue(fixture)
+        importer.refresh(p)
+
+        // The second import finds the same categories instead of duplicating them.
+        assertEquals(
+            categories.map { it.id },
+            db.catalogDao().observeCategories(StreamKind.LIVE, p.id).first().map { it.id },
+        )
+        assertEquals(3, stored(p.id).size)
+    }
+
+    @Test
+    fun `a refresh updates provider columns and preserves user columns`() = runBlocking {
+        val p = playlist()
+        enqueue(m3u(extInf("Provider one", "http://host/1.ts", group = "Sports")))
+        importer.refresh(p)
+        val original = stored(p.id).single()
+        val customized = original.copy(
+            hidden = true,
+            customName = "My channel",
+            manualNumber = 10,
+            tag = "favourites",
+            epgOffsetMinutes = 5,
+            audioLanguage = "es",
+            subtitleLanguage = "en",
+            showOnTvHome = true,
+            customLogoPath = "file:///logo.png",
+            forceSoftwareDecoder = true,
+            subtitleUri = "content://subtitles/1",
+        )
+        db.catalogDao().updateStreams(listOf(customized))
+
+        enqueue(m3u(extInf("Provider two", "http://host/1.ts", group = "Sports")))
+        importer.refresh(p)
+
+        val refreshed = db.catalogDao().streamById(original.id)
+        assertNotNull(refreshed)
+        // The provider owns the name; the viewer owns everything else.
+        assertEquals("Provider two", refreshed?.name)
+        assertEquals(customized.hidden, refreshed?.hidden)
+        assertEquals(customized.customName, refreshed?.customName)
+        assertEquals(customized.manualNumber, refreshed?.manualNumber)
+        assertEquals(customized.tag, refreshed?.tag)
+        assertEquals(customized.epgOffsetMinutes, refreshed?.epgOffsetMinutes)
+        assertEquals(customized.audioLanguage, refreshed?.audioLanguage)
+        assertEquals(customized.subtitleLanguage, refreshed?.subtitleLanguage)
+        assertEquals(customized.showOnTvHome, refreshed?.showOnTvHome)
+        assertEquals(customized.customLogoPath, refreshed?.customLogoPath)
+        assertEquals(customized.forceSoftwareDecoder, refreshed?.forceSoftwareDecoder)
+        assertEquals(customized.subtitleUri, refreshed?.subtitleUri)
+    }
+}
