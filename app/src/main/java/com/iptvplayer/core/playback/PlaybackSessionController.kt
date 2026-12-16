@@ -45,6 +45,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -181,14 +182,17 @@ class PlaybackSessionController @Inject constructor(
     private var positionJob: Job? = null
     private var epgJob: Job? = null
     private var channelListJob: Job? = null
+    private var channelCatalogJob: Job? = null
     private var statsJob: Job? = null
     private var seriesMetaJob: Job? = null
 
     @Volatile private var selectedCategoryId: Long? = null
     @Volatile private var cachedChannelKey: Pair<Long, StreamKind>? = null
     @Volatile private var cachedChannels: List<Stream> = emptyList()
+    private var channelCacheGeneration = 0L
     private var hintStreamId: Long? = null
     private var resumeWhenVisible = false
+    private var backgrounded = false
     private var backgroundStarted = false
     private var watchKey: String? = null
 
@@ -209,9 +213,6 @@ class PlaybackSessionController @Inject constructor(
                 markFailed()
                 return@launch
             }
-            // An adopted multiview tile is already playing this exact channel:
-            // finishing its handoff must not restart it.
-            if (_stream.value?.id == start.id && _episode.value == null) return@launch
             val target = if (catchupStartUtc != null && catchupEndUtc != null) {
                 val playlist = playlists.playlist(start.playlistId)
                 val archive = CatchupResolver.resolve(
@@ -233,6 +234,16 @@ class PlaybackSessionController @Inject constructor(
                 }
             } else {
                 start
+            }
+            // An adopted multiview tile is already playing this exact source:
+            // finishing its handoff must not restart it. A different catch-up
+            // window, or live versus archive, is a different target.
+            if (
+                _stream.value?.id == target.id &&
+                _stream.value?.streamUrl == target.streamUrl &&
+                _episode.value == null
+            ) {
+                return@launch
             }
             switchTo(target)
         }
@@ -285,7 +296,9 @@ class PlaybackSessionController @Inject constructor(
                 publishStream(stream)
                 _player.value = existing
                 attachPlayer(existing)
+                val wasPlaying = existing.activePlayer.playWhenReady
                 maybeStartBackgroundService(stream)
+                enforceBackgroundPlayback(wasPlaying)
                 sampleQuality(stream)
             }
         }
@@ -431,18 +444,20 @@ class PlaybackSessionController @Inject constructor(
      */
     fun onBackground() {
         requireMainThread()
+        backgrounded = true
         scope.launch { persistProgress() }
         if (backgroundStarted) {
             resumeWhenVisible = false
             return
         }
         val active = _player.value ?: return
-        resumeWhenVisible = active.activePlayer.isPlaying
+        resumeWhenVisible = active.activePlayer.playWhenReady
         active.activePlayer.pause()
     }
 
     fun onForeground() {
         requireMainThread()
+        backgrounded = false
         if (!resumeWhenVisible) return
         resumeWhenVisible = false
         _player.value?.activePlayer?.play()
@@ -531,6 +546,8 @@ class PlaybackSessionController @Inject constructor(
         epgJob = null
         channelListJob?.cancel()
         channelListJob = null
+        channelCatalogJob?.cancel()
+        channelCatalogJob = null
         statsJob?.cancel()
         statsJob = null
         seriesMetaJob?.cancel()
@@ -602,8 +619,12 @@ class PlaybackSessionController @Inject constructor(
         pipController.clearPlayback()
         hintStreamId = null
         resumeWhenVisible = false
+        backgrounded = false
         watchKey = null
         selectedCategoryId = null
+        channelCacheGeneration++
+        cachedChannelKey = null
+        cachedChannels = emptyList()
         _stream.value = null
         _episode.value = null
         _seriesTitle.value = null
@@ -685,8 +706,10 @@ class PlaybackSessionController @Inject constructor(
             emptyList()
         }
         val active = player()
+        val wasPlaying = active.activePlayer.playWhenReady
         active.play(target, startPositionMs = resume, alternatives = alternatives)
         maybeStartBackgroundService(target)
+        enforceBackgroundPlayback(wasPlaying)
         sampleQuality(target)
     }
 
@@ -709,13 +732,57 @@ class PlaybackSessionController @Inject constructor(
         channelListJob?.cancel()
         channelListJob = scope.launch {
             val channels = playlistChannels(target.playlistId, target.kind)
-            // Zapping follows the category the viewer is actually browsing:
-            // the whole playlist when none is selected.
-            val categoryId = selectedCategoryId
-            _channelList.value = if (categoryId == null) channels else channels.filter {
-                it.categoryId == categoryId
+            publishChannelList(target, channels)
+            observeChannelCatalog()
+        }
+    }
+
+    /** Zapping list for the current target, filtered to its browsed category. */
+    private fun publishChannelList(target: Stream, channels: List<Stream>) {
+        val categoryId = selectedCategoryId
+        val filtered = if (categoryId == null) channels else channels.filter {
+            it.categoryId == categoryId
+        }
+        if (categoryId != null && filtered.none { it.id == target.id }) {
+            // A numeric jump or a catalog refresh left the category: zap over
+            // the full playlist instead of a list without the current channel.
+            selectedCategoryId = null
+            _channelList.value = channels
+        } else {
+            _channelList.value = filtered
+        }
+    }
+
+    /**
+     * Room invalidates this streams query whenever the catalog or a channel
+     * preference changes. Reloading only on invalidation keeps zapping off the
+     * full-table read path while the cached list stays fresh.
+     */
+    private fun observeChannelCatalog() {
+        if (channelCatalogJob?.isActive == true) return
+        channelCatalogJob = scope.launch {
+            catalog.observeTags().collect {
+                refreshCachedChannels()
             }
         }
+    }
+
+    private suspend fun refreshCachedChannels() {
+        val key = cachedChannelKey ?: return
+        val loaded = catalog.channelsOf(key.first, key.second)
+        if (cachedChannelKey != key) return
+        cachedChannels = loaded
+        val current = _stream.value ?: return
+        if (current.playlistId == key.first && current.kind == key.second) {
+            publishChannelList(current, loaded)
+        }
+    }
+
+    private fun enforceBackgroundPlayback(wasPlaying: Boolean) {
+        if (!backgrounded || backgroundStarted) return
+        val active = _player.value?.activePlayer ?: return
+        resumeWhenVisible = wasPlaying
+        active.pause()
     }
 
     private fun sampleQuality(target: Stream) {
@@ -751,7 +818,10 @@ class PlaybackSessionController @Inject constructor(
      */
     private suspend fun maybeStartBackgroundService(stream: Stream) {
         val radio = RadioDetector.isRadio(stream.name, null, stream.streamUrl)
-        if (!radio && !settings.settings.first().backgroundAudio) return
+        if (!radio && !settings.settings.first().backgroundAudio) {
+            stopBackgroundService()
+            return
+        }
         PlaybackService.start(context, stream.displayName)
         backgroundStarted = true
     }
@@ -856,9 +926,12 @@ class PlaybackSessionController @Inject constructor(
     private suspend fun playlistChannels(playlistId: Long, kind: StreamKind): List<Stream> {
         val key = playlistId to kind
         if (cachedChannelKey == key) return cachedChannels
+        val generation = ++channelCacheGeneration
         val loaded = catalog.channelsOf(playlistId, kind)
-        cachedChannelKey = key
-        cachedChannels = loaded
+        if (generation == channelCacheGeneration) {
+            cachedChannelKey = key
+            cachedChannels = loaded
+        }
         return loaded
     }
 
