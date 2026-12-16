@@ -1,8 +1,13 @@
 package com.iptvplayer.core.player.timeshift
 
 import java.net.HttpURLConnection
+import java.net.Socket
 import java.net.URL
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -180,6 +185,56 @@ class TimeshiftServerTest {
                 connection.disconnect()
             }
         } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `a client aborting mid-segment does not escape its request thread`() {
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
+        val store = MemorySegmentStore()
+        val server = TimeshiftServer(ring, store, "http://upstream/live.ts", firstSegmentWaitMs = 100)
+        val failures = Collections.synchronizedList(mutableListOf<Throwable>())
+        val crashed = CountDownLatch(1)
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            if (thread.name.startsWith("timeshift-")) {
+                failures.add(error)
+                crashed.countDown()
+            } else {
+                previous?.uncaughtException(thread, error)
+            }
+        }
+        server.start()
+        try {
+            ring.add(segment(0))
+            ring.add(segment(1))
+            // Big enough that the server is still writing when the player zaps away.
+            store.put("seg_0.ts", ByteArray(8 * 1024 * 1024) { 1 })
+            store.put("seg_1.ts", ByteArray(16) { it.toByte() })
+            val port = portOf(server).toInt()
+
+            Socket("127.0.0.1", port).use { client ->
+                client.setSoLinger(true, 0)
+                val output = client.getOutputStream()
+                output.write("GET /seg_0.ts HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+                output.flush()
+                val input = client.getInputStream()
+                val header = StringBuilder()
+                while (!header.endsWith("\r\n\r\n")) {
+                    val byte = input.read()
+                    if (byte < 0) break
+                    header.append(byte.toChar())
+                }
+            }
+
+            // The next player on the same server is still served.
+            val (code, size, _) = getBytes("http://127.0.0.1:$port/seg_1.ts")
+            assertEquals(200, code)
+            assertEquals(16, size)
+            assertFalse("uncaught on timeshift thread: $failures", crashed.await(1, TimeUnit.SECONDS))
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
             server.stop()
         }
     }

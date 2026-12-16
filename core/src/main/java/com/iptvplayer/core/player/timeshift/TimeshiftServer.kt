@@ -2,6 +2,7 @@ package com.iptvplayer.core.player.timeshift
 
 import com.iptvplayer.core.common.bestEffort
 import java.io.BufferedOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -45,7 +46,14 @@ class TimeshiftServer(
         thread(isDaemon = true, name = "timeshift-proxy-$sessionId") {
             while (!server.isClosed) {
                 val client = runCatching { server.accept() }.getOrNull() ?: break
-                thread(isDaemon = true, name = "timeshift-request-$sessionId") { serve(client) }
+                thread(isDaemon = true, name = "timeshift-request-$sessionId") {
+                    try {
+                        serve(client)
+                    } catch (_: IOException) {
+                        // The player zapped away or aborted the response mid-segment:
+                        // a broken per-client connection must stay in its own thread.
+                    }
+                }
             }
         }
     }
