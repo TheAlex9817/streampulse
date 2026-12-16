@@ -74,6 +74,22 @@ class PlaylistFormatTest {
     }
 
     @Test
+    fun `drops null otc epg entries and keeps delimiters and array order`() {
+        assertEquals(
+            emptyList<String>(),
+            header("""{ "provider": { "epg": null }, "channels": [] }""").epgUrls,
+        )
+        assertEquals(
+            listOf("http://a/epg.xml", "http://b/epg.xml"),
+            header("""{ "provider": { "epg": [" http://a/epg.xml ", "null", null, " http://b/epg.xml "] }, "channels": [] }""").epgUrls,
+        )
+        assertEquals(
+            listOf("http://a/epg.xml", "http://b/epg.xml"),
+            header("""{ "provider": { "epg": " http://a/epg.xml ; ; null ; http://b/epg.xml " }, "channels": [] }""").epgUrls,
+        )
+    }
+
+    @Test
     fun `reads an enigma2 bouquet`() {
         val entries = parse(
             """

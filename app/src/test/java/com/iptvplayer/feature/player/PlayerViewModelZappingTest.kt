@@ -11,6 +11,7 @@ import com.iptvplayer.testsupport.callOnClearedForTest
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -54,6 +55,71 @@ class PlayerViewModelZappingTest {
     @After
     fun tearDown() {
         stack.close()
+    }
+
+    private fun playerViewModel() = PlayerViewModel(
+        savedStateHandle = SavedStateHandle(),
+        session = stack.playbackSession,
+        catalog = stack.catalog,
+        recording = stack.recording,
+        playerFactory = stack.playerFactory,
+        floatingPrefs = stack.floatingPrefs,
+        settings = stack.settings,
+        reminderSwitcher = stack.reminderSwitcher,
+        context = stack.context,
+    )
+
+    @Test
+    fun `promoting a floating channel transfers the main volume and mutes the demoted player`() = runBlocking {
+        val viewModel = playerViewModel()
+        try {
+            viewModel.zapTo(channels[0])
+            assertTrue(awaitCondition { viewModel.stream.value?.id == channels[0].id })
+            assertTrue(awaitCondition { viewModel.player.value != null })
+            val oldMainPlayer = viewModel.player.value!!
+            viewModel.setVolume(0.35f)
+            assertEquals(0.35f, oldMainPlayer.activePlayer.volume, 0.0001f)
+
+            viewModel.addFloating(channels[1])
+            assertTrue(awaitCondition { viewModel.floating.value.size == 1 })
+            val promotedPlayer = viewModel.floating.value.single().player
+
+            viewModel.promoteFloating(0)
+            assertTrue(awaitCondition { viewModel.stream.value?.id == channels[1].id })
+
+            assertSame(promotedPlayer, viewModel.player.value)
+            assertEquals(0.35f, promotedPlayer.activePlayer.volume, 0.0001f)
+            assertSame(oldMainPlayer, viewModel.floating.value.single().player)
+            assertEquals(0f, oldMainPlayer.activePlayer.volume, 0.0001f)
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
+    fun `promoting a floating channel preserves a muted main volume`() = runBlocking {
+        val viewModel = playerViewModel()
+        try {
+            viewModel.zapTo(channels[0])
+            assertTrue(awaitCondition { viewModel.stream.value?.id == channels[0].id })
+            assertTrue(awaitCondition { viewModel.player.value != null })
+            val oldMainPlayer = viewModel.player.value!!
+            viewModel.setVolume(0f)
+            assertEquals(0f, oldMainPlayer.activePlayer.volume, 0.0001f)
+
+            viewModel.addFloating(channels[1])
+            assertTrue(awaitCondition { viewModel.floating.value.size == 1 })
+            val promotedPlayer = viewModel.floating.value.single().player
+
+            viewModel.promoteFloating(0)
+            assertTrue(awaitCondition { viewModel.stream.value?.id == channels[1].id })
+
+            assertSame(promotedPlayer, viewModel.player.value)
+            assertEquals(0f, promotedPlayer.activePlayer.volume, 0.0001f)
+            assertEquals(0f, oldMainPlayer.activePlayer.volume, 0.0001f)
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
     }
 
     @Test

@@ -67,7 +67,7 @@ object OtcJsonParser {
         is JsonArray -> mapNotNull { (it as? JsonPrimitive)?.content }
         is JsonPrimitive -> content.split(';')
         else -> emptyList()
-    }.map { it.trim() }.filter { it.isNotEmpty() }
+    }.map { it.trim() }.filter { it.isNotEmpty() && it != "null" }
 
     private fun JsonObject.string(key: String): String? =
         (this[key] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() && it != "null" }

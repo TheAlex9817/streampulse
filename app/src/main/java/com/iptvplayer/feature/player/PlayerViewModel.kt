@@ -367,6 +367,7 @@ class PlayerViewModel @Inject constructor(
             }
             return
         }
+        val mainVolume = oldPlayer.activePlayer.volume
         val current = _floating.value.toMutableList()
         current.removeAt(index)
 
@@ -375,6 +376,8 @@ class PlayerViewModel @Inject constructor(
         _floating.value = current
         if (oldMain != null && oldMain.id != slot.stream.id) {
             session.adopt(slot.stream, slot.player, releasePrevious = false)
+            slot.player.setVolume(mainVolume)
+            oldPlayer.setVolume(0f)
             val floatingSlot = FloatingSlot(
                 stream = oldMain,
                 player = oldPlayer,
@@ -385,6 +388,7 @@ class PlayerViewModel @Inject constructor(
         } else {
             oldPlayer.release()
             session.adopt(slot.stream, slot.player, releasePrevious = false)
+            slot.player.setVolume(mainVolume)
         }
     }
 
