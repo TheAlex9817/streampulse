@@ -166,7 +166,6 @@ internal class PlaylistStaging(private val db: AppDatabase) {
     ) {
         val database = db.openHelper.writableDatabase
         resolveCategories(playlistId, kind, stagedCategories, database)
-        resolveCategories(playlistId, kind, stagedCategories, database)
         val args = arrayOf<Any?>(playlistId, kind.name)
         database.execSQL(DELETE_MISSING_SQL, args)
         database.execSQL(UPDATE_CHANGED_SQL, args)
