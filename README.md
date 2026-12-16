@@ -87,14 +87,14 @@ hours) and proper container muxing are also out for now.
 ## Testing
 
 - `./gradlew testDebugUnitTest` runs the full JVM unit suite for both modules:
-  **515 tests** in 114 classes at this commit, no device needed. It covers the
+  no device needed. It covers the
   M3U, XMLTV, XSPF/OTC/Enigma2 and Xtream parsers, Room/Robolectric database and
   migration tests, multi-source EPG staging and sync, backup/restore, background
   workers, favourites, player and timeshift logic, LAN sync, and the feature
   ViewModels (live resume, player zapping/episode switch, multiview).
-- `./gradlew :core:testDebugUnitTest --tests '*CoreBenchmarks*' --tests '*RoomBenchmarks*' -i`
-  runs the fixed-fixture benchmarks (real in-memory Room, 20k rows) and prints
-  median, mean and variance per run.
+- `./gradlew :core:testDebugUnitTest --tests '*CoreBenchmarks*' --tests '*RoomBenchmarks*' --tests '*PlaylistImportBenchmarks*' --tests '*EpgImportBenchmarks*' -i --rerun-tasks`
+  runs the parser, database and loopback HTTP import benchmarks. Timings
+  include the median, mean and variance. See the [0.9.0 measurements](docs/deep-optimize/optimization-090.md).
 - Manual device testing runs against two local fixtures: an M3U plus a `guide.xml`
   served over HTTP (`python3 -m http.server`) and a fake Xtream panel
   (`/tmp/opencode/xtream/panel.py`), both reached from the phone with
