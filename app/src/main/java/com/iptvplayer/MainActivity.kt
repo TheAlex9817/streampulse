@@ -53,7 +53,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        pendingStreamId = streamIdFrom(intent)
+        pendingStreamId = if (savedInstanceState == null) {
+            streamIdFrom(intent)
+        } else if (savedInstanceState.containsKey(PENDING_STREAM_ID)) {
+            savedInstanceState.getLong(PENDING_STREAM_ID)
+        } else {
+            null
+        }
         val isTv = DeviceType.isTv(this)
 
         // The params are kept fresh while the player reports what it is doing:
@@ -119,6 +125,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingStreamId?.let { outState.putLong(PENDING_STREAM_ID, it) }
+    }
+
     /** A card on the TV home row asks for one channel. */
     private fun streamIdFrom(intent: Intent?): Long? {
         val uri = intent?.data ?: return null
@@ -177,5 +188,9 @@ class MainActivity : ComponentActivity() {
         val params = builder.build()
         pipParams = params
         bestEffort { setPictureInPictureParams(params) }
+    }
+
+    private companion object {
+        const val PENDING_STREAM_ID = "pendingStreamId"
     }
 }
