@@ -314,7 +314,7 @@ class PlayerViewModel @Inject constructor(
 
     /**
      * Adds a floating window over the full-screen player. The floating player
-     * is capped at 480p and muted: the main channel keeps the audio.
+     * is muted and optionally capped at 480p: the main channel keeps the audio.
      */
     fun addFloating(stream: Stream) {
         if (session.stream.value?.id == stream.id) return
@@ -328,15 +328,16 @@ class PlayerViewModel @Inject constructor(
             if (sdCap) player.setMaxVideoSize(854, 480)
             player.play(stream)
             player.setVolume(0f)
-            val slot = FloatingSlot(
-                stream = stream,
-                player = player,
-                corner = floatingPrefs.corner(stream.uid),
-                widthFraction = floatingPrefs.widthFraction(stream.uid),
-            )
-            _floating.value = _floating.value + slot
+            _floating.value = _floating.value + floatingSlot(stream, player)
         }
     }
+
+    private fun floatingSlot(stream: Stream, player: IptvPlayer) = FloatingSlot(
+        stream = stream,
+        player = player,
+        corner = floatingPrefs.corner(stream.uid),
+        widthFraction = floatingPrefs.widthFraction(stream.uid),
+    )
 
     fun removeFloating(index: Int) {
         val current = _floating.value.toMutableList()
@@ -378,13 +379,7 @@ class PlayerViewModel @Inject constructor(
             session.adopt(slot.stream, slot.player, releasePrevious = false)
             slot.player.setVolume(mainVolume)
             oldPlayer.setVolume(0f)
-            val floatingSlot = FloatingSlot(
-                stream = oldMain,
-                player = oldPlayer,
-                corner = floatingPrefs.corner(oldMain.uid),
-                widthFraction = floatingPrefs.widthFraction(oldMain.uid),
-            )
-            _floating.value = _floating.value + floatingSlot
+            _floating.value = _floating.value + floatingSlot(oldMain, oldPlayer)
         } else {
             oldPlayer.release()
             session.adopt(slot.stream, slot.player, releasePrevious = false)

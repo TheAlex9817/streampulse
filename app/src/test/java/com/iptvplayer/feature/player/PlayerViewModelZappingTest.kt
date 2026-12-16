@@ -124,17 +124,7 @@ class PlayerViewModelZappingTest {
 
     @Test
     fun `next and previous wrap around the cached channel list`() = runBlocking {
-        val viewModel = PlayerViewModel(
-            savedStateHandle = SavedStateHandle(),
-            session = stack.playbackSession,
-            catalog = stack.catalog,
-            recording = stack.recording,
-            playerFactory = stack.playerFactory,
-            floatingPrefs = stack.floatingPrefs,
-            settings = stack.settings,
-            reminderSwitcher = stack.reminderSwitcher,
-            context = stack.context,
-        )
+        val viewModel = playerViewModel()
         try {
             viewModel.zapTo(channels[1])
             assertTrue(awaitCondition { viewModel.stream.value?.id == channels[1].id })

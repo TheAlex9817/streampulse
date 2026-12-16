@@ -144,7 +144,7 @@ class M3uParser @Inject constructor() {
         val cleanUrl = url.trim()
         if (cleanUrl.isEmpty() || cleanUrl.startsWith("#")) return null
         return M3uEntry(
-            name = pending?.name?.takeIf { it.isNotBlank() } ?: guessNameFromUrl(cleanUrl),
+            name = pending?.name?.takeIf { it.isNotBlank() } ?: nameFromStreamUrl(cleanUrl),
             url = cleanUrl,
             kind = classifyKind(cleanUrl),
             group = pending?.group,
@@ -192,8 +192,6 @@ class M3uParser @Inject constructor() {
         if (space >= 0) attributes = attributes.substring(space + 1)
         return NameAndAttributes(attributes.trim(), name)
     }
-
-    private fun guessNameFromUrl(url: String): String = nameFromStreamUrl(url)
 
     private fun detectCharset(input: InputStream): Pair<InputStream, Charset> {
         val buffered = if (input is BufferedInputStream) input else BufferedInputStream(input, BUFFER_SIZE)
