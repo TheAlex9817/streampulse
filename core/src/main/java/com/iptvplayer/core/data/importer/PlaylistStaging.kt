@@ -140,7 +140,9 @@ internal class PlaylistStaging(private val db: AppDatabase) {
         statement.bindStagingNullable(8, draft.epgKey)
         statement.bindStagingNullable(9, draft.tvgName)
         if (draft.channelNumber == null) statement.bindNull(10) else statement.bindLong(10, draft.channelNumber.toLong())
-        statement.bindLong(11, staged.sortIndex.toLong())
+        // Start sparse so a new or renumbered kind needs no staging rewrite.
+        val position = staged.sortIndex.toLong() * SORT_INDEX_STRIDE
+        statement.bindLong(11, position)
         statement.bindStagingNullable(12, draft.catchupSource)
         statement.bindLong(13, draft.catchupDays.toLong())
         statement.bindStagingNullable(14, draft.catchupType)
@@ -148,7 +150,7 @@ internal class PlaylistStaging(private val db: AppDatabase) {
         statement.bindStagingNullable(16, draft.categoryRemoteId)
         statement.bindStagingNullable(17, draft.categoryName)
         statement.bindLong(18, staged.sortIndex.toLong())
-        statement.bindLong(19, staged.sortIndex.toLong())
+        statement.bindLong(19, position)
     }
 
     private fun applyEpgOverrides(playlistId: Long) {
@@ -190,12 +192,7 @@ internal class PlaylistStaging(private val db: AppDatabase) {
             "SELECT EXISTS(SELECT 1 FROM streams WHERE playlistId = ? AND kind = ?)",
             args,
         ).use { cursor -> cursor.moveToFirst() && cursor.getInt(0) != 0 }
-        if (!hasExisting) {
-            // First import of a kind: lay down sparse positions so later
-            // insertions between two rows have room without a renumber.
-            database.execSQL(INITIAL_STAGING_SORT_SQL, args)
-            return
-        }
+        if (!hasExisting) return
         val hasMissing = database.query(
             """
             SELECT EXISTS(
@@ -260,7 +257,6 @@ internal class PlaylistStaging(private val db: AppDatabase) {
 
         if (conflict) {
             database.execSQL(RENUMBER_KIND_SQL, args)
-            database.execSQL(INITIAL_STAGING_SORT_SQL, args)
             return
         }
         if (assignments.isEmpty()) return
@@ -408,13 +404,6 @@ internal class PlaylistStaging(private val db: AppDatabase) {
         """
 
         const val SORT_INDEX_STRIDE = 1024L
-
-        const val INITIAL_STAGING_SORT_SQL = """
-            UPDATE import_staging SET
-                sortIndex = ordinal * $SORT_INDEX_STRIDE,
-                providerOrder = ordinal * $SORT_INDEX_STRIDE
-            WHERE playlistId = ? AND kind = ?
-        """
 
         const val UPDATE_STAGING_SORT_SQL = """
             UPDATE import_staging SET sortIndex = ?, providerOrder = ?

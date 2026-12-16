@@ -554,6 +554,8 @@ class PlaylistImporterTest {
         importer.refresh(p)
         val before = stored(p.id)
         assertEquals(count, before.size)
+        assertEquals(List(count) { it * 1024 }, before.map { it.sortIndex })
+        assertEquals(List(count) { it * 1024L }, before.map { it.providerOrder })
 
         installStreamWriteCounters()
         enqueue(m3u(extInf("New top", "http://host/new.ts"), *base.toTypedArray()))
@@ -623,6 +625,8 @@ class PlaylistImporterTest {
 
             val rows = stored(p.id)
             assertEquals(listOf("One", "Middle", "Two"), rows.map { it.name })
+            assertEquals(listOf(0, 1024, 2048), rows.map { it.sortIndex })
+            assertEquals(listOf(0L, 1024L, 2048L), rows.map { it.providerOrder })
             assertTrue(rows.zipWithNext().all { (left, right) -> left.sortIndex < right.sortIndex })
             assertTrue(rows.zipWithNext().all { (left, right) -> left.providerOrder < right.providerOrder })
         }
