@@ -1,6 +1,9 @@
 package com.iptvplayer.feature.live
 
 import androidx.compose.foundation.clickable
+import com.iptvplayer.core.ui.modifier.controlFocus
+import com.iptvplayer.core.ui.modifier.focusRing
+import com.iptvplayer.core.ui.theme.AppRadius
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,13 +54,14 @@ internal fun ChannelPickerDialog(
                     onValueChange = onQueryChange,
                     singleLine = true,
                     placeholder = { Text(stringResource(R.string.multiview_search)) },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).controlFocus(AppRadius.MdShape),
                 )
                 LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
                     items(results, key = { it.id }) { stream ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .focusRing(AppRadius.MdShape)
                                 .clickable { onPick(stream) }
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,

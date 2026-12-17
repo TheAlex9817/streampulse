@@ -1,6 +1,9 @@
 package com.iptvplayer.feature.live
 
 import androidx.compose.foundation.clickable
+import com.iptvplayer.core.ui.modifier.controlFocus
+import com.iptvplayer.core.ui.modifier.focusRing
+import com.iptvplayer.core.ui.theme.AppRadius
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -73,7 +76,7 @@ fun EpgMappingDialog(
                         onValueChange = { filter = it },
                         singleLine = true,
                         placeholder = { Text(stringResource(R.string.epg_map_filter)) },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
                     )
                     Spacer(Modifier.height(8.dp))
                     LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
@@ -91,13 +94,13 @@ fun EpgMappingDialog(
         },
         confirmButton = {
             if (stream.epgKey != null) {
-                TextButton(onClick = onClear) {
+                TextButton(modifier = Modifier.controlFocus(), onClick = onClear) {
                     Text(stringResource(R.string.epg_map_clear))
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(modifier = Modifier.controlFocus(), onClick = onDismiss) {
                 Text(stringResource(R.string.action_close))
             }
         },
@@ -114,6 +117,7 @@ private fun EpgChannelRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .focusRing(AppRadius.MdShape)
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

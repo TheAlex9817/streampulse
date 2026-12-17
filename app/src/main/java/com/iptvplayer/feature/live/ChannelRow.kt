@@ -51,6 +51,7 @@ import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.components.GeneratedLogo
 import com.iptvplayer.core.ui.components.MonoLabel
 import com.iptvplayer.core.ui.modifier.focusRing
+import com.iptvplayer.core.ui.theme.MinimumTouchTarget
 import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
@@ -286,7 +287,7 @@ fun ChannelRow(
     }
 }
 
-/** A 40 dp target inside a card: present for the D-pad, quiet for the eye. */
+/** Present for the D-pad, quiet for the eye. */
 @Composable
 private fun CardAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -296,7 +297,7 @@ private fun CardAction(
 ) {
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(MinimumTouchTarget)
             .clip(AppRadius.MdShape)
             .tvFocusable(AppRadius.MdShape, borderColor = MaterialTheme.colorScheme.primary)
             .clickable(onClick = onClick),

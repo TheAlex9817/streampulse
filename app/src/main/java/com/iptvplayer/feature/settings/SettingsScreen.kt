@@ -6,8 +6,19 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.iptvplayer.core.data.prefs.AccentColor
+import com.iptvplayer.core.ui.modifier.controlFocus
+import com.iptvplayer.core.ui.modifier.filledButtonFocus
+import com.iptvplayer.core.ui.theme.MinimumTouchTarget
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.border
@@ -159,7 +170,7 @@ fun SettingsScreen(
                         settingsPinWrong = !viewModel.unlockSettings(lockedPin)
                     }
                 },
-                modifier = Modifier.padding(top = 12.dp),
+                modifier = Modifier.padding(top = 12.dp).filledButtonFocus(),
             ) {
                 Text(stringResource(R.string.parental_unlock))
             }
@@ -257,7 +268,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(AppSpacing.Md),
                 ) {
         SettingsSection(stringResource(R.string.settings_profiles)) {
-            TextButton(onClick = onOpenProfiles) {
+            TextButton(modifier = Modifier.controlFocus(), onClick = onOpenProfiles) {
                 Text(stringResource(R.string.settings_profiles_open))
             }
         }
@@ -270,7 +281,7 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 secure = true,
             )
-            TextButton(onClick = {
+            TextButton(modifier = Modifier.controlFocus(), onClick = {
                 when (val action = pinSaveAction(pin)) {
                     PinSave.NoChange -> Unit
                     PinSave.Clear -> viewModel.setParentalPin(null)
@@ -662,7 +673,7 @@ fun SettingsScreen(
                     // Focusable on purpose: cancelling the last reminder removes
                     // the focused button, and without a target here the D-pad
                     // jumps back to the shell.
-                    modifier = Modifier.focusable(),
+                    modifier = Modifier.controlFocus(AppRadius.MdShape).focusable(),
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -686,7 +697,7 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            TextButton(onClick = { viewModel.cancelReminder(reminder.id) }) {
+                            TextButton(modifier = Modifier.controlFocus(), onClick = { viewModel.cancelReminder(reminder.id) }) {
                                 Text(stringResource(R.string.reminder_cancel))
                             }
                         }
@@ -791,7 +802,7 @@ fun SettingsScreen(
                             // A missed or interrupted window used to sit there for
                             // ever: only a pending one could be cancelled. Every
                             // row can be removed now, with the verb that fits.
-                            TextButton(onClick = { viewModel.cancelScheduledRecording(item.id) }) {
+                            TextButton(modifier = Modifier.controlFocus(), onClick = { viewModel.cancelScheduledRecording(item.id) }) {
                                 Text(
                                     stringResource(
                                         if (item.status == RecordingStatus.PENDING ||
@@ -837,7 +848,7 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            TextButton(onClick = { viewModel.deleteRecording(file) }) {
+                            TextButton(modifier = Modifier.controlFocus(), onClick = { viewModel.deleteRecording(file) }) {
                                 Text(stringResource(R.string.action_delete))
                             }
                         }
@@ -850,7 +861,7 @@ fun SettingsScreen(
             val folded by viewModel.folded.collectAsStateWithLifecycle()
             var editorOpen by remember { mutableStateOf(false) }
             val editorUrl by viewModel.channelEditorUrl.collectAsStateWithLifecycle()
-            TextButton(onClick = {
+            TextButton(modifier = Modifier.controlFocus(), onClick = {
                 editorOpen = true
                 viewModel.startChannelEditor()
             }) {
@@ -869,7 +880,7 @@ fun SettingsScreen(
                 )
             }
             val logoResult by viewModel.logoResult.collectAsStateWithLifecycle()
-            TextButton(onClick = viewModel::foldSdHdDuplicates) {
+            TextButton(modifier = Modifier.controlFocus(), onClick = viewModel::foldSdHdDuplicates) {
                 Text(stringResource(R.string.settings_fold_sd_hd))
             }
             folded?.let { count ->
@@ -879,7 +890,10 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            TextButton(onClick = { logoLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }) {
+            TextButton(
+                modifier = Modifier.controlFocus(),
+                onClick = { logoLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+            ) {
                 Text(stringResource(R.string.settings_logo_pack))
             }
             logoResult?.let { result ->
@@ -909,10 +923,13 @@ fun SettingsScreen(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { backupLauncher.launch("iptv-backup.json") }) {
+                Button(modifier = Modifier.filledButtonFocus(), onClick = { backupLauncher.launch("iptv-backup.json") }) {
                     Text(stringResource(R.string.settings_backup_export))
                 }
-                Button(onClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) }) {
+                Button(
+                    modifier = Modifier.filledButtonFocus(),
+                    onClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
+                ) {
                     Text(stringResource(R.string.settings_backup_import))
                 }
             }
@@ -920,7 +937,7 @@ fun SettingsScreen(
             val syncError by viewModel.syncError.collectAsStateWithLifecycle()
             val syncDone by viewModel.syncDone.collectAsStateWithLifecycle()
             var syncInput by remember { mutableStateOf("") }
-            TextButton(onClick = viewModel::startSyncHost) {
+            TextButton(modifier = Modifier.controlFocus(), onClick = viewModel::startSyncHost) {
                 Text(stringResource(R.string.settings_sync_send))
             }
             syncUrl?.let { url ->
@@ -929,7 +946,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(onClick = viewModel::stopSyncHost) {
+                TextButton(modifier = Modifier.controlFocus(), onClick = viewModel::stopSyncHost) {
                     Text(stringResource(R.string.settings_sync_stop))
                 }
             }
@@ -943,7 +960,7 @@ fun SettingsScreen(
                     label = stringResource(R.string.settings_sync_url),
                     modifier = Modifier.weight(1f),
                 )
-                Button(onClick = { viewModel.receiveSync(syncInput) }) {
+                Button(modifier = Modifier.filledButtonFocus(), onClick = { viewModel.receiveSync(syncInput) }) {
                     Text(stringResource(R.string.settings_sync_receive))
                 }
             }
@@ -977,10 +994,10 @@ fun SettingsScreen(
 
         SettingsSection(stringResource(R.string.settings_maintenance)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(onClick = viewModel::refreshAll) {
+                TextButton(modifier = Modifier.controlFocus(), onClick = viewModel::refreshAll) {
                     Text(stringResource(R.string.settings_refresh_now))
                 }
-                TextButton(onClick = viewModel::syncGuide) {
+                TextButton(modifier = Modifier.controlFocus(), onClick = viewModel::syncGuide) {
                     Text(stringResource(R.string.settings_sync_guide_now))
                 }
             }
@@ -1082,6 +1099,7 @@ private fun SettingTextField(
         editing = editing,
         modifier = modifier
             .height(if (supportingText == null) 64.dp else 88.dp)
+            .controlFocus(AppRadius.MdShape)
             .onFocusChanged { state ->
                 if (!state.isFocused) editing = false else if (!editing) keyboard?.hide()
             }
@@ -1210,6 +1228,7 @@ private fun SettingsSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusHighlight(shape = shape)
+                    .then(if (headerFocus == null) Modifier else Modifier.focusRequester(headerFocus))
                     .clickable { expanded = !expanded }
                     .padding(horizontal = AppSpacing.Md, vertical = 12.dp),
             ) {
@@ -1395,7 +1414,7 @@ private fun SliderRow(
             state = sliderState,
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
         )
     }
 }
@@ -1443,7 +1462,7 @@ private fun ChannelEditorDialog(url: String?, onDismiss: () -> Unit) {
                         modifier = Modifier.padding(top = 12.dp),
                     )
                 }
-                TextButton(onClick = onDismiss, modifier = Modifier.padding(top = 8.dp)) {
+                TextButton(onClick = onDismiss, modifier = Modifier.padding(top = 8.dp).controlFocus()) {
                     Text(stringResource(R.string.action_close))
                 }
             }
@@ -1457,7 +1476,7 @@ private fun ChannelEditorDialog(url: String?, onDismiss: () -> Unit) {
  * the ring around the swatch, so the D-pad can tell where it is before OK.
  */
 @Composable
-private fun AccentRow(
+internal fun AccentRow(
     title: String,
     selected: com.iptvplayer.core.data.prefs.AccentColor,
     dark: Boolean,
@@ -1470,28 +1489,49 @@ private fun AccentRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 8.dp),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            com.iptvplayer.core.data.prefs.AccentColor.entries.forEach { accent ->
+        FlowRow(
+            modifier = Modifier.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AccentColor.entries.forEach { accent ->
                 val color = com.iptvplayer.core.ui.theme.AccentColors.color(accent, dark)
                 val isSelected = accent == selected
+                val label = stringResource(
+                    when (accent) {
+                        AccentColor.Emerald -> R.string.accent_emerald
+                        AccentColor.Azure -> R.string.accent_azure
+                        AccentColor.Teal -> R.string.accent_teal
+                        AccentColor.Mint -> R.string.accent_mint
+                        AccentColor.Amber -> R.string.accent_amber
+                        AccentColor.Orange -> R.string.accent_orange
+                        AccentColor.Rose -> R.string.accent_rose
+                        AccentColor.Red -> R.string.accent_red
+                        AccentColor.Violet -> R.string.accent_violet
+                        AccentColor.Sand -> R.string.accent_sand
+                        AccentColor.Mono -> R.string.accent_mono
+                    },
+                )
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(MinimumTouchTarget)
+                        .controlFocus(CircleShape)
+                        .semantics { contentDescription = label }
+                        .selectable(selected = isSelected, role = Role.RadioButton) { onSelect(accent) }
+                        .padding(4.dp)
                         .clip(CircleShape)
                         .background(color)
                         .border(
                             width = if (isSelected) 3.dp else 0.dp,
                             color = MaterialTheme.colorScheme.onSurface,
                             shape = CircleShape,
-                        )
-                        .tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary)
-                        .clickable { onSelect(accent) },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isSelected) {
                         Icon(
                             imageVector = Icons.Filled.Check,
-                            contentDescription = accent.name,
+                            contentDescription = null,
                             tint = com.iptvplayer.core.ui.theme.AccentColors.onColor(color),
                         )
                     }

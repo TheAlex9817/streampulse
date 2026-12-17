@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.iptvplayer.core.ui.theme.AppMotion
 import com.iptvplayer.core.ui.theme.MinimumTouchTarget
+import com.iptvplayer.core.ui.theme.AppRadius
 
 /**
  * TV focus affordances: a 2 dp accent ring, a soft lift and a small growth, all
@@ -123,3 +124,12 @@ fun Modifier.focusHighlight(
  */
 fun Modifier.minTouchTarget(): Modifier =
     defaultMinSize(minWidth = MinimumTouchTarget, minHeight = MinimumTouchTarget)
+
+/** Keep Material controls stationary and their native shapes intact. */
+fun Modifier.controlFocus(shape: Shape = AppRadius.PillShape): Modifier =
+    tvFocusable(shape, scale = 1f)
+
+/** A primary ring would disappear into a filled Material button. */
+fun Modifier.filledButtonFocus(): Modifier = composed {
+    tvFocusable(AppRadius.PillShape, scale = 1f, borderColor = MaterialTheme.colorScheme.onSurface)
+}

@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.iptvplayer.core.R
 import com.iptvplayer.core.ui.modifier.focusRing
+import com.iptvplayer.core.ui.modifier.controlFocus
+import com.iptvplayer.core.ui.theme.MinimumTouchTarget
 import com.iptvplayer.core.ui.theme.AppMotion
 import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
@@ -157,10 +159,12 @@ fun PosterCard(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(AppSpacing.Sm)
-                    .size(32.dp)
+                    .size(MinimumTouchTarget)
+                    .controlFocus(CircleShape)
+                    .clickable(onClick = onToggleFavourite)
+                    .padding(AppSpacing.Sm)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.86f))
-                    .clickable(onClick = onToggleFavourite),
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.86f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

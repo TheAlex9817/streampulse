@@ -20,6 +20,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import com.iptvplayer.core.R
+import com.iptvplayer.core.ui.modifier.controlFocus
+import com.iptvplayer.core.ui.theme.AppRadius
 
 /**
  * The parental PIN prompt, used wherever a locked surface is opened.
@@ -58,10 +60,10 @@ fun PinDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { onSubmit(pin) }) {
+                TextButton(modifier = Modifier.controlFocus(), onClick = { onSubmit(pin) }) {
                     Text(stringResource(R.string.parental_unlock))
                 }
-                TextButton(onClick = onDismiss) {
+                TextButton(modifier = Modifier.controlFocus(), onClick = onDismiss) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }
@@ -87,6 +89,6 @@ internal fun PinInputField(
         isError = isError,
         visualTransformation = passwordMask(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-        modifier = modifier,
+        modifier = modifier.controlFocus(AppRadius.MdShape),
     )
 }

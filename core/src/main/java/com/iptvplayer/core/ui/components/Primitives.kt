@@ -223,7 +223,7 @@ fun PillButton(
     }
 }
 
-/** A 44 dp round icon action: back, cast, picture-in-picture, settings. */
+/** A round icon action: back, cast, picture-in-picture, settings. */
 @Composable
 fun IconPill(
     icon: ImageVector,
@@ -234,13 +234,12 @@ fun IconPill(
 ) {
     Row(
         modifier = modifier
-            .size(44.dp)
+            .size(MinimumTouchTarget)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
             .tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary)
-            .clickable(onClick = onClick)
-            .defaultMinSize(minWidth = MinimumTouchTarget, minHeight = MinimumTouchTarget),
+            .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {

@@ -1,5 +1,7 @@
 package com.iptvplayer.core.ui.components
 
+import com.iptvplayer.core.ui.modifier.filledButtonFocus
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,7 +93,7 @@ fun EmptyState(
         if (actionLabel != null && onAction != null) {
             Button(
                 onClick = onAction,
-                modifier = Modifier.padding(top = 24.dp),
+                modifier = Modifier.padding(top = 24.dp).filledButtonFocus(),
             ) {
                 Text(actionLabel)
             }

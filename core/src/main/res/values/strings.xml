@@ -533,4 +533,15 @@
     <string name="remote_refused">The other device does not have that channel.</string>
     <string name="remote_wrong_pin">Wrong PIN, or the device does not answer.</string>
     <string name="remote_connected">Connected to %1$s</string>
+    <string name="accent_emerald">Emerald</string>
+    <string name="accent_azure">Azure</string>
+    <string name="accent_teal">Teal</string>
+    <string name="accent_mint">Mint</string>
+    <string name="accent_amber">Amber</string>
+    <string name="accent_orange">Orange</string>
+    <string name="accent_rose">Rose</string>
+    <string name="accent_red">Red</string>
+    <string name="accent_violet">Violet</string>
+    <string name="accent_sand">Sand</string>
+    <string name="accent_mono">Monochrome</string>
 </resources>

@@ -76,6 +76,8 @@ import com.iptvplayer.core.ui.components.PillButton
 import com.iptvplayer.core.ui.components.PillTone
 import com.iptvplayer.core.ui.components.PlaylistChips
 import com.iptvplayer.core.ui.modifier.tvFocusable
+import com.iptvplayer.core.ui.modifier.controlFocus
+import com.iptvplayer.core.ui.theme.MinimumTouchTarget
 import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
 import com.iptvplayer.core.ui.theme.LocalIsTv
@@ -207,36 +209,36 @@ fun LiveTvScreen(
             title = { Text(stream.displayName) },
             text = {
                 Column {
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.controlFocus(), onClick = {
                         longPressed = null
                         openChannel(stream)
                     }) { Text(stringResource(R.string.channel_action_play)) }
-                    TextButton(onClick = { viewModel.toggleFavourite(stream) }) {
+                    TextButton(modifier = Modifier.controlFocus(), onClick = { viewModel.toggleFavourite(stream) }) {
                         Text(stringResource(R.string.channel_action_favourite))
                     }
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.controlFocus(), onClick = {
                         longPressed = null
                         managingStream = stream
                     }) { Text(stringResource(R.string.channel_action_options)) }
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.controlFocus(), onClick = {
                         longPressed = null
                         sourcesStream = stream
                     }) { Text(stringResource(R.string.channel_action_sources)) }
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.controlFocus(), onClick = {
                         longPressed = null
                         mappingStream = stream
                     }) { Text(stringResource(R.string.channel_action_map)) }
-                    TextButton(onClick = { viewModel.toggleTvHome(stream) }) {
+                    TextButton(modifier = Modifier.controlFocus(), onClick = { viewModel.toggleTvHome(stream) }) {
                         Text(stringResource(R.string.channel_action_tv_home))
                     }
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.controlFocus(), onClick = {
                         viewModel.hideChannel(stream)
                         longPressed = null
                     }) { Text(stringResource(R.string.manage_channel_hide)) }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { longPressed = null }) {
+                TextButton(modifier = Modifier.controlFocus(), onClick = { longPressed = null }) {
                     Text(stringResource(R.string.action_close))
                 }
             },
@@ -659,7 +661,7 @@ private fun LiveFilterRow(
         Spacer(Modifier.width(AppSpacing.Sm))
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(MinimumTouchTarget)
                 .clip(AppRadius.PillShape)
                 .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
                 .clickable(onClick = onManageGroups),
@@ -803,7 +805,7 @@ private fun ChannelSourcesDialog(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = { onRemove(source.id) }) {
+                            TextButton(modifier = Modifier.controlFocus(), onClick = { onRemove(source.id) }) {
                                 Text(stringResource(R.string.action_delete))
                             }
                         }
@@ -818,7 +820,7 @@ private fun ChannelSourcesDialog(
                     singleLine = true,
                     isError = invalid,
                     label = { Text(stringResource(R.string.sources_add_hint)) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
                 )
                 if (invalid) {
                     Text(
@@ -830,7 +832,7 @@ private fun ChannelSourcesDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(modifier = Modifier.controlFocus(), onClick = {
                 scope.launch {
                     if (onAdd(text)) {
                         text = ""
@@ -841,7 +843,9 @@ private fun ChannelSourcesDialog(
             }) { Text(stringResource(R.string.sources_add)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
+            TextButton(modifier = Modifier.controlFocus(), onClick = onDismiss) {
+                Text(stringResource(R.string.action_close))
+            }
         },
     )
 }

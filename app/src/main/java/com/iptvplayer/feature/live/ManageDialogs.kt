@@ -46,6 +46,8 @@ import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.theme.LocalIsTv
+import com.iptvplayer.core.ui.modifier.controlFocus
+import com.iptvplayer.core.ui.theme.AppRadius
 
 /**
  * Everything the channel dialog can change, in one value.
@@ -148,7 +150,7 @@ fun ChannelManageDialog(
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                     )
-                    Switch(checked = showOnTvHome, onCheckedChange = { showOnTvHome = it })
+                    Switch(modifier = Modifier.controlFocus(), checked = showOnTvHome, onCheckedChange = { showOnTvHome = it })
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -160,12 +162,12 @@ fun ChannelManageDialog(
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                     )
-                    Switch(checked = forceSoftware, onCheckedChange = { forceSoftware = it })
+                    Switch(modifier = Modifier.controlFocus(), checked = forceSoftware, onCheckedChange = { forceSoftware = it })
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(modifier = Modifier.controlFocus(), onClick = {
                 onSave(
                     ChannelEdit(
                         name = name,
@@ -183,11 +185,11 @@ fun ChannelManageDialog(
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = {
+                TextButton(modifier = Modifier.controlFocus(), onClick = {
                     onHide()
                     onDismiss()
                 }) { Text(stringResource(R.string.manage_channel_hide)) }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
+                TextButton(modifier = Modifier.controlFocus(), onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
             }
         },
     )
@@ -232,16 +234,16 @@ fun GroupManageDialog(
                             },
                             modifier = Modifier.weight(1f),
                         )
-                        IconButton(onClick = { onMove(category, -1) }) {
+                        IconButton(modifier = Modifier.controlFocus(), onClick = { onMove(category, -1) }) {
                             Icon(Icons.Outlined.ArrowUpward, contentDescription = stringResource(R.string.manage_group_up))
                         }
-                        IconButton(onClick = { onMove(category, 1) }) {
+                        IconButton(modifier = Modifier.controlFocus(), onClick = { onMove(category, 1) }) {
                             Icon(Icons.Outlined.ArrowDownward, contentDescription = stringResource(R.string.manage_group_down))
                         }
-                        IconButton(onClick = { editing = category }) {
+                        IconButton(modifier = Modifier.controlFocus(), onClick = { editing = category }) {
                             Icon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.manage_group_rename))
                         }
-                        IconButton(onClick = { onToggleHidden(category) }) {
+                        IconButton(modifier = Modifier.controlFocus(), onClick = { onToggleHidden(category) }) {
                             Icon(
                                 imageVector = if (category.hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 contentDescription = stringResource(
@@ -249,7 +251,7 @@ fun GroupManageDialog(
                                 ),
                             )
                         }
-                        IconButton(onClick = { onToggleLocked(category) }) {
+                        IconButton(modifier = Modifier.controlFocus(), onClick = { onToggleLocked(category) }) {
                             Icon(
                                 imageVector = if (category.locked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                                 contentDescription = stringResource(R.string.parental_lock_group),
@@ -265,7 +267,7 @@ fun GroupManageDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
+            TextButton(modifier = Modifier.controlFocus(), onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
         },
     )
 
@@ -284,13 +286,15 @@ fun GroupManageDialog(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(modifier = Modifier.controlFocus(), onClick = {
                     onRename(category, text)
                     editing = null
                 }) { Text(stringResource(R.string.action_save)) }
             },
             dismissButton = {
-                TextButton(onClick = { editing = null }) { Text(stringResource(R.string.action_close)) }
+                TextButton(modifier = Modifier.controlFocus(), onClick = { editing = null }) {
+                    Text(stringResource(R.string.action_close))
+                }
             },
         )
     }
@@ -331,6 +335,7 @@ private fun TvTextField(
         readOnly = !editing,
         label = label,
         modifier = modifier
+            .controlFocus(AppRadius.MdShape)
             .onFocusChanged { state ->
                 if (!state.isFocused) editing = false
             }

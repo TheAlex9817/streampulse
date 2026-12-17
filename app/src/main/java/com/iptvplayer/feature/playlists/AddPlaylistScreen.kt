@@ -43,6 +43,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import com.iptvplayer.core.ui.theme.LocalIsTv
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -244,7 +252,7 @@ fun AddPlaylistScreen(
 }
 
 @Composable
-private fun PlaylistField(
+internal fun PlaylistField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
@@ -282,7 +290,28 @@ private fun MaskedTextField(
     modifier: Modifier,
     focusManager: FocusManager,
 ) {
+    val isTv = LocalIsTv.current
+    var editing by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    if (isTv && editing) {
+        LaunchedEffect(Unit) { keyboard?.show() }
+    }
+    val editGate = if (!isTv) Modifier else Modifier
+        .onFocusChanged {
+            if (!it.isFocused && editing) {
+                editing = false
+                keyboard?.hide()
+            }
+        }
+        .onPreviewKeyEvent { event ->
+            val confirm = event.key == Key.Enter || event.key == Key.DirectionCenter ||
+                event.key == Key.NumPadEnter
+            if (editing || !confirm) return@onPreviewKeyEvent false
+            if (event.type == KeyEventType.KeyUp) editing = true
+            true
+        }
     OutlinedTextField(
+        readOnly = isTv && !editing,
         value = value,
         onValueChange = onValueChange,
         singleLine = true,
@@ -301,7 +330,7 @@ private fun MaskedTextField(
             onDone = { focusManager.clearFocus() },
         ),
         visualTransformation = if (secure) passwordMask() else noMask(),
-        modifier = modifier,
+        modifier = modifier.then(editGate),
     )
 }
 

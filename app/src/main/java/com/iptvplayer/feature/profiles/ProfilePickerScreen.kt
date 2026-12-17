@@ -1,5 +1,11 @@
 package com.iptvplayer.feature.profiles
 
+import androidx.compose.foundation.layout.FlowRow
+import com.iptvplayer.core.ui.modifier.controlFocus
+import com.iptvplayer.core.ui.modifier.filledButtonFocus
+import com.iptvplayer.core.ui.modifier.minTouchTarget
+import com.iptvplayer.core.ui.theme.AppRadius
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,11 +72,12 @@ fun ProfilePickerScreen(
             onClick = { showAdd = true },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 16.dp),
+                .padding(top = 16.dp)
+                .filledButtonFocus(),
         ) {
             Text(stringResource(R.string.profiles_add))
         }
-        TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+        TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth().controlFocus()) {
             Text(stringResource(R.string.action_back))
         }
     }
@@ -98,19 +105,36 @@ fun ProfilePickerScreen(
 }
 
 @Composable
-private fun ProfileRow(
+internal fun ProfileRow(
     profile: Profile,
     onUse: () -> Unit,
     onSetDefault: () -> Unit,
     onSetPin: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        ProfileIdentity(profile)
+        FlowRow {
+            val action = Modifier.minTouchTarget().controlFocus()
+            TextButton(onClick = onUse, modifier = action) {
+                Text(stringResource(R.string.profiles_use))
+            }
+            TextButton(onClick = onSetDefault, modifier = action) {
+                Text(stringResource(R.string.profiles_set_default))
+            }
+            TextButton(onClick = onSetPin, modifier = action) {
+                Text(stringResource(R.string.profiles_set_pin))
+            }
+            TextButton(onClick = onDelete, modifier = action) {
+                Text(stringResource(R.string.action_delete))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileIdentity(profile: Profile) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             imageVector = Icons.Filled.Person,
             contentDescription = null,
@@ -132,18 +156,6 @@ private fun ProfileRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        TextButton(onClick = onUse) {
-            Text(stringResource(R.string.profiles_use))
-        }
-        TextButton(onClick = onSetDefault) {
-            Text(stringResource(R.string.profiles_set_default))
-        }
-        TextButton(onClick = onSetPin) {
-            Text(stringResource(R.string.profiles_set_pin))
-        }
-        TextButton(onClick = onDelete) {
-            Text(stringResource(R.string.action_delete))
-        }
     }
 }
 
@@ -164,7 +176,7 @@ private fun AddProfileDialog(
                     onValueChange = { name = it },
                     singleLine = true,
                     label = { Text(stringResource(R.string.profiles_name)) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -172,12 +184,13 @@ private fun AddProfileDialog(
                     onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) pin = it },
                     singleLine = true,
                     label = { Text(stringResource(R.string.profiles_pin)) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
                 )
             }
         },
         confirmButton = {
             TextButton(
+                modifier = Modifier.controlFocus(),
                 enabled = pin.isEmpty() || pin.length == 4,
                 onClick = { onConfirm(name, pin.takeIf { it.length == 4 }) },
             ) {
@@ -185,7 +198,7 @@ private fun AddProfileDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, modifier = Modifier.controlFocus()) {
                 Text(stringResource(R.string.action_close))
             }
         },
@@ -208,11 +221,12 @@ private fun SetPinDialog(
                 onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) pin = it },
                 singleLine = true,
                 label = { Text(stringResource(R.string.profiles_pin)) },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
             )
         },
         confirmButton = {
             TextButton(
+                modifier = Modifier.controlFocus(),
                 enabled = pin.isEmpty() || pin.length == 4,
                 onClick = { onConfirm(pin.takeIf { it.length == 4 }) },
             ) {
@@ -220,7 +234,7 @@ private fun SetPinDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, modifier = Modifier.controlFocus()) {
                 Text(stringResource(R.string.action_close))
             }
         },

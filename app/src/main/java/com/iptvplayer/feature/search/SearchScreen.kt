@@ -3,6 +3,9 @@ package com.iptvplayer.feature.search
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.iptvplayer.core.ui.theme.MinimumTouchTarget
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,7 +76,7 @@ import com.iptvplayer.feature.live.ChannelRow
 import com.iptvplayer.feature.common.FilterPill
 
 /** Which group of results the viewer is looking at. */
-private enum class SearchFilter { All, Channels, Programmes, Media }
+internal enum class SearchFilter { All, Channels, Programmes, Media }
 
 /**
  * One search box, four result groups: live channels, movies, series and guide
@@ -256,7 +259,7 @@ fun SearchScreen(
  * television OK opens the keyboard, as it did before.
  */
 @Composable
-private fun SearchField(
+internal fun SearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
@@ -277,7 +280,7 @@ private fun SearchField(
             if (query.isNotEmpty()) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(MinimumTouchTarget)
                         .clip(AppRadius.PillShape)
                         .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
                         .clickable(onClick = onClear),
@@ -334,7 +337,7 @@ private fun SearchField(
 
 /** One pill per result group, with the number of hits it would show. */
 @Composable
-private fun FilterPills(
+internal fun FilterPills(
     selected: SearchFilter,
     onSelect: (SearchFilter) -> Unit,
     channelCount: Int,
@@ -344,6 +347,7 @@ private fun FilterPills(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
             .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs),
         horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
     ) {
