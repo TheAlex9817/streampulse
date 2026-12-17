@@ -64,5 +64,5 @@ for the timeshift test/disconnect range. Non-blocking follow-ups: test recreatio
 of an unconsumed deep link, test adoption while backgrounded, make the adopted
 player test await the coroutine rather than sleep, add failure isolation around
 the catalog collector, and consider surfacing unexpected per-client timeshift
-failures. No changes were made to stored formats or public APIs. Nothing was
-pushed or published.
+failures. No changes were made to stored formats or public APIs. Shipped in
+StreamPulse 0.9.1 through the tagged release workflow.
