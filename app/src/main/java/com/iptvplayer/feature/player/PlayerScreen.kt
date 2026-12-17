@@ -18,9 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -100,6 +98,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.core.graphics.toColorInt
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -300,11 +299,10 @@ fun PlayerScreen(
     // covered by controls the viewer did not ask for. Every key press restarts
     // the countdown, so it never disappears while it is being navigated, and a
     // television gets a longer window because it is read from further away.
-    LaunchedEffect(controlsVisible, interaction, playing, failed, channelListOpen, infoOpen) {
-        if (controlsVisible && !failed && playing && !channelListOpen && !infoOpen) {
-            delay(if (isTv) CONTROLS_TIMEOUT_MS_TV else CONTROLS_TIMEOUT_MS)
-            controlsVisible = false
-        }
+    val overlayVisible = !inPip && !failed && (controlsVisible || !playing)
+    val menus = remember(overlayVisible) { PlayerMenus() }
+    if (overlayVisible && playing && !channelListOpen && !infoOpen && !floatingPickerOpen) {
+        ControlsTimeout(menus, interaction) { controlsVisible = false }
     }
 
     // Focus returns to the video when the overlay goes away. The forward
@@ -321,8 +319,8 @@ fun PlayerScreen(
     // it back on the transport control so the D-pad keeps working. A phone has
     // no D-pad, and a focused control there grows and draws a ring nobody asked
     // for.
-    LaunchedEffect(channelListOpen) {
-        if (isTv && !channelListOpen && controlsVisible) {
+    LaunchedEffect(channelListOpen, infoOpen) {
+        if (isTv && !channelListOpen && !infoOpen && overlayVisible) {
             withFrameNanos { }
             bestEffort { mainControlFocus.requestFocus() }
         }
@@ -405,7 +403,7 @@ fun PlayerScreen(
         // A failed playback puts a dialog on top: the D-pad belongs to its
         // buttons, not to the OSD behind it. Back still falls through.
         if (failed && !inPip && event.key != Key.Back) return@handler false
-        interaction++
+        keepAlive()
         // Digits feed the channel-number OSD unless a dialog owns the input.
         if (!channelListOpen && !infoOpen) {
             digitOf(event)?.let { digit ->
@@ -593,7 +591,7 @@ fun PlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = !inPip && !failed && (controlsVisible || !playing),
+            visible = overlayVisible,
             enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(180)) +
                 androidx.compose.animation.slideInVertically(
                     animationSpec = androidx.compose.animation.core.tween(220),
@@ -613,6 +611,7 @@ fun PlayerScreen(
                 ).joinToString(" · ").ifBlank { null }
             }
             PlayerOverlay(
+                menus = menus,
                 stream = stream,
                 episode = episode,
                 seriesTitle = seriesTitle,
@@ -803,7 +802,26 @@ fun PlayerScreen(
 }
 
 @Composable
-private fun PlayerOverlay(
+internal fun ControlsTimeout(menus: PlayerMenus, interaction: Int, onTimeout: () -> Unit) {
+    if (menus.open) return
+    val isTv = LocalIsTv.current
+    LaunchedEffect(interaction, isTv) {
+        delay(if (isTv) CONTROLS_TIMEOUT_MS_TV else CONTROLS_TIMEOUT_MS)
+        onTimeout()
+    }
+}
+
+internal class PlayerMenus {
+    val cast = mutableStateOf(false)
+    val overflow = mutableStateOf(false)
+    val tracks = mutableStateOf(false)
+    val options = mutableStateOf(false)
+    val open get() = cast.value || overflow.value || tracks.value || options.value
+}
+
+@Composable
+internal fun PlayerOverlay(
+    menus: PlayerMenus,
     stream: Stream?,
     episode: Episode?,
     seriesTitle: String?,
@@ -866,14 +884,14 @@ private fun PlayerOverlay(
     }
 
     // Send to TV: one button, one dialog, both Chromecast and DLNA.
-    var tvOpen by remember { mutableStateOf(false) }
+    var tvOpen by menus.cast
     var discovering by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val castRoutes = remember { mutableStateListOf<androidx.mediarouter.media.MediaRouter.RouteInfo>() }
     val dlnaDevices = remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
     var dlnaTarget by remember { mutableStateOf<DlnaDevice?>(null) }
-    var moreOpen by remember { mutableStateOf(false) }
+    var moreOpen by menus.overflow
     // Phones cannot hold every action as its own icon: the secondary ones move
     // into one menu. A television keeps them visible, one D-pad press away.
     val compact = !LocalIsTv.current
@@ -940,11 +958,7 @@ private fun PlayerOverlay(
             )
             Spacer(Modifier.width(AppSpacing.Sm))
             when {
-                // A live channel is already named by the zap banner, so repeating
-                // it here put two copies of the same channel on screen. The
-                // quality moves to the panel below; a film or an episode keeps
-                // its title here because nothing else identifies it.
-                stream != null && stream.kind != StreamKind.LIVE -> {
+                stream != null && (stream.kind != StreamKind.LIVE || episode == null) -> {
                     Box(modifier = Modifier.weight(1f)) {
                         Row(
                             modifier = Modifier
@@ -973,7 +987,13 @@ private fun PlayerOverlay(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                MonoLabel(text = streamQuality.orEmpty())
+                                if (stream.kind == StreamKind.LIVE) {
+                                    stream.channelNumber?.let {
+                                        MonoLabel(text = stringResource(R.string.player_channel_number, it))
+                                    }
+                                } else {
+                                    MonoLabel(text = streamQuality.orEmpty())
+                                }
                             }
                         }
                     }
@@ -1104,7 +1124,6 @@ private fun PlayerOverlay(
         // This subtree alone collects the 500 ms position tick.
         if (stream != null && stream.kind == StreamKind.LIVE) {
             LiveTimeline(
-                stream = stream,
                 now = now,
                 next = next,
                 isLive = isLive,
@@ -1131,6 +1150,7 @@ private fun PlayerOverlay(
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, dockShape),
         ) {
             PlayerControls(
+                menus = menus,
                 playing = playing,
                 aspectRatioLabel = stringResource(aspectRatio.labelRes()),
                 canZap = canZap,
@@ -1373,6 +1393,7 @@ private fun ProgrammePanel(
 
 @Composable
 private fun PlayerControls(
+    menus: PlayerMenus,
     playing: Boolean,
     aspectRatioLabel: String,
     canZap: Boolean,
@@ -1404,8 +1425,8 @@ private fun PlayerControls(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
-    var tracksOpen by remember { mutableStateOf(false) }
-    var optionsOpen by remember { mutableStateOf(false) }
+    var tracksOpen by menus.tracks
+    var optionsOpen by menus.options
     var focusedLabel by remember { mutableStateOf<String?>(null) }
     // A TV viewer cannot hover, so the focused control names itself under the
     // pill. A phone has the icon under the thumb and the name is noise: it stays
@@ -1733,42 +1754,57 @@ private fun PlayerControls(
  * provider claims.
  */
 @Composable
-private fun InfoPanel(
+internal fun InfoPanel(
     info: StreamInfo,
     isLive: Boolean,
     decoderName: String?,
     droppedFrames: Int,
     onDismiss: () -> Unit,
 ) {
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.72f))
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier
-                .widthIn(max = 520.dp)
-                .padding(24.dp)
-                // Never taller than the screen: the rest scrolls.
-                .heightIn(max = maxHeight * 0.8f)
-                .clickable(enabled = false) {},
-        ) {
-            Column(
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val step = with(LocalDensity.current) { 48.dp.roundToPx() }
+    val isTv = LocalIsTv.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.player_info)) },
+        confirmButton = {
+            val closeFocus = remember { FocusRequester() }
+            LaunchedEffect(isTv) {
+                if (isTv) {
+                    withFrameNanos { }
+                    bestEffort { closeFocus.requestFocus() }
+                }
+            }
+            TextButton(
+                onClick = onDismiss,
                 modifier = Modifier
-                    .padding(24.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .tvFocusable(AppRadius.PillShape, borderColor = MaterialTheme.colorScheme.primary)
+                    .focusRequester(closeFocus)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val delta = when (event.key) {
+                            Key.DirectionUp -> -step
+                            Key.DirectionDown -> step
+                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                onDismiss()
+                                return@onPreviewKeyEvent true
+                            }
+                            else -> return@onPreviewKeyEvent false
+                        }
+                        scope.launch { scroll.scrollTo((scroll.value + delta).coerceIn(0, scroll.maxValue)) }
+                        true
+                    }
+                    .focusable(enabled = isTv),
+            ) {
+                Text(stringResource(R.string.action_close))
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.player_info),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(8.dp))
                 val unknown = stringResource(R.string.player_info_unknown)
                 InfoRow(
                     label = stringResource(R.string.player_info_resolution),
@@ -1851,8 +1887,8 @@ private fun InfoPanel(
                     )
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 /**
@@ -2306,7 +2342,6 @@ private fun GestureHud(
  */
 @Composable
 private fun LiveTimeline(
-    stream: Stream,
     now: EpgProgram?,
     next: EpgProgram?,
     isLive: Boolean,
@@ -2327,12 +2362,7 @@ private fun LiveTimeline(
         isLive = isLive && seekable,
         position = position,
         buffered = bufferedPosition,
-        channelLine = listOfNotNull(
-            stream.channelNumber?.let {
-                stringResource(R.string.player_channel_number, it)
-            },
-            streamQuality,
-        ).joinToString(" · ").ifBlank { null },
+        channelLine = streamQuality,
         onGoLive = onGoLive,
         modifier = modifier,
     )
