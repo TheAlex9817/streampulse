@@ -24,6 +24,7 @@ import com.iptvplayer.core.data.repo.StreamSourceRepository
 import com.iptvplayer.core.data.repo.StreamStatsRepository
 import com.iptvplayer.core.data.repo.WatchHistoryRepository
 import com.iptvplayer.core.pip.PipController
+import com.iptvplayer.core.security.ParentalGate
 import com.iptvplayer.core.player.ExternalPlayer
 import com.iptvplayer.core.player.IptvPlayer
 import com.iptvplayer.core.player.IptvPlayerFactory
@@ -34,9 +35,12 @@ import com.iptvplayer.core.player.PlayerState
 import com.iptvplayer.core.player.StreamInfo
 import com.iptvplayer.core.player.TrackChoice
 import com.iptvplayer.core.work.RecordingManager
+import com.iptvplayer.feature.player.RecentChannels
+import com.iptvplayer.feature.player.permittedLiveChannel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,7 +50,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -83,6 +90,14 @@ data class TrackState(
     val textTracks: List<TrackChoice> = emptyList(),
 )
 
+/** Inputs that decide which live channels and recents a profile may see. */
+private data class SessionConstraints(
+    val profileId: Long,
+    val hasPin: Boolean,
+    val categoriesUnlocked: Boolean,
+    val lockedCategoryIds: Set<Long>,
+)
+
 /**
  * The app-scoped owner of playback.
  *
@@ -112,6 +127,7 @@ class PlaybackSessionController @Inject constructor(
     private val streamSources: StreamSourceRepository,
     private val streamStats: StreamStatsRepository,
     private val accountRefresher: AccountRefresher,
+    private val parentalGate: ParentalGate = ParentalGate(settings),
 ) {
 
     /** App-scoped work: the session outlives every screen that observes it. */
@@ -131,6 +147,11 @@ class PlaybackSessionController @Inject constructor(
 
     private val _channelList = MutableStateFlow<List<Stream>>(emptyList())
     val channelList: StateFlow<List<Stream>> = _channelList.asStateFlow()
+
+    private val recentTracker = RecentChannels()
+    private val _recentChannels = MutableStateFlow<List<Stream>>(emptyList())
+    val recentChannels: StateFlow<List<Stream>> = _recentChannels.asStateFlow()
+    @Volatile private var activeProfileId: Long = 0L
 
     private val _now = MutableStateFlow<EpgProgram?>(null)
     val now: StateFlow<EpgProgram?> = _now.asStateFlow()
@@ -185,10 +206,17 @@ class PlaybackSessionController @Inject constructor(
     private var channelCatalogJob: Job? = null
     private var statsJob: Job? = null
     private var seriesMetaJob: Job? = null
+    private var sessionObserverJob: Job? = null
+    private var observedPlaylistId: Long? = null
+    private val channelStateLock = Any()
 
     @Volatile private var selectedCategoryId: Long? = null
     @Volatile private var cachedChannelKey: Pair<Long, StreamKind>? = null
     @Volatile private var cachedChannels: List<Stream> = emptyList()
+    // Live channels of the current playlist that passed visibility and parental
+    // checks, before any browsed-category filter. Recents are not scoped to the
+    // category the viewer happens to be browsing.
+    @Volatile private var permittedChannelsCache: List<Stream> = emptyList()
     private var channelCacheGeneration = 0L
     private var hintStreamId: Long? = null
     private var resumeWhenVisible = false
@@ -294,6 +322,7 @@ class PlaybackSessionController @Inject constructor(
                     null
                 }
                 publishStream(stream)
+                recordRecentTune(stream)
                 _player.value = existing
                 attachPlayer(existing)
                 val wasPlaying = existing.activePlayer.playWhenReady
@@ -336,6 +365,27 @@ class PlaybackSessionController @Inject constructor(
         requireMainThread()
         if (target.id == _stream.value?.id) return
         scope.launch { switchTo(target) }
+    }
+
+    /**
+     * Selects a live channel by id from the playlist's permitted channels,
+     * including categories hidden by the current browse filter. Re-resolving
+     * against the live policy prevents a stale row or recent card from tuning
+     * a hidden, locked or other-playlist channel.
+     */
+    fun zapToChannel(streamId: Long) {
+        requireMainThread()
+        scope.launch {
+            val current = _stream.value ?: return@launch
+            if (current.kind != StreamKind.LIVE) return@launch
+            val live = playlistChannels(current.playlistId, StreamKind.LIVE)
+            val target = permittedChannels(current.playlistId, StreamKind.LIVE, live)
+                .firstOrNull { it.id == streamId } ?: return@launch
+            // A newer tune while the permission lookup was in flight wins.
+            if (_stream.value?.id != current.id) return@launch
+            if (target.id == current.id) return@launch
+            switchTo(target)
+        }
     }
 
     fun zapToEpisode(target: Episode) {
@@ -475,9 +525,13 @@ class PlaybackSessionController @Inject constructor(
 
     suspend fun findByNumber(number: Int): Stream? {
         val playlistId = _stream.value?.playlistId ?: return null
-        return playlistChannels(playlistId, StreamKind.LIVE)
+        val live = playlistChannels(playlistId, StreamKind.LIVE)
+        return permittedChannels(playlistId, StreamKind.LIVE, live)
             .firstOrNull { (it.manualNumber ?: it.channelNumber) == number }
     }
+
+    /** Now/next for one channel, through the existing guide read with offsets. */
+    suspend fun guideNowNext(stream: Stream): Pair<EpgProgram?, EpgProgram?> = epg.nowNext(stream)
 
     // ------------------------------------------------------------ session internals
 
@@ -504,11 +558,149 @@ class PlaybackSessionController @Inject constructor(
 
     private fun publishStream(stream: Stream?) {
         _stream.value = stream
+        // Clear the old programme with the new identity, before any suspension:
+        // recordRecentTune below reads settings and must not leave the previous
+        // channel's now/next visible over the new one.
+        _now.value = null
+        _next.value = null
+        if (stream == null || stream.kind != StreamKind.LIVE) {
+            stopSessionObserver()
+            synchronized(channelStateLock) { _recentChannels.value = emptyList() }
+        } else {
+            observeLiveSession(stream)
+        }
         val nowPlaying = stream?.let {
             NowPlaying(it.id, it.displayName, it.streamUrl, it.kind)
         }
         _nowPlaying.value = nowPlaying
         handleOwner?.setNowPlaying(nowPlaying)
+    }
+
+    private fun observeLiveSession(target: Stream) {
+        if (sessionObserverJob?.isActive == true && observedPlaylistId == target.playlistId) return
+        sessionObserverJob?.cancel()
+        observedPlaylistId = target.playlistId
+        val playlistId = target.playlistId
+        // Bound to the active live session, and started off-main so test setup
+        // using runBlocking never waits on a DataStore collection launched from
+        // the constructor.
+        sessionObserverJob = scope.launch(Dispatchers.IO) {
+            try {
+                combine(
+                    settings.settings.map { value ->
+                        (value.activeProfileId ?: 0L) to !value.parentalPin.isNullOrBlank()
+                    },
+                    parentalGate.categoriesUnlocked,
+                    catalog.allCategories(StreamKind.LIVE, playlistId),
+                ) { profile, unlocked, categories ->
+                    val (profileId, hasPin) = profile
+                    SessionConstraints(
+                        profileId = profileId,
+                        hasPin = hasPin,
+                        categoriesUnlocked = unlocked,
+                        lockedCategoryIds = categories.filter { it.locked }.map { it.id }.toSet(),
+                    )
+                }
+                    .distinctUntilChanged()
+                    .collect { constraints -> applySessionConstraints(playlistId, constraints) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Keep the last safe permission snapshot if an observation fails.
+            }
+        }
+    }
+
+    private fun stopSessionObserver() {
+        sessionObserverJob?.cancel()
+        sessionObserverJob = null
+        observedPlaylistId = null
+    }
+
+    private suspend fun applySessionConstraints(playlistId: Long, constraints: SessionConstraints) {
+        synchronized(channelStateLock) {
+            if (activeProfileId != constraints.profileId) {
+                activeProfileId = constraints.profileId
+                // Old-profile history must vanish at once, without another tune.
+                refreshRecentChannelsLocked()
+            }
+        }
+        val current = _stream.value
+        if (current == null || current.kind != StreamKind.LIVE || current.playlistId != playlistId) {
+            return
+        }
+        if (cachedChannelKey != (playlistId to StreamKind.LIVE)) return
+        val permitted = runCatching {
+            cachedChannels.filter {
+                permittedLiveChannel(
+                    it,
+                    constraints.lockedCategoryIds,
+                    constraints.hasPin,
+                    constraints.categoriesUnlocked,
+                )
+            }
+        }.getOrElse { emptyList() }
+        synchronized(channelStateLock) {
+            val stillCurrent = _stream.value
+            if (stillCurrent != null &&
+                stillCurrent.kind == StreamKind.LIVE &&
+                stillCurrent.playlistId == playlistId
+            ) {
+                publishChannelList(stillCurrent, permitted)
+            }
+        }
+    }
+
+    private suspend fun recordRecentTune(target: Stream) {
+        if (target.kind != StreamKind.LIVE) {
+            synchronized(channelStateLock) { _recentChannels.value = emptyList() }
+            return
+        }
+        val profileId = runCatching { settings.settings.first().activeProfileId ?: 0L }.getOrNull()
+        if (profileId == null) {
+            synchronized(channelStateLock) { _recentChannels.value = emptyList() }
+            return
+        }
+        synchronized(channelStateLock) {
+            activeProfileId = profileId
+            recentTracker.record(profileId, target.playlistId, target.id)
+            refreshRecentChannelsLocked()
+        }
+    }
+
+    private fun refreshRecentChannelsLocked() {
+        val current = _stream.value
+        if (current == null || current.kind != StreamKind.LIVE) {
+            _recentChannels.value = emptyList()
+            return
+        }
+        val permitted = permittedChannelsCache
+            .filter { it.playlistId == current.playlistId && it.kind == StreamKind.LIVE }
+            .associateBy { it.id }
+        val previous = recentTracker.previous(activeProfileId, current.playlistId, excluding = current.id)
+        _recentChannels.value = previous.mapNotNull { permitted[it] }.distinctBy { it.id }
+    }
+
+    private suspend fun permittedChannels(
+        playlistId: Long,
+        kind: StreamKind,
+        channels: List<Stream>,
+    ): List<Stream> {
+        if (kind != StreamKind.LIVE) return channels
+        return runCatching {
+            val hasPin = parentalGate.hasPin()
+            val unlocked = parentalGate.categoriesUnlocked.value
+            val locked = if (hasPin && !unlocked) {
+                catalog.allCategories(StreamKind.LIVE, playlistId)
+                    .first()
+                    .filter { it.locked }
+                    .map { it.id }
+                    .toSet()
+            } else {
+                emptySet()
+            }
+            channels.filter { permittedLiveChannel(it, locked, hasPin, unlocked) }
+        }.getOrElse { emptyList() }
     }
 
     private fun attachPlayer(created: IptvPlayer) {
@@ -608,6 +800,7 @@ class PlaybackSessionController @Inject constructor(
     }
 
     private fun stopInternal() {
+        stopSessionObserver()
         cancelContextJobs()
         cancelPlayerJobs()
         recording.stop()
@@ -625,13 +818,17 @@ class PlaybackSessionController @Inject constructor(
         channelCacheGeneration++
         cachedChannelKey = null
         cachedChannels = emptyList()
-        _stream.value = null
-        _episode.value = null
-        _seriesTitle.value = null
-        _episodeList.value = emptyList()
-        _channelList.value = emptyList()
-        _now.value = null
-        _next.value = null
+        synchronized(channelStateLock) {
+            _stream.value = null
+            _episode.value = null
+            _seriesTitle.value = null
+            _episodeList.value = emptyList()
+            permittedChannelsCache = emptyList()
+            _channelList.value = emptyList()
+            _recentChannels.value = emptyList()
+            _now.value = null
+            _next.value = null
+        }
         _accountHint.value = null
         _transport.value = TransportState()
         _stats.value = MediaStats()
@@ -681,6 +878,7 @@ class PlaybackSessionController @Inject constructor(
         recording.stop()
         ensureHandle()
         publishStream(target)
+        recordRecentTune(target)
         _episode.value = null
         _seriesTitle.value = null
         _episodeList.value = emptyList()
@@ -732,26 +930,35 @@ class PlaybackSessionController @Inject constructor(
         channelListJob?.cancel()
         channelListJob = scope.launch {
             val channels = playlistChannels(target.playlistId, target.kind)
-            publishChannelList(target, channels)
+            publishChannelList(target, permittedChannels(target.playlistId, target.kind, channels))
             observeChannelCatalog()
         }
     }
 
     /** Zapping list for the current target, filtered to its browsed category. */
-    private fun publishChannelList(target: Stream, channels: List<Stream>) {
-        val categoryId = selectedCategoryId
-        val filtered = if (categoryId == null) channels else channels.filter {
-            it.categoryId == categoryId
+    private fun publishChannelList(target: Stream, channels: List<Stream>) =
+        synchronized(channelStateLock) {
+            permittedChannelsCache = if (
+                target.kind == StreamKind.LIVE && target.playlistId == _stream.value?.playlistId
+            ) {
+                channels
+            } else {
+                emptyList()
+            }
+            val categoryId = selectedCategoryId
+            val filtered = if (categoryId == null) channels else channels.filter {
+                it.categoryId == categoryId
+            }
+            if (categoryId != null && filtered.none { it.id == target.id }) {
+                // A numeric jump or a catalog refresh left the category: zap over
+                // the full playlist instead of a list without the current channel.
+                selectedCategoryId = null
+                _channelList.value = channels
+            } else {
+                _channelList.value = filtered
+            }
+            refreshRecentChannelsLocked()
         }
-        if (categoryId != null && filtered.none { it.id == target.id }) {
-            // A numeric jump or a catalog refresh left the category: zap over
-            // the full playlist instead of a list without the current channel.
-            selectedCategoryId = null
-            _channelList.value = channels
-        } else {
-            _channelList.value = filtered
-        }
-    }
 
     /**
      * Room invalidates this streams query whenever the catalog or a channel
@@ -774,7 +981,7 @@ class PlaybackSessionController @Inject constructor(
         cachedChannels = loaded
         val current = _stream.value ?: return
         if (current.playlistId == key.first && current.kind == key.second) {
-            publishChannelList(current, loaded)
+            publishChannelList(current, permittedChannels(key.first, key.second, loaded))
         }
     }
 

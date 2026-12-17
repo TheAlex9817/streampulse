@@ -113,6 +113,7 @@ class PlayerViewModel @Inject constructor(
     val seriesTitle: StateFlow<String?> = session.seriesTitle
     val episodeList: StateFlow<List<Episode>> = session.episodeList
     val channelList: StateFlow<List<Stream>> = session.channelList
+    val recentChannels: StateFlow<List<Stream>> = session.recentChannels
     val now: StateFlow<EpgProgram?> = session.now
     val next: StateFlow<EpgProgram?> = session.next
     val accountHint: StateFlow<String?> = session.accountHint
@@ -210,6 +211,9 @@ class PlayerViewModel @Inject constructor(
 
     fun zapTo(target: Stream) = session.zapTo(target)
 
+    /** Selects a live channel by id through the session's permitted playlist. */
+    fun zapToChannel(channelId: Long) = session.zapToChannel(channelId)
+
     fun zapToEpisode(target: Episode) = session.zapToEpisode(target)
 
     fun togglePlayPause() = session.togglePlayPause()
@@ -296,6 +300,10 @@ class PlayerViewModel @Inject constructor(
 
     /** Channel number lookup inside the current playlist, for numeric zapping. */
     suspend fun findByNumber(number: Int): Stream? = session.findByNumber(number)
+
+    /** Now/next for one guide row, resolved against the channel's EPG key and offset. */
+    suspend fun guideNowNext(stream: Stream): Pair<EpgProgram?, EpgProgram?> =
+        session.guideNowNext(stream)
 
     /** Pauses playback after [minutes]; null cancels it. */
     fun setSleepTimer(minutes: Int?) {

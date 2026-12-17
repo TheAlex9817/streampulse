@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawing
@@ -66,6 +67,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
@@ -77,6 +79,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -116,6 +119,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -213,6 +219,7 @@ fun PlayerScreen(
     val now by viewModel.now.collectAsStateWithLifecycle()
     val next by viewModel.next.collectAsStateWithLifecycle()
     val channels by viewModel.channelList.collectAsStateWithLifecycle()
+    val recentChannels by viewModel.recentChannels.collectAsStateWithLifecycle()
     val episode by viewModel.episode.collectAsStateWithLifecycle()
     val episodeList by viewModel.episodeList.collectAsStateWithLifecycle()
     val seriesTitle by viewModel.seriesTitle.collectAsStateWithLifecycle()
@@ -299,7 +306,7 @@ fun PlayerScreen(
     // covered by controls the viewer did not ask for. Every key press restarts
     // the countdown, so it never disappears while it is being navigated, and a
     // television gets a longer window because it is read from further away.
-    val overlayVisible = !inPip && !failed && (controlsVisible || !playing)
+    val overlayVisible = !inPip && !failed && (controlsVisible || !playing) && !channelListOpen
     val menus = remember(overlayVisible) { PlayerMenus() }
     if (overlayVisible && playing && !channelListOpen && !infoOpen && !floatingPickerOpen) {
         ControlsTimeout(menus, interaction) { controlsVisible = false }
@@ -691,9 +698,9 @@ fun PlayerScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(top = 24.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 24.dp),
         ) {
-            ZapOsd(stream = stream, now = now)
+            ZapOsd(stream = stream, now = now, next = next)
         }
 
         if (failed && !inPip) {
@@ -720,61 +727,82 @@ fun PlayerScreen(
         }
 
         if (channelListOpen && !inPip) {
-            // Build the picker rows only while the overlay is open: mapping a
-            // 20k-channel list on every switch/recomposition is wasted work.
-            val channelNumberFormat = stringResource(R.string.player_channel_number)
-            val seasonFormat = stringResource(R.string.series_episode_label)
-            val episodeNumberFormat = stringResource(R.string.series_episode_number)
-            val pickerEntries = remember(
-                episodesMode,
-                channels,
-                episodeList,
-                channelNumberFormat,
-                seasonFormat,
-                episodeNumberFormat,
-            ) {
-                if (episodesMode) {
-                    episodeList.map { item ->
-                        PickerEntry(
-                            id = item.id,
-                            title = item.title,
-                            subtitle = if (item.season > 0) {
-                                seasonFormat.format(item.season, item.episodeNumber)
-                            } else {
-                                episodeNumberFormat.format(item.episodeNumber)
-                            },
-                            logoUrl = item.logoUrl,
-                        )
-                    }
-                } else {
-                    channels.map { channel ->
-                        PickerEntry(
-                            id = channel.id,
-                            title = channel.displayName,
-                            subtitle = null,
-                            logoUrl = channel.effectiveLogoUrl,
-                            number = channel.channelNumber,
-                        )
+            val liveStream = stream
+            if (!episodesMode && liveStream != null && liveStream.kind == StreamKind.LIVE) {
+                PlayerLiveGuide(
+                    channels = channels,
+                    recentChannels = recentChannels,
+                    currentId = liveStream.id,
+                    isTv = isTv,
+                    onSelect = { selectedId ->
+                        // Resolve against the permitted live playlist, not the
+                        // category-filtered rows: a recent channel from another
+                        // category must still be selectable, while hidden or
+                        // locked channels stay rejected by the session.
+                        viewModel.zapToChannel(selectedId)
+                        channelListOpen = false
+                    },
+                    onDismiss = { channelListOpen = false },
+                    loadProgramme = viewModel::guideNowNext,
+                )
+            } else {
+                // VOD and episodes keep the existing picker. Build its rows only
+                // while it is open: mapping a 20k list on every recomposition is
+                // wasted work.
+                val channelNumberFormat = stringResource(R.string.player_channel_number)
+                val seasonFormat = stringResource(R.string.series_episode_label)
+                val episodeNumberFormat = stringResource(R.string.series_episode_number)
+                val pickerEntries = remember(
+                    episodesMode,
+                    channels,
+                    episodeList,
+                    channelNumberFormat,
+                    seasonFormat,
+                    episodeNumberFormat,
+                ) {
+                    if (episodesMode) {
+                        episodeList.map { item ->
+                            PickerEntry(
+                                id = item.id,
+                                title = item.title,
+                                subtitle = if (item.season > 0) {
+                                    seasonFormat.format(item.season, item.episodeNumber)
+                                } else {
+                                    episodeNumberFormat.format(item.episodeNumber)
+                                },
+                                logoUrl = item.logoUrl,
+                            )
+                        }
+                    } else {
+                        channels.map { channel ->
+                            PickerEntry(
+                                id = channel.id,
+                                title = channel.displayName,
+                                subtitle = null,
+                                logoUrl = channel.effectiveLogoUrl,
+                                number = channel.channelNumber,
+                            )
+                        }
                     }
                 }
+                ChannelOverlay(
+                    entries = pickerEntries,
+                    currentId = episode?.id ?: stream?.id,
+                    title = stringResource(
+                        if (episodesMode) R.string.player_episode_list else R.string.player_channel_list,
+                    ),
+                    isTv = isTv,
+                    onSelect = { selectedId ->
+                        if (episodesMode) {
+                            episodeList.firstOrNull { it.id == selectedId }?.let(viewModel::zapToEpisode)
+                        } else {
+                            channels.firstOrNull { it.id == selectedId }?.let(viewModel::zapTo)
+                        }
+                        channelListOpen = false
+                    },
+                    onDismiss = { channelListOpen = false },
+                )
             }
-            ChannelOverlay(
-                entries = pickerEntries,
-                currentId = episode?.id ?: stream?.id,
-                title = stringResource(
-                    if (episodesMode) R.string.player_episode_list else R.string.player_channel_list,
-                ),
-                isTv = isTv,
-                onSelect = { selectedId ->
-                    if (episodesMode) {
-                        episodeList.firstOrNull { it.id == selectedId }?.let(viewModel::zapToEpisode)
-                    } else {
-                        channels.firstOrNull { it.id == selectedId }?.let(viewModel::zapTo)
-                    }
-                    channelListOpen = false
-                },
-                onDismiss = { channelListOpen = false },
-            )
         }
 
         if (floatingPickerOpen) {
@@ -933,14 +961,15 @@ internal fun PlayerOverlay(
     }
 
     // The scrim is the tonal surface of the app, not pure black: the controls
-    // belong to the same palette as the shell they came from.
+    // belong to the same palette as the shell they came from. The middle stays
+    // open so the picture remains cinematic behind the chrome.
     val scrim = Brush.verticalGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f),
-            Color.Transparent,
-            MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.95f),
-        ),
+        0f to MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.84f),
+        0.28f to Color.Transparent,
+        0.72f to Color.Transparent,
+        1f to MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.93f),
     )
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1184,6 +1213,7 @@ internal fun PlayerOverlay(
             )
         }
     }
+    }
 
     if (tvOpen) {
         AlertDialog(
@@ -1297,24 +1327,19 @@ private fun episodeLabel(episode: Episode): String =
     }
 
 /**
- * The programme bar of the design: what is on air, when it ends, what comes next
- * and the way back to the live edge, in one translucent panel over the video.
+ * The programme panel of the design: what is on air, when it ends, what comes
+ * next and the measured picture quality, in one translucent panel over the
+ * video. Timeshift controls live in their own bar below it.
  */
 @Composable
 private fun ProgrammePanel(
     now: EpgProgram?,
     next: EpgProgram?,
-    isLive: Boolean,
-    position: Long,
-    buffered: Long,
-    channelLine: String?,
-    onGoLive: () -> Unit,
+    streamQuality: String?,
     modifier: Modifier = Modifier,
 ) {
     val extra = LocalExtraColors.current
     val shape = RoundedCornerShape(AppRadius.Xl)
-    // Only while watching behind the live signal is "Go live" the loud action.
-    val behind = isLive && buffered - position > LIVE_EDGE_MS
     Surface(
         color = extra.hud,
         shape = shape,
@@ -1337,30 +1362,25 @@ private fun ProgrammePanel(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (isLive) {
-                    Spacer(Modifier.width(AppSpacing.Sm))
-                    PillButton(
-                        label = stringResource(R.string.player_go_live),
-                        tone = if (behind) PillTone.Primary else PillTone.Tonal,
-                        onClick = onGoLive,
-                    )
-                }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // One fact per slot: the times when there is a guide, the
-                // channel and its picture when there is not. The number is what
-                // is left of the programme, not its total length: at 22:09 a
-                // programme that ends at 23:00 has 51 minutes to go.
-                if (now != null) {
-                    MonoLabel(
-                        text = "${TimeFormat.range(now.startUtc, now.endUtc)}  ·  " +
-                            stringResource(
-                                R.string.player_remaining,
-                                TimeFormat.duration(System.currentTimeMillis(), now.endUtc),
-                            ),
-                    )
-                } else if (channelLine != null) {
-                    MonoLabel(text = channelLine, color = MaterialTheme.colorScheme.primary)
+            if (now != null || streamQuality != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (now != null) {
+                        // One fact per slot: times and time left. The number is
+                        // what is left of the programme, not its total length.
+                        MonoLabel(
+                            text = "${TimeFormat.range(now.startUtc, now.endUtc)}  ·  " +
+                                stringResource(
+                                    R.string.player_remaining,
+                                    TimeFormat.duration(System.currentTimeMillis(), now.endUtc),
+                                ),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (streamQuality != null) {
+                        if (now != null) Spacer(Modifier.width(AppSpacing.Sm))
+                        MonoLabel(text = streamQuality, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
             // Its own line: sharing the row with the times left "Next …" on a
@@ -1375,8 +1395,9 @@ private fun ProgrammePanel(
                 )
             }
             if (now != null) {
+                val progress = now.progressAt(System.currentTimeMillis())
                 LinearProgressIndicator(
-                    progress = { now.progressAt(System.currentTimeMillis()) },
+                    progress = { progress },
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     gapSize = 0.dp,
@@ -1384,7 +1405,10 @@ private fun ProgrammePanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(4.dp)
-                        .clip(AppRadius.PillShape),
+                        .clip(AppRadius.PillShape)
+                        .semantics {
+                            progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
+                        },
                 )
             }
         }
@@ -1468,7 +1492,8 @@ private fun PlayerControls(
             onClick = onPlayPause,
             modifier = Modifier
                 .size(56.dp)
-                .tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_play)))
+                .tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary)
+                .then(labelFor(stringResource(if (playing) R.string.player_pause else R.string.player_play)))
                 // The requester needs its own focus target: `composed`
                 // (inside tvFocusable) breaks the chain lookup, and the
                 // request is then silently dropped.
@@ -2245,9 +2270,14 @@ private fun digitOf(event: KeyEvent): Int? {
     }
 }
 
-/** The brief channel banner a television shows after a zap. */
+/** The compact channel banner a television shows after a zap. */
 @Composable
-private fun ZapOsd(stream: Stream?, now: EpgProgram?, modifier: Modifier = Modifier) {
+internal fun ZapOsd(
+    stream: Stream?,
+    now: EpgProgram?,
+    next: EpgProgram? = null,
+    modifier: Modifier = Modifier,
+) {
     if (stream == null) return
     Surface(
         color = OVERLAY_PANEL_COLOR,
@@ -2255,19 +2285,19 @@ private fun ZapOsd(stream: Stream?, now: EpgProgram?, modifier: Modifier = Modif
         modifier = modifier.border(1.dp, OVERLAY_PANEL_BORDER, OVERLAY_PANEL_SHAPE),
     ) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.Top,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             ChannelLogo(
                 url = stream.effectiveLogoUrl,
                 contentDescription = null,
-                size = 40.dp,
+                size = 36.dp,
                 name = stream.displayName,
             )
-            Spacer(Modifier.width(12.dp))
-            Column {
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.widthIn(max = 250.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    stream.channelNumber?.let { number ->
+                    (stream.manualNumber ?: stream.channelNumber)?.let { number ->
                         Surface(
                             color = Color.White.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(6.dp),
@@ -2283,17 +2313,57 @@ private fun ZapOsd(stream: Stream?, now: EpgProgram?, modifier: Modifier = Modif
                     }
                     Text(
                         text = stream.displayName,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                if (now != null) {
+                    Text(
+                        text = "${now.title}  ·  ${TimeFormat.range(now.startUtc, now.endUtc)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    val progress = now.progressAt(System.currentTimeMillis())
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = Color.White.copy(alpha = 0.18f),
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(AppRadius.PillShape)
+                            .semantics {
+                                progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
+                            },
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.player_no_guide),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                now?.let { programme ->
+                next?.let { upcoming ->
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "${programme.title}  ·  ${TimeFormat.range(programme.startUtc, programme.endUtc)}",
+                        text = stringResource(
+                            R.string.player_next_programme,
+                            TimeFormat.time(upcoming.startUtc),
+                            upcoming.title,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = Color.White.copy(alpha = 0.62f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -2359,11 +2429,7 @@ private fun LiveTimeline(
     ProgrammePanel(
         now = now,
         next = next,
-        isLive = isLive && seekable,
-        position = position,
-        buffered = bufferedPosition,
-        channelLine = streamQuality,
-        onGoLive = onGoLive,
+        streamQuality = streamQuality,
         modifier = modifier,
     )
     // No DVR window, no scrub bar: a live MPEG-TS stream cannot be
@@ -2373,11 +2439,14 @@ private fun LiveTimeline(
         TimeshiftBar(
             position = position,
             bufferedPosition = bufferedPosition,
-            behindMs = if (timeshiftEdgeMs > 0) {
+            behindMs = if (bufferedPosition > 0L && timeshiftEdgeMs > 0) {
                 (timeshiftEdgeMs - position).coerceAtLeast(0L)
             } else {
                 null
             },
+            isLive = isLive,
+            behind = isLive && bufferedPosition > 0L && bufferedPosition - position > LIVE_EDGE_MS,
+            onGoLive = onGoLive,
             onSeek = onSeek,
             modifier = modifier,
         )
@@ -2385,8 +2454,8 @@ private fun LiveTimeline(
 }
 
 /**
- * A seek bar over the buffered range of a live stream, so the viewer can rewind
- * within the back buffer (timeshift). Hidden when nothing is buffered yet.
+ * Timeshift controls in their own translucent bar below the programme panel,
+ * distinct from the programme information and from the transport dock.
  */
 @Composable
 private fun TimeshiftBar(
@@ -2396,8 +2465,11 @@ private fun TimeshiftBar(
     modifier: Modifier = Modifier,
     /** How far the picture is from the newest second kept locally; null without a ring. */
     behindMs: Long? = null,
+    isLive: Boolean = true,
+    behind: Boolean = false,
+    onGoLive: () -> Unit = {},
 ) {
-    if (bufferedPosition <= 0L) return
+    if (bufferedPosition <= 0L && !isLive) return
     val max = bufferedPosition.coerceAtLeast(1L).toFloat()
     // While dragging, the thumb follows the finger: the position poll would
     // otherwise fight it and snap it back every 500 ms, and seeking on every
@@ -2408,35 +2480,59 @@ private fun TimeshiftBar(
     sliderState.value =
         ((draggedValue ?: position.coerceIn(0L, bufferedPosition).toFloat()) / max)
             .coerceIn(0f, 1f)
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Slider(
-            state = sliderState,
-            onValueChange = { fraction -> draggedValue = fraction * max },
-            onValueChangeFinished = {
-                draggedValue?.let { onSeek(it.toLong()) }
-                draggedValue = null
-            },
-            // The design's scrub bar: emerald for what has played, a tonal track
-            // for what is buffered.
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
-            ),
-            modifier = Modifier.weight(1f),
-        )
-        if (behindMs != null) {
-            // The "-02:14" of the design: how far the picture is from the newest
-            // second this device has already received.
-            Spacer(Modifier.width(AppSpacing.Md))
-            MonoLabel(
-                text = "-" + TimeFormat.clock(behindMs),
-                color = if (behindMs < 10_000) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.secondary
-                },
-            )
+    val shape = RoundedCornerShape(AppRadius.Xl)
+    val extra = LocalExtraColors.current
+    Surface(
+        color = extra.hud,
+        shape = shape,
+        modifier = modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (bufferedPosition > 0L) {
+                Slider(
+                    state = sliderState,
+                    onValueChange = { fraction -> draggedValue = fraction * max },
+                    onValueChangeFinished = {
+                        draggedValue?.let { onSeek(it.toLong()) }
+                        draggedValue = null
+                    },
+                    // The design's scrub bar: emerald for what has played, a tonal track
+                    // for what is buffered.
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (behindMs != null) {
+                // The "-02:14" of the design: how far the picture is from the newest
+                // second this device has already received.
+                Spacer(Modifier.width(AppSpacing.Md))
+                MonoLabel(
+                    text = "-" + TimeFormat.clock(behindMs),
+                    color = if (behindMs < 10_000) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.secondary
+                    },
+                )
+            }
+            if (isLive) {
+                Spacer(Modifier.width(AppSpacing.Md))
+                PillButton(
+                    label = stringResource(R.string.player_go_live),
+                    tone = if (behind) PillTone.Primary else PillTone.Tonal,
+                    onClick = onGoLive,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            }
         }
     }
 }
