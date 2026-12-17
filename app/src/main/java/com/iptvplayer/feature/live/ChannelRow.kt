@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.iptvplayer.R as AppR
 import com.iptvplayer.core.R
 import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.common.sanitizeImageUrl
@@ -85,6 +88,9 @@ fun ChannelRow(
     quality: String? = null,
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onFocused: (() -> Unit)? = null,
+    onBlur: (() -> Unit)? = null,
+    previewActive: Boolean = false,
+    onPreview: (() -> Unit)? = null,
 ) = ChannelRow(
     // What the user chose wins over what the provider shipped.
     name = stream.customName?.takeIf { it.isNotBlank() } ?: stream.displayName,
@@ -103,6 +109,9 @@ fun ChannelRow(
     quality = quality,
     focusRequester = focusRequester,
     onFocused = onFocused,
+    onBlur = onBlur,
+    previewActive = previewActive,
+    onPreview = onPreview,
 )
 
 /**
@@ -127,6 +136,9 @@ fun ChannelRow(
     quality: String? = null,
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onFocused: (() -> Unit)? = null,
+    onBlur: (() -> Unit)? = null,
+    previewActive: Boolean = false,
+    onPreview: (() -> Unit)? = null,
 ) {
     val isTv = LocalIsTv.current
     val shape = RoundedCornerShape(AppRadius.Lg)
@@ -154,8 +166,9 @@ fun ChannelRow(
                 if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier,
             )
             .onFocusChanged {
+                val wasFocused = contentFocused
                 contentFocused = it.isFocused
-                if (it.isFocused) onFocused?.invoke()
+                if (it.isFocused) onFocused?.invoke() else if (wasFocused) onBlur?.invoke()
             }
             // The pointer path (phones) and, innermost, the key path. The key
             // handler must see the event before clickable: otherwise clickable
@@ -272,6 +285,25 @@ fun ChannelRow(
                         .height(3.dp),
                 )
             }
+        }
+        if (onPreview != null) {
+            if (isTv) Spacer(Modifier.width(AppSpacing.Xs))
+            CardAction(
+                icon = if (previewActive) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                description = stringResource(
+                    if (previewActive) {
+                        AppR.string.live_home_preview_stop
+                    } else {
+                        AppR.string.live_home_preview_channel
+                    },
+                ),
+                tint = if (previewActive) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                onClick = onPreview,
+            )
         }
         if (onToggleFavourite != null) {
             if (isTv) Spacer(Modifier.width(AppSpacing.Xs))

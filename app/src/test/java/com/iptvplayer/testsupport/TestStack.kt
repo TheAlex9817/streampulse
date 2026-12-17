@@ -4,11 +4,16 @@ import android.content.Context
 import android.os.Looper
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.ViewModel
+import androidx.paging.PagingSource
+import androidx.paging.PagingState
 import androidx.room.Room
 import com.iptvplayer.core.account.AccountRefresher
 import com.iptvplayer.core.data.importer.EpgImporter
 import com.iptvplayer.core.data.importer.PlaylistImporter
 import com.iptvplayer.core.data.local.AppDatabase
+import com.iptvplayer.core.data.local.dao.CatalogDao
+import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.FloatingPrefs
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.remote.CertificatePolicy
@@ -39,9 +44,75 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+
+/**
+ * Test-only gate for the next Live home load: while closed, the favourite
+ * paging query suspends, which reproduces a permission refresh whose load has
+ * not finished yet.
+ */
+internal class SuspendGate {
+    private val open = MutableStateFlow(true)
+
+    fun close() {
+        open.value = false
+    }
+
+    fun open() {
+        open.value = true
+    }
+
+    suspend fun await() {
+        open.first { it }
+    }
+}
+
+private class GatedPagingSource(
+    private val delegate: PagingSource<Int, Stream>,
+    private val gate: SuspendGate,
+) : PagingSource<Int, Stream>() {
+    override val jumpingSupported: Boolean get() = delegate.jumpingSupported
+
+    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Stream> {
+        gate.await()
+        return delegate.load(params)
+    }
+
+    override fun getRefreshKey(state: PagingState<Int, Stream>): Int? = delegate.getRefreshKey(state)
+}
+
+/** The real DAO, with the Live home favourite query behind [SuspendGate]. */
+private class GatedCatalogDao(
+    private val delegate: CatalogDao,
+    private val gate: SuspendGate,
+) : CatalogDao by delegate {
+    override fun pagingSourceFavourites(
+        kind: StreamKind,
+        playlistId: Long?,
+        categoryId: Long?,
+        tag: String?,
+        radioOnly: Boolean,
+        query: String,
+        qualitySort: Boolean,
+        hideLocked: Boolean,
+    ): PagingSource<Int, Stream> = GatedPagingSource(
+        delegate.pagingSourceFavourites(
+            kind,
+            playlistId,
+            categoryId,
+            tag,
+            radioOnly,
+            query,
+            qualitySort,
+            hideLocked,
+        ),
+        gate,
+    )
+}
 
 /** Real dependencies over an in-memory Room database, for ViewModel tests. */
 internal class TestStack {
@@ -71,6 +142,8 @@ internal class TestStack {
         certificatePolicy = certificatePolicy,
     )
     val playlists = PlaylistRepository(db, importer)
+    val loadGate = SuspendGate()
+    val catalogDao: CatalogDao = GatedCatalogDao(db.catalogDao(), loadGate)
     val catalog = CatalogRepository(db)
     val epgImporter = EpgImporter(db, downloads, settings)
     val epg = EpgRepository(db, epgImporter)
@@ -131,6 +204,18 @@ internal fun awaitCondition(timeoutMs: Long = 5_000, condition: () -> Boolean): 
         Thread.sleep(10)
     }
     return true
+}
+
+/**
+ * [ParentalGate] has no public re-lock, by design: a parent locks the groups
+ * from settings. Tests that must reproduce that session change drop the
+ * in-memory unlock directly instead of adding a production API for it.
+ */
+internal fun ParentalGate.concealCategoriesForTest() {
+    val field = ParentalGate::class.java.getDeclaredField("_categoriesUnlocked")
+    field.isAccessible = true
+    @Suppress("UNCHECKED_CAST")
+    (field.get(this) as MutableStateFlow<Boolean>).value = false
 }
 
 internal fun ViewModel.callOnClearedForTest() {

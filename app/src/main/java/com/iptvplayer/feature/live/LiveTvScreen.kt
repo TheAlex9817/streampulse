@@ -30,6 +30,8 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,11 +40,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -54,12 +58,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
+import com.iptvplayer.R as AppR
 import com.iptvplayer.core.R
+import com.iptvplayer.core.player.IptvPlayer
 import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.EpgProgram
@@ -115,6 +124,9 @@ fun LiveTvScreen(
     val favouriteUids by viewModel.favouriteUids.collectAsStateWithLifecycle()
     val qualityLabels by viewModel.qualityLabels.collectAsStateWithLifecycle()
     val lastPosition by viewModel.lastPosition.collectAsStateWithLifecycle()
+    val home by viewModel.home.collectAsStateWithLifecycle()
+    val previewEnabled by viewModel.previewEnabled.collectAsStateWithLifecycle()
+    val previewGuard by viewModel.previewGuard.collectAsStateWithLifecycle()
     val hasPin by viewModel.hasPin.collectAsStateWithLifecycle()
     val lockedCategories by viewModel.lockedCategories.collectAsStateWithLifecycle()
     var pinPrompt by remember { mutableStateOf(false) }
@@ -275,10 +287,15 @@ fun LiveTvScreen(
             favouriteUids = favouriteUids,
             qualityLabels = qualityLabels,
             lastPosition = lastPosition,
+            home = home,
+            previewEnabled = previewEnabled,
+            previewGuard = previewGuard,
             hasPin = hasPin,
             lockedCount = lockedCategories,
             allCategories = allCategories,
             allPlaylists = allPlaylists,
+            onTogglePreview = viewModel::togglePreview,
+            createPreviewPlayer = viewModel::createPreviewPlayer,
             onSelectCategory = viewModel::selectCategory,
             onSelectTag = viewModel::selectTag,
             onSelectPlaylist = viewModel::selectPlaylist,
@@ -305,7 +322,7 @@ fun LiveTvScreen(
 }
 
 @Composable
-private fun LiveContent(
+internal fun LiveContent(
     channels: LazyPagingItems<Stream>,
     categories: List<Category>,
     playlists: List<com.iptvplayer.core.data.model.Playlist>,
@@ -316,6 +333,9 @@ private fun LiveContent(
     favouriteUids: Set<String>,
     qualityLabels: Map<Long, String>,
     lastPosition: LiveTvViewModel.ChannelPosition?,
+    home: LiveHomeState,
+    previewEnabled: Boolean,
+    previewGuard: ChannelPreviewGuard,
     hasPin: Boolean,
     lockedCount: Int,
     allCategories: String,
@@ -326,6 +346,8 @@ private fun LiveContent(
     onToggleFavourites: () -> Unit,
     onToggleRadio: () -> Unit,
     onToggleQualitySort: () -> Unit,
+    onTogglePreview: () -> Unit,
+    createPreviewPlayer: suspend () -> IptvPlayer,
     onManageGroups: () -> Unit,
     onUnlockGroups: () -> Unit,
     onChannelFocused: (Int, Long) -> Unit,
@@ -340,15 +362,86 @@ private fun LiveContent(
     // The spotlight follows focus, so it is held as state read by one composable:
     // a D-pad move recomposes the banner, not the grid.
     val focused = remember { mutableStateOf<Stream?>(null) }
+    val previewFocus = remember { mutableStateOf<Stream?>(null) }
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentCreatePreviewPlayer by rememberUpdatedState(createPreviewPlayer)
+    val currentGuard by rememberUpdatedState(previewGuard)
+    val previewController = remember {
+        ChannelPreviewController(
+            scope = scope,
+            sessionFactory = { PlayerChannelPreviewSession { currentCreatePreviewPlayer() } },
+            providerMaxConnectionsFor = { stream ->
+                currentGuard.usage(stream.playlistId).maxConnections
+            },
+            providerActiveConnectionsFor = { stream ->
+                currentGuard.usage(stream.playlistId).activeConnections
+            },
+            mainPlaybackActive = { currentGuard.mainPlaybackActive },
+            mainPlaylistId = { currentGuard.mainPlaylistId },
+            isPermitted = { stream -> currentGuard.isPermitted(stream) },
+        )
+    }
+    val previewState by previewController.state.collectAsStateWithLifecycle()
+    LaunchedEffect(previewEnabled) {
+        previewController.setEnabled(previewEnabled)
+        if (!previewEnabled) previewFocus.value = null
+    }
+    LaunchedEffect(previewGuard) {
+        // Capacity loss, main playback activation and permission changes all
+        // stop an ongoing or pending preview without starting a new probe.
+        previewController.recheck()
+        // A relock can arrive before the paged list or the home refresh do:
+        // drop the spotlight now so the featured panel never shows a channel
+        // the guard already forbids.
+        val spotlight = focused.value
+        if (spotlight != null && !previewGuard.isPermitted(spotlight)) {
+            focused.value = null
+            previewFocus.value = null
+        }
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) previewController.onBackground()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            previewController.release()
+        }
+    }
+
+    // Opening a channel releases the preview connection before the main player
+    // starts: a one-connection provider must not see both overlapping.
+    val open: (Stream) -> Unit = { stream ->
+        previewFocus.value = null
+        previewController.releaseBeforeTune { onChannelClick(stream) }
+    }
+
+    // The guard is the current permission: a relock may reach the screen
+    // before every producer refreshed, so the spotlight and the home row only
+    // render channels it still permits.
+    val permittedHome = home.filtered(previewGuard::isPermitted)
 
     Column(modifier = modifier) {
         FeaturedSection(
             paged = channels,
             focused = focused,
+            home = permittedHome,
             nowPlaying = nowPlaying,
             qualityLabels = qualityLabels,
-            onPlay = onChannelClick,
+            previewState = previewState,
+            previewEnabled = previewEnabled,
+            isPermitted = previewGuard::isPermitted,
+            onTogglePreview = { stream -> previewController.onTouchPreview(stream) },
+            onPlay = open,
             onAddToMultiview = { stream -> onOpenMultiview(stream.playlistId, stream.categoryId) },
+        )
+        LiveHomeRow(
+            home = permittedHome,
+            nowPlaying = nowPlaying,
+            onOpen = open,
+            modifier = Modifier.padding(top = AppSpacing.Xs),
         )
         LiveFilterRow(
             categories = categories,
@@ -358,11 +451,13 @@ private fun LiveContent(
             count = channelCount,
             hasPin = hasPin,
             lockedCount = lockedCount,
+            previewEnabled = previewEnabled,
             onSelectCategory = onSelectCategory,
             onSelectTag = onSelectTag,
             onToggleFavourites = onToggleFavourites,
             onToggleRadio = onToggleRadio,
             onToggleQualitySort = onToggleQualitySort,
+            onTogglePreview = onTogglePreview,
             onUnlockGroups = onUnlockGroups,
             onManageGroups = onManageGroups,
             modifier = Modifier.padding(vertical = if (LocalIsTv.current) AppSpacing.Xs else AppSpacing.Sm),
@@ -381,13 +476,36 @@ private fun LiveContent(
             favouriteUids = favouriteUids,
             qualityLabels = qualityLabels,
             lastPosition = lastPosition,
+            previewState = previewState,
+            previewEnabled = previewEnabled,
             onChannelFocused = onChannelFocused,
-            onChannelClick = onChannelClick,
+            onChannelClick = open,
             onToggleFavourite = onToggleFavourite,
             onMapEpg = onMapEpg,
             onManage = onManage,
             onLongPress = onLongPress,
-            onFocused = { stream -> focused.value = stream },
+            onPreview = { stream ->
+                // The row action is about that channel: move the spotlight
+                // first so the featured panel shows the preview the
+                // controller is about to open. A channel the guard forbids is
+                // never selected.
+                if (previewGuard.isPermitted(stream)) {
+                    focused.value = stream
+                    previewFocus.value = stream
+                }
+                previewController.onTouchPreview(stream)
+            },
+            onFocused = { stream ->
+                focused.value = stream
+                previewFocus.value = stream
+                previewController.onFocus(stream)
+            },
+            onBlurred = { stream ->
+                if (previewFocus.value?.id == stream.id) {
+                    previewFocus.value = null
+                    previewController.onFocus(null)
+                }
+            },
             modifier = Modifier.weight(1f),
         )
     }
@@ -404,14 +522,25 @@ private fun LiveContent(
 private fun FeaturedSection(
     paged: LazyPagingItems<Stream>,
     focused: androidx.compose.runtime.MutableState<Stream?>,
+    home: LiveHomeState,
     nowPlaying: Map<String, EpgProgram>,
     qualityLabels: Map<Long, String>,
+    previewState: ChannelPreviewUiState,
+    previewEnabled: Boolean,
+    isPermitted: (Stream) -> Boolean,
+    onTogglePreview: (Stream) -> Unit,
     onPlay: (Stream) -> Unit,
     onAddToMultiview: (Stream) -> Unit,
 ) {
     // peek() throws on an empty snapshot, so the guard is not optional: the grid
-    // composes before the first page arrives.
-    val channel = focused.value ?: if (paged.itemCount > 0) paged.peek(0) else null
+    // composes before the first page arrives. The static first channel stays the
+    // fallback whenever the personalised home has nothing to suggest.
+    val personalized = home.resume ?: home.favourites.firstOrNull()
+    // Fail closed: a stale spotlight or first page must not outlive a relock,
+    // even for the frame before the paged list and the home refresh catch up.
+    val channel = focused.value?.takeIf(isPermitted)
+        ?: personalized
+        ?: if (paged.itemCount > 0) paged.peek(0)?.takeIf(isPermitted) else null
     channel ?: return
     val program = channel.nowPlayingIn(nowPlaying)
     val quality = qualityLabels[channel.id]
@@ -420,6 +549,9 @@ private fun FeaturedSection(
         channel = channel,
         program = program,
         quality = quality,
+        previewState = previewState,
+        previewEnabled = previewEnabled,
+        onTogglePreview = { onTogglePreview(channel) },
         onPlay = { onPlay(channel) },
         onAddToMultiview = { onAddToMultiview(channel) },
         modifier = Modifier.padding(top = if (LocalIsTv.current) 0.dp else AppSpacing.Sm),
@@ -431,6 +563,9 @@ private fun FeaturedChannelCard(
     channel: Stream,
     program: EpgProgram?,
     quality: String?,
+    previewState: ChannelPreviewUiState,
+    previewEnabled: Boolean,
+    onTogglePreview: () -> Unit,
     onPlay: () -> Unit,
     onAddToMultiview: () -> Unit,
     modifier: Modifier = Modifier,
@@ -469,11 +604,11 @@ private fun FeaturedChannelCard(
                 .padding(if (isTv) AppSpacing.Md else AppSpacing.Sm),
             contentAlignment = Alignment.Center,
         ) {
-            ChannelLogo(
-                url = channel.effectiveLogoUrl,
-                contentDescription = channel.displayName,
-                name = channel.displayName,
-                size = logoSize,
+            ChannelPreviewPanel(
+                stream = channel,
+                state = previewState,
+                logoSize = logoSize,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
         Column(
@@ -579,6 +714,37 @@ private fun FeaturedChannelCard(
                         onClick = onAddToMultiview,
                     )
                 }
+                if (previewEnabled) {
+                    val previewing = previewState.active && previewState.channel?.id == channel.id
+                    val label = stringResource(
+                        if (previewing) {
+                            AppR.string.live_home_preview_stop
+                        } else {
+                            AppR.string.live_home_preview
+                        }
+                    )
+                    if (isTv) {
+                        PillButton(
+                            label = label,
+                            icon = if (previewing) {
+                                Icons.Outlined.VisibilityOff
+                            } else {
+                                Icons.Outlined.Visibility
+                            },
+                            onClick = onTogglePreview,
+                        )
+                    } else {
+                        IconPill(
+                            icon = if (previewing) {
+                                Icons.Outlined.VisibilityOff
+                            } else {
+                                Icons.Outlined.Visibility
+                            },
+                            contentDescription = label,
+                            onClick = onTogglePreview,
+                        )
+                    }
+                }
             }
         }
     }
@@ -597,11 +763,13 @@ private fun LiveFilterRow(
     count: Int,
     hasPin: Boolean,
     lockedCount: Int,
+    previewEnabled: Boolean,
     onSelectCategory: (Long?) -> Unit,
     onSelectTag: (String?) -> Unit,
     onToggleFavourites: () -> Unit,
     onToggleRadio: () -> Unit,
     onToggleQualitySort: () -> Unit,
+    onTogglePreview: () -> Unit,
     onUnlockGroups: () -> Unit,
     onManageGroups: () -> Unit,
     modifier: Modifier = Modifier,
@@ -656,6 +824,18 @@ private fun LiveFilterRow(
                     label = stringResource(R.string.live_sort_quality),
                     selected = filters.sortByQuality,
                     onClick = onToggleQualitySort,
+                )
+            }
+            item(key = "preview") {
+                FilterPill(
+                    label = stringResource(AppR.string.live_home_preview),
+                    selected = previewEnabled,
+                    icon = if (previewEnabled) {
+                        Icons.Outlined.VisibilityOff
+                    } else {
+                        Icons.Outlined.Visibility
+                    },
+                    onClick = onTogglePreview,
                 )
             }
             // The parental gate is a real action, not a filter: it belongs beside
@@ -717,13 +897,17 @@ private fun ChannelGrid(
     favouriteUids: Set<String>,
     qualityLabels: Map<Long, String>,
     lastPosition: LiveTvViewModel.ChannelPosition?,
+    previewState: ChannelPreviewUiState,
+    previewEnabled: Boolean,
     onChannelFocused: (Int, Long) -> Unit,
     onChannelClick: (Stream) -> Unit,
     onToggleFavourite: (Stream) -> Unit,
     onMapEpg: (Stream) -> Unit,
     onManage: (Stream) -> Unit,
     onLongPress: (Stream) -> Unit,
+    onPreview: (Stream) -> Unit,
     onFocused: (Stream) -> Unit,
+    onBlurred: (Stream) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val refresh = items.loadState.refresh
@@ -792,6 +976,13 @@ private fun ChannelGrid(
                             onFocused = {
                                 onChannelFocused(index, stream.id)
                                 onFocused(stream)
+                            },
+                            onBlur = { onBlurred(stream) },
+                            previewActive = previewState.active && previewState.channel?.id == stream.id,
+                            onPreview = if (previewEnabled) {
+                                { onPreview(stream) }
+                            } else {
+                                null
                             },
                         )
                     }

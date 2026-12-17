@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_home_title">Live home</string>
+    <string name="live_home_continue">Continue</string>
+    <string name="live_home_favourite">Favourite</string>
+    <string name="live_home_next">Next %1$s</string>
+    <string name="live_home_preview">Preview</string>
+    <string name="live_home_preview_stop">Stop preview</string>
+    <string name="live_home_preview_channel">Preview channel</string>
+    <string name="live_home_preview_muted">Muted preview</string>
+</resources>

@@ -3,7 +3,9 @@ package com.iptvplayer.feature.live
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
+import androidx.paging.PagingSource
 import androidx.paging.cachedIn
+import com.iptvplayer.core.data.local.dao.CatalogDao
 import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Playlist
@@ -14,6 +16,9 @@ import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.data.repo.EpgRepository
 import com.iptvplayer.core.data.repo.FavouriteRepository
 import com.iptvplayer.core.data.repo.PlaylistRepository
+import com.iptvplayer.core.player.IptvPlayer
+import com.iptvplayer.core.player.IptvPlayerFactory
+import com.iptvplayer.core.playback.PlaybackSessionController
 import com.iptvplayer.core.tvhome.TvHomePublisher
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,6 +31,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -45,6 +51,21 @@ data class LiveFilters(
     val sortByQuality: Boolean = false,
 )
 
+private data class LiveHomeScope(
+    val profileId: Long,
+    val resumeLastChannel: Boolean,
+    val lastChannelId: Long?,
+    val playlistId: Long?,
+    val categoriesUnlocked: Boolean,
+    val hasPin: Boolean,
+    val lockedCategoryIds: Set<Long>,
+)
+
+private data class MainPlaybackSnapshot(
+    val active: Boolean,
+    val playlistId: Long?,
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LiveTvViewModel @Inject constructor(
@@ -57,6 +78,9 @@ class LiveTvViewModel @Inject constructor(
     private val parentalGate: com.iptvplayer.core.security.ParentalGate,
     private val tvHome: TvHomePublisher,
     private val settings: SettingsRepository,
+    private val catalogDao: CatalogDao,
+    private val playerFactory: IptvPlayerFactory,
+    private val playbackSession: PlaybackSessionController,
 ) : ViewModel() {
 
     val playlistList: StateFlow<List<Playlist>> = playlists.observePlaylists()
@@ -64,6 +88,18 @@ class LiveTvViewModel @Inject constructor(
 
     private val _filters = MutableStateFlow(LiveFilters())
     val filters: StateFlow<LiveFilters> = _filters.asStateFlow()
+
+    /** Whether the viewer opted into the muted channel preview. Off by default. */
+    private val _previewEnabled = MutableStateFlow(false)
+    val previewEnabled: StateFlow<Boolean> = _previewEnabled.asStateFlow()
+
+    fun togglePreview() {
+        _previewEnabled.value = !_previewEnabled.value
+    }
+
+    /** Dedicated preview player: never cast, never timeshift, never the main session. */
+    suspend fun createPreviewPlayer(): IptvPlayer =
+        playerFactory.create(enableCast = false, timeshift = false)
 
     // True until the real check lands: a locked group is never shown for a frame.
     private val _hasPin = MutableStateFlow(true)
@@ -147,6 +183,207 @@ class LiveTvViewModel @Inject constructor(
     /** Current programme of every channel, keyed by [EpgProgram.mapKey]. */
     val nowPlaying: StateFlow<Map<String, EpgProgram>> = epg.observeNowPlaying()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), emptyMap())
+
+    private val homeProfile = settings.settings
+        .map { Triple(it.activeProfileId ?: 0L, it.resumeLastChannel, it.lastChannelId) }
+        .distinctUntilChanged()
+
+    private val homeFilters = combine(
+        _filters.map { it.playlistId }.distinctUntilChanged(),
+        parentalGate.categoriesUnlocked,
+        _hasPin,
+    ) { playlistId, unlocked, pin -> Triple(playlistId, unlocked, pin) }
+        .distinctUntilChanged()
+
+    private val allLockedCategoryIds = catalog.allCategories(StreamKind.LIVE, null)
+        .map { list -> list.filter { it.locked }.map { it.id }.toSet() }
+        .distinctUntilChanged()
+
+    private val mainPlayback = combine(
+        playbackSession.nowPlaying,
+        playbackSession.player,
+        playbackSession.stream,
+        playbackSession.episode,
+    ) { nowPlaying, player, stream, episode ->
+        MainPlaybackSnapshot(
+            active = nowPlaying != null || player != null || stream != null || episode != null,
+            playlistId = stream?.playlistId ?: episode?.playlistId,
+        )
+    }
+
+    private val playlistUsage = playlists.observePlaylists()
+        .map { list ->
+            list.associate { playlist ->
+                playlist.id to PlaylistConnectionUsage(
+                    maxConnections = playlist.accountMaxConnections,
+                    activeConnections = playlist.accountActiveConnections,
+                )
+            }
+        }
+        .distinctUntilChanged()
+
+    /**
+     * Current state the preview must honour, derived from the real app-scoped
+     * PlaybackSessionController (now playing, active player and stream/episode),
+     * the playlist rows' provider snapshots and the parental permission state.
+     * No provider query is made here.
+     */
+    val previewGuard: StateFlow<ChannelPreviewGuard> = combine(
+        mainPlayback,
+        playlistUsage,
+        allLockedCategoryIds,
+        _hasPin,
+        parentalGate.categoriesUnlocked,
+    ) { main, usage, locked, hasPin, unlocked ->
+        ChannelPreviewGuard(
+            mainPlaybackActive = main.active,
+            mainPlaylistId = main.playlistId,
+            playlists = usage,
+            lockedCategoryIds = locked,
+            hasPin = hasPin,
+            categoriesUnlocked = unlocked,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT),
+        initialPreviewGuard(),
+    )
+
+    private fun initialPreviewGuard(): ChannelPreviewGuard {
+        val stream = playbackSession.stream.value
+        val episode = playbackSession.episode.value
+        val active = playbackSession.nowPlaying.value != null ||
+            playbackSession.player.value != null ||
+            stream != null ||
+            episode != null
+        return ChannelPreviewGuard(
+            mainPlaybackActive = active,
+            mainPlaylistId = stream?.playlistId ?: episode?.playlistId,
+            playlists = playlistList.value.associate { playlist ->
+                playlist.id to PlaylistConnectionUsage(
+                    maxConnections = playlist.accountMaxConnections,
+                    activeConnections = playlist.accountActiveConnections,
+                )
+            },
+            // Fail closed for protected groups until the permission flow lands.
+            hasPin = true,
+            categoriesUnlocked = parentalGate.categoriesUnlocked.value,
+        )
+    }
+
+    private var lastHomeTrigger: LiveHomeScope? = null
+
+    /**
+     * Personalised entry of the Live tab: continue channel, permitted favourites
+     * and the upcoming EPG of those channels only.
+     *
+     * Every input is re-evaluated for the active profile and parental state. A
+     * profile or playlist switch clears the old state before the next load, so
+     * another profile's home can never flash through.
+     */
+    val home: StateFlow<LiveHomeState> = combine(
+        homeProfile,
+        homeFilters,
+        allLockedCategoryIds,
+        favourites.observeAllKeys(StreamKind.LIVE),
+        nowPlaying,
+    ) { profile, filter, locked, _, _ ->
+        LiveHomeScope(
+            profileId = profile.first,
+            resumeLastChannel = profile.second,
+            lastChannelId = profile.third,
+            playlistId = filter.first,
+            categoriesUnlocked = filter.second,
+            hasPin = filter.third,
+            lockedCategoryIds = locked,
+        )
+    }
+        .flatMapLatest { trigger ->
+            flow {
+                // Any change of profile, playlist, resume target or parental
+                // permission invalidates the previous home. Clear it before
+                // the next (possibly slow) load so locked content disappears
+                // immediately instead of staying on screen.
+                if (trigger != lastHomeTrigger) {
+                    lastHomeTrigger = trigger
+                    emit(LiveHomeState(profileId = trigger.profileId))
+                }
+                emit(loadHome(trigger))
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), LiveHomeState())
+
+    private suspend fun loadHome(trigger: LiveHomeScope): LiveHomeState {
+        fun allowed(streams: List<Stream>): List<Stream> = LiveHomePolicy.permitted(
+            streams,
+            trigger.lockedCategoryIds,
+            trigger.hasPin,
+            trigger.categoriesUnlocked,
+        )
+
+        val resume = if (trigger.resumeLastChannel) {
+            trigger.lastChannelId
+                ?.let { catalog.channel(it) }
+                ?.takeIf { it.kind == StreamKind.LIVE }
+                ?.let { allowed(listOf(it)).firstOrNull() }
+        } else {
+            null
+        }
+        val favourites = allowed(loadFavouriteChannels(trigger))
+        val relevantChannels = (listOfNotNull(resume) + favourites)
+            .distinctBy { it.id }
+            .take(LiveHomePolicy.MAX_UPCOMING_CHANNELS)
+        val nowUtc = System.currentTimeMillis()
+        val programmes = relevantChannels.associate { stream ->
+            stream.id to epg.upcoming(stream, limit = 3)
+        }
+        return LiveHomeState(
+            profileId = trigger.profileId,
+            resume = resume,
+            favourites = favourites,
+            upcoming = LiveHomePolicy.upcoming(relevantChannels, programmes, nowUtc),
+        )
+    }
+
+    private suspend fun loadFavouriteChannels(trigger: LiveHomeScope): List<Stream> {
+        val hideLocked = trigger.hasPin && !trigger.categoriesUnlocked
+        val playlistIds = if (trigger.playlistId != null) {
+            listOf(trigger.playlistId)
+        } else {
+            playlists.playlists().map { it.id }
+        }
+        val result = ArrayList<Stream>()
+        for (playlistId in playlistIds) {
+            if (result.size >= LiveHomePolicy.MAX_FAVOURITES) break
+            val source = catalogDao.pagingSourceFavourites(
+                kind = StreamKind.LIVE,
+                playlistId = playlistId,
+                categoryId = null,
+                tag = null,
+                radioOnly = false,
+                query = "",
+                qualitySort = false,
+                hideLocked = hideLocked,
+            )
+            result += loadFirstPage(source, LiveHomePolicy.MAX_FAVOURITES - result.size)
+        }
+        return result.distinctBy { it.id }
+    }
+
+    private suspend fun loadFirstPage(
+        source: PagingSource<Int, Stream>,
+        limit: Int,
+    ): List<Stream> {
+        if (limit <= 0) return emptyList()
+        val result = source.load(
+            PagingSource.LoadParams.Refresh(
+                key = null,
+                loadSize = limit,
+                placeholdersEnabled = false,
+            ),
+        )
+        return (result as? PagingSource.LoadResult.Page)?.data.orEmpty().take(limit)
+    }
 
     /** Favourite keys of the selected playlist, or of every playlist. */
     val favouriteUids: StateFlow<Set<String>> = _filters

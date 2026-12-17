@@ -66,6 +66,9 @@ class LiveTvViewModelResumeTest {
             parentalGate = stack.parentalGate,
             tvHome = stack.tvHome,
             settings = stack.settings,
+            catalogDao = stack.catalogDao,
+            playerFactory = stack.playerFactory,
+            playbackSession = stack.playbackSession,
         )
         try {
             val first = viewModel.channelToResume()
