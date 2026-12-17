@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +37,7 @@ import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
+import com.iptvplayer.core.ui.theme.LocalIsTv
 
 /**
  * The featured banner at the top of a catalogue screen, Apple TV style.
@@ -60,10 +61,13 @@ fun HeroBanner(
 ) {
     val shape = RoundedCornerShape(AppRadius.Xxl)
     val context = LocalContext.current
+    val isTv = LocalIsTv.current
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(height)
+            // The height is a floor: a long title or the television type scale
+            // grows the banner instead of clipping the Play action.
+            .heightIn(min = height)
             .clip(shape)
             .background(
                 Brush.horizontalGradient(
@@ -75,51 +79,55 @@ fun HeroBanner(
             ),
     ) {
         // Artwork: fitted, anchored to the right, fading into the background.
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .fillMaxWidth(0.45f)
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.25f),
+        // It matches the banner size instead of driving it, so the text column
+        // decides the natural height above the floor.
+        Box(modifier = Modifier.matchParentSize()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.45f)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.25f),
+                            ),
                         ),
                     ),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            // A blank or dead artwork keeps the banner identified instead of
-            // leaving an empty grey box.
-            val safeUrl = remember(posterUrl, stream.effectiveLogoUrl) {
-                com.iptvplayer.core.common.sanitizeImageUrl(posterUrl ?: stream.effectiveLogoUrl)
-            }
-            var artFailed by remember(safeUrl) { mutableStateOf(false) }
-            // A dead artwork leaves the tonal panel alone: a giant initials
-            // tile across 45 % of the banner reads as a rendering bug, not as
-            // artwork.
-            if (!safeUrl.isNullOrBlank() && !artFailed) {
-                val artworkRequest = remember(context, safeUrl) {
-                    coil3.request.ImageRequest.Builder(context)
-                        .data(safeUrl)
-                        .build()
+                contentAlignment = Alignment.Center,
+            ) {
+                // A blank or dead artwork keeps the banner identified instead of
+                // leaving an empty grey box.
+                val safeUrl = remember(posterUrl, stream.effectiveLogoUrl) {
+                    com.iptvplayer.core.common.sanitizeImageUrl(posterUrl ?: stream.effectiveLogoUrl)
                 }
-                AsyncImage(
-                    model = artworkRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    onError = { _ -> artFailed = true },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(vertical = 12.dp),
-                )
+                var artFailed by remember(safeUrl) { mutableStateOf(false) }
+                // A dead artwork leaves the tonal panel alone: a giant initials
+                // tile across 45 % of the banner reads as a rendering bug, not as
+                // artwork.
+                if (!safeUrl.isNullOrBlank() && !artFailed) {
+                    val artworkRequest = remember(context, safeUrl) {
+                        coil3.request.ImageRequest.Builder(context)
+                            .data(safeUrl)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = artworkRequest,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        onError = { _ -> artFailed = true },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(vertical = 12.dp),
+                    )
+                }
             }
         }
         // Scrim so the text stays readable over bright artwork.
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .background(
                     Brush.horizontalGradient(
                         colors = listOf(
@@ -133,8 +141,11 @@ fun HeroBanner(
         Column(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(horizontal = AppSpacing.Lg, vertical = AppSpacing.Md),
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
+                .padding(
+                    horizontal = AppSpacing.Lg,
+                    vertical = if (isTv) AppSpacing.Sm else AppSpacing.Md,
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (isTv) AppSpacing.Xs else AppSpacing.Sm),
         ) {
             // Facts first, title second: the badge and the genre tell the viewer
             // what kind of thing this is before they read the name.
@@ -162,6 +173,7 @@ fun HeroBanner(
                 icon = Icons.Filled.PlayArrow,
                 tone = PillTone.Primary,
                 onClick = onPlay,
+                modifier = Modifier.heightIn(min = 48.dp),
             )
         }
     }

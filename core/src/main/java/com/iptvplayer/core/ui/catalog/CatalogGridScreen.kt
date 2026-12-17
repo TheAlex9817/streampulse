@@ -43,6 +43,7 @@ import com.iptvplayer.core.ui.components.PlaylistChips
 import com.iptvplayer.core.ui.components.MonoLabel
 import com.iptvplayer.core.ui.components.PosterCard
 import com.iptvplayer.core.ui.theme.AppSpacing
+import com.iptvplayer.core.ui.theme.LocalIsTv
 
 /**
  * Browsing screen for a poster catalogue (movies, series).
@@ -266,7 +267,7 @@ private fun PosterGrid(
                     PosterCard(
                         title = stream.displayName,
                         posterUrl = artwork[stream.id] ?: stream.effectiveLogoUrl,
-                        subtitle = factsOf(stream, categoryNames),
+                        subtitle = factsOf(stream, categoryNames, includeQuality = !LocalIsTv.current),
                         onClick = { onOpen(stream) },
                         isFavourite = stream.favouriteKey in favouriteUids,
                         onToggleFavourite = { onToggleFavourite(stream) },
@@ -308,12 +309,23 @@ fun posterCellWidthOf(window: WindowWidth): Dp = when (window) {
 /**
  * The one line of facts under a poster: the picture its name promises and the
  * genre the provider filed it under. Nothing is invented; a stream without either
- * keeps the line empty.
+ * keeps the line empty. On a television the card is narrow enough that the
+ * estimated quality is the part that gets cut, so the genre gets the line and
+ * the quality stays only when there is no genre to show.
  */
-private fun factsOf(stream: Stream, categoryNames: Map<Long, String>): String? = listOfNotNull(
-    com.iptvplayer.core.player.ChannelQuality.estimate(stream.displayName)?.let { "≈ $it" },
-    stream.categoryId?.let { categoryNames[it] },
-).joinToString(" · ").ifBlank { null }
+private fun factsOf(
+    stream: Stream,
+    categoryNames: Map<Long, String>,
+    includeQuality: Boolean = true,
+): String? {
+    val genre = stream.categoryId?.let { categoryNames[it] }
+    val quality = if (includeQuality || genre == null) {
+        com.iptvplayer.core.player.ChannelQuality.estimate(stream.displayName)?.let { "≈ $it" }
+    } else {
+        null
+    }
+    return listOfNotNull(quality, genre).joinToString(" · ").ifBlank { null }
+}
 
 /**
  * Hero height per window width class: a wide short banner on a television,

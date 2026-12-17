@@ -37,6 +37,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,12 +105,36 @@ fun PosterCard(
         val safeUrl = remember(posterUrl) { com.iptvplayer.core.common.sanitizeImageUrl(posterUrl) }
         var artFailed by remember(safeUrl) { mutableStateOf(false) }
         if (safeUrl.isNullOrBlank() || artFailed) {
-            GeneratedLogo(
-                name = title,
-                modifier = Modifier.fillMaxSize(),
-                corner = AppRadius.Lg,
-                fontSize = 34.sp,
-            )
+            // Same deterministic tile as GeneratedLogo, with the initials kept
+            // in the artwork area above the title: a short television card
+            // would otherwise draw them behind the title.
+            val tileColor = remember(title) { colorFor(title) }
+            val initials = remember(title) { initialsOf(title) }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(tileColor, tileColor.copy(alpha = 0.72f)),
+                        ),
+                    ),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = 64.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = initials,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 34.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                    )
+                }
+            }
         } else {
             val artworkRequest = remember(context, safeUrl) {
                 coil3.request.ImageRequest.Builder(context)
@@ -127,10 +153,12 @@ fun PosterCard(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(88.dp)
+                .height(96.dp)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f)),
+                        0f to Color.Transparent,
+                        0.35f to Color.Black.copy(alpha = 0.35f),
+                        1f to Color.Black.copy(alpha = 0.92f),
                     ),
                 ),
         )
@@ -151,7 +179,7 @@ fun PosterCard(
             )
             if (subtitle != null) {
                 Spacer(Modifier.height(2.dp))
-                MonoLabel(text = subtitle, color = Color.White.copy(alpha = 0.75f))
+                MonoLabel(text = subtitle, color = Color.White.copy(alpha = 0.9f))
             }
         }
         if (onToggleFavourite != null) {

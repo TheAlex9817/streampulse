@@ -68,6 +68,7 @@ import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.PinDialog
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
+import com.iptvplayer.core.ui.components.IconPill
 import com.iptvplayer.core.ui.components.LiveBadge
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.components.MonoLabel
@@ -102,7 +103,7 @@ fun LiveTvScreen(
     viewModel: LiveTvViewModel = hiltViewModel(),
 ) {
     val isTv = LocalIsTv.current
-    val overscan = if (isTv) 48.dp else 0.dp
+    val overscan = if (isTv) 48.dp else 12.dp
     // A smaller vertical inset: only the top of the chip stack would ever be
     // clipped, and the grid already scrolls past the bottom.
     val verticalOverscan = if (isTv) AppSpacing.Md else 0.dp
@@ -364,7 +365,7 @@ private fun LiveContent(
             onToggleQualitySort = onToggleQualitySort,
             onUnlockGroups = onUnlockGroups,
             onManageGroups = onManageGroups,
-            modifier = Modifier.padding(vertical = AppSpacing.Sm),
+            modifier = Modifier.padding(vertical = if (LocalIsTv.current) AppSpacing.Xs else AppSpacing.Sm),
         )
         if (playlists.size > 1) {
             PlaylistChips(
@@ -421,7 +422,7 @@ private fun FeaturedSection(
         quality = quality,
         onPlay = { onPlay(channel) },
         onAddToMultiview = { onAddToMultiview(channel) },
-        modifier = Modifier.padding(top = AppSpacing.Sm),
+        modifier = Modifier.padding(top = if (LocalIsTv.current) 0.dp else AppSpacing.Sm),
     )
 }
 
@@ -437,7 +438,8 @@ private fun FeaturedChannelCard(
     val isTv = LocalIsTv.current
     val shape = RoundedCornerShape(AppRadius.Xxl)
     val now = System.currentTimeMillis()
-    val panelWidth = if (isTv) 220.dp else 108.dp
+    val panelWidth = if (isTv) 220.dp else 88.dp
+    val logoSize = if (isTv) 96.dp else 48.dp
     val panelStart = MaterialTheme.colorScheme.surfaceContainerHighest
     val panelEnd = MaterialTheme.colorScheme.surfaceContainerLow
     Row(
@@ -464,21 +466,24 @@ private fun FeaturedChannelCard(
         Box(
             modifier = Modifier
                 .width(panelWidth)
-                .padding(AppSpacing.Md),
+                .padding(if (isTv) AppSpacing.Md else AppSpacing.Sm),
             contentAlignment = Alignment.Center,
         ) {
             ChannelLogo(
                 url = channel.effectiveLogoUrl,
                 contentDescription = channel.displayName,
                 name = channel.displayName,
-                size = if (isTv) 96.dp else 56.dp,
+                size = logoSize,
             )
         }
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = AppSpacing.Lg, vertical = AppSpacing.Md),
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs),
+                .padding(
+                    horizontal = if (isTv) AppSpacing.Lg else AppSpacing.Md,
+                    vertical = AppSpacing.Sm,
+                ),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -517,22 +522,29 @@ private fun FeaturedChannelCard(
                 )
             }
             if (program != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    MonoLabel(text = TimeFormat.range(program.startUtc, program.endUtc))
-                    MonoLabel(
-                        text = stringResource(
-                            R.string.live_programme_progress,
-                            (program.progressAt(now) * 100).toInt(),
-                            TimeFormat.duration(now, program.endUtc),
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                val progress = program.progressAt(now)
+                val progressLabel = stringResource(
+                    R.string.live_programme_progress,
+                    (progress * 100).toInt(),
+                    TimeFormat.duration(now, program.endUtc),
+                )
+                val rangeLabel = TimeFormat.range(program.startUtc, program.endUtc)
+                if (isTv) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        MonoLabel(text = rangeLabel)
+                        MonoLabel(text = progressLabel, color = MaterialTheme.colorScheme.primary)
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        MonoLabel(text = rangeLabel)
+                        MonoLabel(text = progressLabel, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
                 LinearProgressIndicator(
-                    progress = { program.progressAt(now) },
+                    progress = { progress },
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     gapSize = 0.dp,
@@ -543,7 +555,7 @@ private fun FeaturedChannelCard(
                         .clip(AppRadius.PillShape),
                 )
             }
-            Spacer(Modifier.height(AppSpacing.Xs))
+            Spacer(Modifier.height(2.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm)) {
                 PillButton(
                     label = stringResource(R.string.live_watch_now),
@@ -551,11 +563,22 @@ private fun FeaturedChannelCard(
                     tone = PillTone.Primary,
                     onClick = onPlay,
                 )
-                PillButton(
-                    label = stringResource(R.string.live_add_multiview),
-                    icon = Icons.Outlined.GridView,
-                    onClick = onAddToMultiview,
-                )
+                if (isTv) {
+                    PillButton(
+                        label = stringResource(R.string.live_add_multiview),
+                        icon = Icons.Outlined.GridView,
+                        onClick = onAddToMultiview,
+                    )
+                } else {
+                    // Phones keep the secondary action beside the primary one;
+                    // the icon-only target keeps the programme time and a full
+                    // channel row instead of wrapping a second button row.
+                    IconPill(
+                        icon = Icons.Outlined.GridView,
+                        contentDescription = stringResource(R.string.live_add_multiview),
+                        onClick = onAddToMultiview,
+                    )
+                }
             }
         }
     }
@@ -583,17 +606,20 @@ private fun LiveFilterRow(
     onManageGroups: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isTv = LocalIsTv.current
+    val countLabel = stringResource(R.string.live_channels_count, "%,d".format(java.util.Locale.US, count))
     Column(modifier = modifier.fillMaxWidth()) {
-        // The size of the list gets its own line: inside the chip row it sat on
-        // top of a category and cut it in half.
-        MonoLabel(
-            text = stringResource(R.string.live_channels_count, "%,d".format(java.util.Locale.US, count)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = AppSpacing.Sm)
-                .wrapContentWidth(Alignment.End)
-                .padding(bottom = AppSpacing.Xs),
-        )
+        // On a phone the size of the list gets its own line; on a television it
+        // rides beside the filters so the grid starts a row higher.
+        if (!isTv) {
+            MonoLabel(
+                text = countLabel,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .wrapContentWidth(Alignment.End)
+                    .padding(bottom = AppSpacing.Xs),
+            )
+        }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -658,7 +684,13 @@ private fun LiveFilterRow(
                 )
             }
         }
-        Spacer(Modifier.width(AppSpacing.Sm))
+        if (isTv) {
+            MonoLabel(
+                text = countLabel,
+                modifier = Modifier.padding(start = AppSpacing.Sm),
+            )
+        }
+        Spacer(Modifier.width(if (isTv) AppSpacing.Xs else AppSpacing.Sm))
         Box(
             modifier = Modifier
                 .size(MinimumTouchTarget)

@@ -55,6 +55,7 @@ import com.iptvplayer.core.ui.theme.MinimumTouchTarget
 import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
+import com.iptvplayer.core.ui.theme.LocalIsTv
 
 /**
  * One channel card of the two-column grid: number, logo, name, what is on air,
@@ -127,6 +128,7 @@ fun ChannelRow(
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onFocused: (() -> Unit)? = null,
 ) {
+    val isTv = LocalIsTv.current
     val shape = RoundedCornerShape(AppRadius.Lg)
     val now = System.currentTimeMillis()
     var contentFocused by remember { mutableStateOf(false) }
@@ -188,7 +190,7 @@ fun ChannelRow(
                     else -> false
                 }
             }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = if (isTv) 12.dp else AppSpacing.Sm, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The channel number is a mono column: digits never shift while zapping.
@@ -201,9 +203,9 @@ fun ChannelRow(
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
             maxLines = 1,
-            modifier = Modifier.width(24.dp),
+            modifier = Modifier.width(if (isTv) 24.dp else 20.dp),
         )
-        Spacer(Modifier.width(AppSpacing.Sm))
+        Spacer(Modifier.width(if (isTv) AppSpacing.Sm else AppSpacing.Xs))
         ChannelLogo(
             url = logoUrl,
             contentDescription = name,
@@ -211,7 +213,7 @@ fun ChannelRow(
             width = 48.dp,
             size = 48.dp,
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(if (isTv) 12.dp else AppSpacing.Sm))
         Column(modifier = Modifier.weight(1f)) {
             // The name owns its line: sharing it with the telemetry cut a
             // channel like "M+ LaLiga TV FHD HEVC" down to "[ES] M+...".
@@ -272,7 +274,7 @@ fun ChannelRow(
             }
         }
         if (onToggleFavourite != null) {
-            Spacer(Modifier.width(AppSpacing.Xs))
+            if (isTv) Spacer(Modifier.width(AppSpacing.Xs))
             CardAction(
                 icon = if (isFavourite) Icons.Filled.Star else Icons.Outlined.StarBorder,
                 description = stringResource(R.string.favourite_toggle),
