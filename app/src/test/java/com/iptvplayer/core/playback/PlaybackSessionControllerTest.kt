@@ -6,6 +6,7 @@ import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.data.prefs.PlaybackEngine
 import com.iptvplayer.core.player.SourceEvent
 import com.iptvplayer.core.player.SourceHistory
 import com.iptvplayer.core.player.SourceObservation
@@ -114,6 +115,99 @@ class PlaybackSessionControllerTest {
     }
 
     @Test
+    fun `two next presses while a switch is pending advance twice instead of replaying the target`() {
+        startFirst()
+        val session = stack.playbackSession
+        val existing = runBlocking { stack.playerFactory.create(enableCast = false, timeshift = false) }
+        // Hold the switch lock inside adoption: both presses then compute their
+        // target before either switch can publish a new channel.
+        stack.queryExecutor.close()
+        session.adopt(channels[1], existing)
+        assertTrue(
+            awaitCondition {
+                session.player.value === existing && session.stream.value?.id == channels[1].id
+            },
+        )
+
+        session.next()
+        session.next()
+        stack.queryExecutor.open()
+
+        assertTrue(
+            "two presses from channel 2 must reach channel 1, not replay channel 3",
+            awaitCondition { session.stream.value?.id == channels[0].id },
+        )
+    }
+
+    @Test
+    fun `adoption reserves its place at call time and does not drop a newer next press`() {
+        startFirst()
+        val session = stack.playbackSession
+        val existing = runBlocking { stack.playerFactory.create(enableCast = false, timeshift = false) }
+        stack.queryExecutor.close()
+        try {
+            // This zap takes the switch lock and parks in a gated query.
+            session.zapTo(channels[1])
+            // Adoption waits for that lock; the next press is newer than both.
+            session.adopt(channels[0], existing)
+            session.next()
+        } finally {
+            stack.queryExecutor.open()
+        }
+        assertTrue(
+            "the next press after adoption must land on channel 2",
+            awaitCondition {
+                session.player.value === existing && session.stream.value?.id == channels[1].id
+            },
+        )
+    }
+
+    @Test
+    fun `external handoff does not leave a stale pending target`() {
+        startFirst()
+        val session = stack.playbackSession
+        val app = Shadows.shadowOf(RuntimeEnvironment.getApplication())
+        runBlocking { stack.settings.setPlaybackEngine(PlaybackEngine.External) }
+
+        session.zapTo(channels[2])
+        assertTrue(
+            "the external handoff never opened a player",
+            awaitCondition { app.nextStartedActivity != null },
+        )
+        runBlocking { stack.settings.setPlaybackEngine(PlaybackEngine.Media3) }
+
+        session.next()
+        assertTrue(
+            "next must advance from the playing channel, not the handed-off one",
+            awaitCondition { session.stream.value?.id == channels[1].id },
+        )
+    }
+
+    @Test
+    fun `re-selecting the playing channel retires a pending tune without restarting it`() {
+        startFirst()
+        val session = stack.playbackSession
+        val media = session.player.value!!.activePlayer.currentMediaItem
+        stack.queryExecutor.close()
+        try {
+            session.startStream(channels[1].id)
+            session.zapTo(channels[0])
+        } finally {
+            stack.queryExecutor.open()
+        }
+        assertFalse(
+            "the retired tune must not start playback",
+            awaitCondition(timeoutMs = 2_000) { session.stream.value?.id != channels[0].id },
+        )
+        assertEquals(channels[0].id, session.stream.value?.id)
+        assertSame(
+            "re-selecting the playing channel must not restart it",
+            media,
+            session.player.value!!.activePlayer.currentMediaItem,
+        )
+    }
+
+    @Test
     fun `adopting a multiview player hands it over without creating a second owner`() {
         val session = stack.playbackSession
         val existing = runBlocking { stack.playerFactory.create(enableCast = false, timeshift = false) }
@@ -158,6 +252,23 @@ class PlaybackSessionControllerTest {
         assertNull(session.nowPlaying.value)
         assertNull(PlaybackHandle.actions)
         assertTrue(awaitCondition { !session.isActive })
+    }
+
+    @Test
+    fun `stop during a pending tune leaves the session stopped`() {
+        val session = stack.playbackSession
+        // The tune is stuck in its channel lookup, before it takes the switch lock.
+        stack.queryExecutor.close()
+        session.startStream(channels[1].id)
+        session.stop()
+        stack.queryExecutor.open()
+
+        assertFalse(
+            "a tune pending when stop ran must not start playback afterwards",
+            awaitCondition(timeoutMs = 2_000) { session.stream.value != null },
+        )
+        assertNull(session.stream.value)
+        assertNull(session.player.value)
     }
 
     @Test
@@ -285,6 +396,203 @@ class PlaybackSessionControllerTest {
         assertTrue(awaitCondition { session.stream.value?.id == channels[0].id })
         session.previous()
         assertTrue(awaitCondition { session.stream.value?.id == channels[2].id })
+    }
+
+    @Test
+    fun `a stale channel list publication cannot clear the category of a newer tune`() {
+        val playlistId = channels[0].playlistId
+        val categoryA = runBlocking {
+            stack.db.catalogDao().insertCategory(
+                Category(playlistId = playlistId, name = "A", kind = StreamKind.LIVE),
+            )
+        }
+        val categoryB = runBlocking {
+            stack.db.catalogDao().insertCategory(
+                Category(playlistId = playlistId, name = "B", kind = StreamKind.LIVE),
+            )
+        }
+        runBlocking {
+            stack.db.catalogDao().updateStreams(
+                listOf(
+                    channels[0].copy(categoryId = categoryA),
+                    channels[1].copy(categoryId = categoryA),
+                    channels[2].copy(categoryId = categoryB),
+                ),
+            )
+        }
+        // Per-profile source history gives an independent signal that the
+        // constraints observer processed a change: play counts 1, 2 and 3.
+        val directory = File(stack.context.filesDir, "source_stability")
+        val direct = Executor { it.run() }
+        runBlocking {
+            for (profile in 1L..3L) {
+                val history = SourceHistory.open(
+                    File(directory, "profile_${profile}_playlist_$playlistId.json"),
+                    executor = direct,
+                )
+                repeat(profile.toInt()) { sample ->
+                    history.record(
+                        channels[0].id,
+                        SourceObservation(channels[0].streamUrl, SourceEvent.PLAYED),
+                        nowMs = profile * 10 + sample,
+                    )
+                }
+            }
+        }
+
+        val session = stack.playbackSession
+        session.startStream(channels[0].id, categoryId = categoryA)
+        assertTrue(
+            awaitCondition {
+                session.stream.value?.id == channels[0].id &&
+                    session.channelList.value.map { it.id } ==
+                    listOf(channels[0].id, channels[1].id)
+            },
+        )
+        // Prime the constraints observer while its database is still available.
+        runBlocking { stack.settings.setActiveProfile(1L) }
+        assertTrue(
+            "priming publication not observed",
+            awaitCondition { session.sourceHistory.value.any { it.stats?.plays == 1 } },
+        )
+
+        val existing = runBlocking {
+            stack.playerFactory.create(enableCast = false, timeshift = false)
+        }
+        stack.queryExecutor.close()
+        try {
+            // Adoption holds the switch lock on a gated query: the newer tune
+            // can look up its channel but never switch while the observer
+            // publishes for the channel still on screen.
+            session.adopt(channels[0], existing)
+            assertTrue(awaitCondition { session.player.value === existing })
+            session.startStream(channels[2].id, categoryId = categoryB)
+
+            runBlocking { stack.settings.setActiveProfile(2L) }
+            assertTrue(
+                "second publication not observed",
+                awaitCondition { session.sourceHistory.value.any { it.stats?.plays == 2 } },
+            )
+            // The third change proves the second publication finished: the
+            // only publication left in flight is then harmless in both states.
+            runBlocking { stack.settings.setActiveProfile(3L) }
+            assertTrue(
+                "third publication not observed",
+                awaitCondition { session.sourceHistory.value.any { it.stats?.plays == 3 } },
+            )
+        } finally {
+            stack.queryExecutor.open()
+        }
+
+        val tuned = awaitCondition {
+            session.stream.value?.id == channels[2].id &&
+                session.channelList.value.map { it.id } == listOf(channels[2].id)
+        }
+        assertTrue(
+            "the newer tune's category was lost: ${session.channelList.value.map { it.id }}",
+            tuned,
+        )
+    }
+
+    @Test
+    fun `category lock refresh still applies while a newer tune is pending`() {
+        val playlistId = channels[0].playlistId
+        val lockedCategory = runBlocking {
+            stack.db.catalogDao().insertCategory(
+                Category(
+                    playlistId = playlistId,
+                    name = "Locked",
+                    kind = StreamKind.LIVE,
+                    locked = true,
+                ),
+            )
+        }
+        runBlocking {
+            stack.db.catalogDao().updateStreams(
+                listOf(channels[0].copy(categoryId = lockedCategory)),
+            )
+        }
+        // Per-profile source history: play counts 1, 2 and 3 are independent
+        // signals that the constraints observer processed a change, without
+        // reading the channel list.
+        val directory = File(stack.context.filesDir, "source_stability")
+        val direct = Executor { it.run() }
+        runBlocking {
+            for (profile in 1L..3L) {
+                val history = SourceHistory.open(
+                    File(directory, "profile_${profile}_playlist_$playlistId.json"),
+                    executor = direct,
+                )
+                repeat(profile.toInt()) { sample ->
+                    history.record(
+                        channels[1].id,
+                        SourceObservation(channels[1].streamUrl, SourceEvent.PLAYED),
+                        nowMs = profile * 10 + sample,
+                    )
+                }
+            }
+        }
+
+        val session = stack.playbackSession
+        // No PIN yet: the later-locked channel plays and becomes a recent.
+        session.startStream(channels[0].id)
+        assertTrue(
+            awaitCondition {
+                session.stream.value?.id == channels[0].id && session.channelList.value.size == 3
+            },
+        )
+        session.startStream(channels[1].id)
+        assertTrue(awaitCondition { session.stream.value?.id == channels[1].id })
+        assertTrue(
+            awaitCondition { session.recentChannels.value.map { it.id } == listOf(channels[0].id) },
+        )
+        // Prime the constraints observer while its database is still available.
+        runBlocking { stack.settings.setActiveProfile(1L) }
+        assertTrue(
+            "priming publication not observed",
+            awaitCondition { session.sourceHistory.value.any { it.stats?.plays == 1 } },
+        )
+
+        stack.queryExecutor.close()
+        try {
+            // This tune never resolves, so it stays pending in its lookup.
+            session.startStream(Long.MAX_VALUE / 2)
+            // The parent locks the app: channel 0 is no longer permitted and the
+            // observer republishes for channel 1 while the tune is pending.
+            runBlocking { stack.settings.setParentalPin("1234") }
+            runBlocking { stack.settings.setActiveProfile(2L) }
+            assertTrue(
+                "second publication not observed",
+                awaitCondition { session.sourceHistory.value.any { it.stats?.plays == 2 } },
+            )
+            // A third change proves the second publication finished.
+            runBlocking { stack.settings.setActiveProfile(3L) }
+            assertTrue(
+                "third publication not observed",
+                awaitCondition { session.sourceHistory.value.any { it.stats?.plays == 3 } },
+            )
+
+            assertTrue(
+                "locked channel stayed in the zapping list: " +
+                    session.channelList.value.map { it.id },
+                session.channelList.value.none { it.id == channels[0].id },
+            )
+            assertTrue(
+                "locked channel stayed in recents: ${session.recentChannels.value.map { it.id }}",
+                session.recentChannels.value.none { it.id == channels[0].id },
+            )
+        } finally {
+            stack.queryExecutor.open()
+        }
+
+        assertTrue(awaitCondition { session.transport.value.hasError })
+        session.next()
+        assertTrue(awaitCondition { session.stream.value?.id == channels[2].id })
+        session.next()
+        assertTrue(
+            "next reached the locked channel",
+            awaitCondition { session.stream.value?.id == channels[1].id },
+        )
     }
 
     @Test

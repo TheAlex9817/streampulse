@@ -209,6 +209,15 @@ class PlaybackSessionController @Inject constructor(
     private var handleOwner: PlaybackHandle.Owner? = null
     private val switchLock = Mutex()
     private val playerLock = Mutex()
+    // Main-thread ordering of live tunes. Every user tune takes a new
+    // generation and names its target; slower work from an older tune is
+    // dropped, and stop retires everything still in flight. pendingTuneId is
+    // the target the viewer last asked for, even before its lookup finishes,
+    // so next/previous advance from it instead of replaying the same channel,
+    // and a publication for an older channel cannot clear the newer tune's
+    // category. Volatile because channel list publications run off-main too.
+    private var tuneGeneration = 0L
+    @Volatile private var pendingTuneId: Long? = null
     private var playbackJob: Job? = null
     private var positionJob: Job? = null
     private var epgJob: Job? = null
@@ -254,11 +263,14 @@ class PlaybackSessionController @Inject constructor(
         catchupEndUtc: Long? = null,
     ) {
         requireMainThread()
-        selectedCategoryId = categoryId
+        val generation = beginTune(streamId, categoryId, applyCategory = true)
         scope.launch {
             val start = catalog.channel(streamId)
             if (start == null) {
-                markFailed()
+                if (isCurrentTune(generation)) {
+                    pendingTuneId = null
+                    markFailed()
+                }
                 return@launch
             }
             val target = if (catchupStartUtc != null && catchupEndUtc != null) {
@@ -293,7 +305,8 @@ class PlaybackSessionController @Inject constructor(
             ) {
                 return@launch
             }
-            switchTo(target)
+            if (!isCurrentTune(generation)) return@launch
+            switchTo(target, generation = generation)
         }
     }
 
@@ -323,6 +336,10 @@ class PlaybackSessionController @Inject constructor(
      */
     fun adopt(stream: Stream, existing: IptvPlayer, releasePrevious: Boolean = true) {
         requireMainThread()
+        if (_player.value === existing && _stream.value?.id == stream.id) return
+        // Reserved now, like stop: a tune issued while adoption waits for the
+        // switch lock is newer, and the handoff must not drop it.
+        beginTune(stream.id)
         scope.launch {
             switchLock.withLock {
                 if (_player.value === existing && _stream.value?.id == stream.id) return@withLock
@@ -384,8 +401,15 @@ class PlaybackSessionController @Inject constructor(
 
     fun zapTo(target: Stream) {
         requireMainThread()
-        if (target.id == _stream.value?.id) return
-        scope.launch { switchTo(target) }
+        if (target.id == _stream.value?.id) {
+            // Re-selecting what is already on screen retires a pending tune:
+            // the viewer's last choice is this channel, with no restart.
+            tuneGeneration++
+            pendingTuneId = null
+            return
+        }
+        val generation = beginTune(target.id)
+        scope.launch { switchTo(target, generation = generation) }
     }
 
     /**
@@ -399,13 +423,19 @@ class PlaybackSessionController @Inject constructor(
         scope.launch {
             val current = _stream.value ?: return@launch
             if (current.kind != StreamKind.LIVE) return@launch
+            val generation = beginTune(streamId)
             val live = playlistChannels(current.playlistId, StreamKind.LIVE)
             val target = permittedChannels(current.playlistId, StreamKind.LIVE, live)
-                .firstOrNull { it.id == streamId } ?: return@launch
+                .firstOrNull { it.id == streamId }
+            if (target == null) {
+                if (isCurrentTune(generation)) pendingTuneId = null
+                return@launch
+            }
             // A newer tune while the permission lookup was in flight wins.
+            if (!isCurrentTune(generation)) return@launch
             if (_stream.value?.id != current.id) return@launch
             if (target.id == current.id) return@launch
-            switchTo(target)
+            switchTo(target, generation = generation)
         }
     }
 
@@ -546,6 +576,10 @@ class PlaybackSessionController @Inject constructor(
     @androidx.annotation.VisibleForTesting
     internal fun stopTracked(): Job {
         requireMainThread()
+        // Retire every tune still in flight: a lookup that resumes after the
+        // stop must not start playback again.
+        tuneGeneration++
+        pendingTuneId = null
         return scope.launch {
             switchLock.withLock {
                 stopInternal()
@@ -576,6 +610,21 @@ class PlaybackSessionController @Inject constructor(
             "PlaybackSessionController commands must run on the main thread"
         }
     }
+
+    /** Takes the next tune generation and remembers the target it is for. */
+    private fun beginTune(
+        targetId: Long,
+        categoryId: Long? = null,
+        applyCategory: Boolean = false,
+    ): Long = synchronized(channelStateLock) {
+        // The target and the category it was chosen for change together, so a
+        // concurrent publication never sees one without the other.
+        pendingTuneId = targetId
+        if (applyCategory) selectedCategoryId = categoryId
+        ++tuneGeneration
+    }
+
+    private fun isCurrentTune(generation: Long): Boolean = generation == tuneGeneration
 
     private fun ensureHandle() {
         if (handleOwner?.isActive == true) return
@@ -904,10 +953,15 @@ class PlaybackSessionController @Inject constructor(
         val list = _channelList.value
         val current = _stream.value ?: return
         if (list.size < 2) return
-        val index = list.indexOfFirst { it.id == current.id }
+        // Advance from the channel the viewer last asked for, not only the one
+        // already playing: a second press during a pending tune must move on.
+        val index = list.indexOfFirst { it.id == (pendingTuneId ?: current.id) }
+            .takeIf { it >= 0 }
+            ?: list.indexOfFirst { it.id == current.id }
         if (index < 0) return
         val target = list[(index + offset + list.size) % list.size]
-        scope.launch { switchTo(target) }
+        val generation = beginTune(target.id)
+        scope.launch { switchTo(target, generation = generation) }
     }
 
     private fun zapEpisode(episodes: List<Episode>, offset: Int) {
@@ -919,10 +973,19 @@ class PlaybackSessionController @Inject constructor(
         scope.launch { switchToEpisode(target) }
     }
 
-    private suspend fun switchTo(target: Stream, startOverride: Long? = null) = switchLock.withLock {
+    private suspend fun switchTo(
+        target: Stream,
+        startOverride: Long? = null,
+        generation: Long? = null,
+    ) = switchLock.withLock {
+        // A newer tune, a handoff or a stop owns the session: this one is stale.
+        if (generation != null && !isCurrentTune(generation)) return@withLock
         // The external engine is a hand-off: another app plays it.
         if (settings.settings.first().playbackEngine == PlaybackEngine.External) {
             ExternalPlayer.open(context, target.streamUrl, target.displayName)
+            // The handoff finished this tune: do not leave its target pending
+            // for a later next/previous, unless a newer tune replaced it.
+            if (generation != null && isCurrentTune(generation)) pendingTuneId = null
             return@withLock
         }
 
@@ -1011,8 +1074,14 @@ class PlaybackSessionController @Inject constructor(
     /** Zapping list for the current target, filtered to its browsed category. */
     private fun publishChannelList(target: Stream, channels: List<Stream>) =
         synchronized(channelStateLock) {
+            val current = _stream.value ?: return@synchronized
+            // An abandoned channel's publication must not touch the list, the
+            // permitted cache or recents of the one on screen. A refresh of the
+            // current channel keeps applying even while a newer tune is pending,
+            // so a new lock cannot leave a no-longer-permitted channel behind.
+            if (target.id != current.id) return@synchronized
             permittedChannelsCache = if (
-                target.kind == StreamKind.LIVE && target.playlistId == _stream.value?.playlistId
+                target.kind == StreamKind.LIVE && target.playlistId == current.playlistId
             ) {
                 channels
             } else {
@@ -1022,7 +1091,11 @@ class PlaybackSessionController @Inject constructor(
             val filtered = if (categoryId == null) channels else channels.filter {
                 it.categoryId == categoryId
             }
-            if (categoryId != null && filtered.none { it.id == target.id }) {
+            // The category belongs to the newest tune: a refresh of the channel
+            // still on screen must not clear it while that tune is in flight.
+            if (categoryId != null && filtered.none { it.id == target.id } &&
+                target.id == (pendingTuneId ?: current.id)
+            ) {
                 // A numeric jump or a catalog refresh left the category: zap over
                 // the full playlist instead of a list without the current channel.
                 selectedCategoryId = null
