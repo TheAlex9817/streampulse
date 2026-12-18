@@ -16,6 +16,7 @@ class RemoteServerTest {
 
     private val played = ArrayList<Triple<String, String, String>>()
     private val controlled = ArrayList<Pair<String, Long?>>()
+    private val companion = ArrayList<RemoteCommand>()
     private var playing = true
 
     private val target = object : RemoteTarget {
@@ -38,6 +39,11 @@ class RemoteServerTest {
                 RemoteActions.RESUME -> { playing = true; true }
                 else -> true
             }
+        }
+
+        override fun companion(command: RemoteCommand): Boolean {
+            companion += command
+            return true
         }
     }
 
@@ -241,5 +247,80 @@ class RemoteServerTest {
         // A wrong PIN is "no answer", never a crash.
         assertEquals(null, RemoteClient("0000").state(url))
         assertEquals(null, RemoteClient("0000").send(url, RemoteCommand(RemoteActions.PAUSE)))
+    }
+
+    @Test
+    fun `companion commands need the pin and reach the target`() {
+        val url = start()
+        val body = RemoteProtocol.commandBody(
+            RemoteCommand(RemoteActions.NAVIGATE, target = RemoteNavigation.GUIDE),
+        )
+        assertEquals(401, request(url, RemoteProtocol.PATH_COMMAND, method = "POST", pin = null, body = body).first)
+        assertEquals(200, request(url, RemoteProtocol.PATH_COMMAND, method = "POST", body = body).first)
+        assertEquals(RemoteNavigation.GUIDE, companion.single().target)
+    }
+
+    @Test
+    fun `search text is cleaned before it reaches the target`() {
+        val url = start()
+        val body = RemoteProtocol.commandBody(RemoteCommand(RemoteActions.SEARCH, text = "  la liga\n"))
+        assertEquals(200, request(url, RemoteProtocol.PATH_COMMAND, method = "POST", body = body).first)
+        assertEquals("la liga", companion.single().text)
+    }
+
+    @Test
+    fun `multiview carries the chosen channel to the target`() {
+        val url = start()
+        val body = RemoteProtocol.commandBody(
+            RemoteCommand(RemoteActions.MULTIVIEW, streamId = 9L, name = "News"),
+        )
+        assertEquals(200, request(url, RemoteProtocol.PATH_COMMAND, method = "POST", body = body).first)
+        assertEquals(9L, companion.single().streamId)
+        assertEquals("News", companion.single().name)
+    }
+
+    @Test
+    fun `destinations outside the list and empty searches are refused`() {
+        val url = start()
+        fun send(command: RemoteCommand) = request(
+            url,
+            RemoteProtocol.PATH_COMMAND,
+            method = "POST",
+            body = RemoteProtocol.commandBody(command),
+        ).first
+
+        assertEquals(400, send(RemoteCommand(RemoteActions.NAVIGATE, target = "http://evil")))
+        assertEquals(400, send(RemoteCommand(RemoteActions.NAVIGATE)))
+        assertEquals(400, send(RemoteCommand(RemoteActions.SEARCH, text = "   ")))
+        assertEquals(400, send(RemoteCommand(RemoteActions.MULTIVIEW)))
+        assertTrue(companion.isEmpty())
+    }
+
+    @Test
+    fun `a target from an older build refuses a companion action gracefully`() {
+        // A target that predates the companion actions has no override: the
+        // server must answer "refused", not crash and not pretend it worked.
+        val older = RemoteServer(
+            "127.0.0.1",
+            "1234",
+            object : RemoteTarget {
+                override fun state() = RemoteState(device = "Salón")
+                override fun play(url: String, name: String, kind: String) = true
+                override fun control(action: String, positionMs: Long?) = true
+            },
+        ).also { server = it }
+        val url = older.start()
+        assumeNotNull(url)
+
+        val (code, body) = request(
+            url!!,
+            RemoteProtocol.PATH_COMMAND,
+            method = "POST",
+            body = RemoteProtocol.commandBody(
+                RemoteCommand(RemoteActions.NAVIGATE, target = RemoteNavigation.SEARCH),
+            ),
+        )
+        assertEquals(200, code)
+        assertTrue(body.contains("\"ok\":false"))
     }
 }

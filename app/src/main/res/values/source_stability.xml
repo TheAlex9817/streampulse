@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="source_history_title">Source stability</string>
+    <string name="source_history_primary">Primary</string>
+    <string name="source_history_alternative">Alternative %1$d</string>
+    <string name="source_history_no_observations">No playback observations yet</string>
+    <string name="source_history_counts">Plays %1$d · Interruptions %2$d · Failures %3$d</string>
+    <string name="source_history_quality">Quality %1$s</string>
+</resources>

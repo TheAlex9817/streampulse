@@ -72,6 +72,9 @@ import com.iptvplayer.core.ui.components.MonoLabel
 import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
+import com.iptvplayer.feature.guide.SpoilerModeNotice
+import com.iptvplayer.feature.guide.SpoilerModePill
+import com.iptvplayer.feature.guide.spoilerTitle
 import com.iptvplayer.feature.live.ChannelLogo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -190,12 +193,16 @@ internal fun PlayerLiveGuide(
                         ),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    SpoilerModePill()
                     TextButton(onClick = onDismiss) {
                         Text(stringResource(R.string.action_close))
                     }
                 }
+                SpoilerModeNotice(Modifier.padding(horizontal = 16.dp))
                 if (recentChannels.isNotEmpty()) {
                     Text(
                         text = stringResource(R.string.player_recent_channels),
@@ -453,7 +460,7 @@ private fun GuideProgramme(
             val now = current.now
             if (now != null) {
                 Text(
-                    text = now.title,
+                    text = spoilerTitle(now.title),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -493,11 +500,12 @@ private fun GuideProgramme(
             }
             current.next?.let { next ->
                 Spacer(Modifier.height(2.dp))
+                val nextTitle = spoilerTitle(next.title)
                 MonoLabel(
                     text = stringResource(
                         R.string.player_next_programme,
                         TimeFormat.time(next.startUtc),
-                        next.title,
+                        nextTitle,
                     ),
                 )
             }

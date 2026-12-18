@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Instant replay of the local live buffer, shown in a muted secondary window. -->
+    <string name="instant_replay_15">Replay 15s</string>
+    <string name="instant_replay_30">Replay 30s</string>
+    <string name="instant_replay_window_title">Replay %1$d s</string>
+    <string name="instant_replay_close">Close replay</string>
+    <string name="instant_replay_unavailable_buffer">Replay needs the local live buffer</string>
+    <string name="instant_replay_unavailable_starting">Replay is ready once the channel plays</string>
+    <string name="instant_replay_unavailable_position">Replay cannot locate the live position</string>
+    <string name="instant_replay_unavailable_short">Not enough buffered video yet</string>
+    <string name="instant_replay_unavailable_casting">Replay is unavailable while casting</string>
+    <string name="instant_replay_unavailable_failed">The replay window could not play</string>
+</resources>

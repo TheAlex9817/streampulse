@@ -18,6 +18,7 @@ import com.iptvplayer.core.data.prefs.AccentColor
 import com.iptvplayer.core.data.prefs.PlaybackEngine
 import com.iptvplayer.core.data.prefs.TimeshiftStorage
 import com.iptvplayer.core.data.prefs.OutputFormat
+import com.iptvplayer.core.data.prefs.RemoteButtonMappings
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.prefs.ThemeMode
 import com.iptvplayer.core.data.repo.FavouriteRepository
@@ -125,6 +126,12 @@ data class BackupSettings(
     val forceDisplayMode: Boolean = false,
     val liveTargetOffsetMs: Int = 0,
     val floatingSdCap: Boolean = false,
+    // Encoded with RemoteButtonMappings: empty is the stock remote, so a file
+    // from an older build restores the built-in keys.
+    val remoteButtons: String = "",
+    // Live-only audio stages, both off by default.
+    val liveVolumeLeveling: Boolean = false,
+    val liveDialogueEnhancement: Boolean = false,
 )
 
 @Serializable
@@ -265,6 +272,9 @@ class BackupManager @Inject constructor(
             forceDisplayMode = settingsSnapshot.forceDisplayMode,
             liveTargetOffsetMs = settingsSnapshot.liveTargetOffsetMs,
             floatingSdCap = settingsSnapshot.floatingSdCap,
+            remoteButtons = settingsSnapshot.remoteButtons.encode(),
+            liveVolumeLeveling = settingsSnapshot.liveVolumeLeveling,
+            liveDialogueEnhancement = settingsSnapshot.liveDialogueEnhancement,
         )
 
         val profileList = profiles.observeAll().first()
@@ -425,6 +435,9 @@ class BackupManager @Inject constructor(
             settings.setForceDisplayMode(s.forceDisplayMode)
             settings.setLiveTargetOffset(s.liveTargetOffsetMs)
             settings.setFloatingSdCap(s.floatingSdCap)
+            settings.setRemoteButtons(RemoteButtonMappings.decode(s.remoteButtons))
+            settings.setLiveVolumeLeveling(s.liveVolumeLeveling)
+            settings.setLiveDialogueEnhancement(s.liveDialogueEnhancement)
         }
 
         if (failures.isNotEmpty()) {

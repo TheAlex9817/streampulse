@@ -76,6 +76,9 @@ class SettingsRepository @Inject constructor(
             liveTargetOffsetMs = (prefs[KEY_LIVE_OFFSET] ?: 0).coerceIn(0, 60_000),
             floatingSdCap = prefs[KEY_FLOATING_SD_CAP] ?: false,
             recordingStorage = enumOrDefault(prefs[KEY_RECORDING_STORAGE], RecordingStorage.INTERNAL),
+            remoteButtons = RemoteButtonMappings.decode(prefs[KEY_REMOTE_BUTTONS]),
+            liveVolumeLeveling = prefs[KEY_LIVE_VOLUME_LEVELING] ?: false,
+            liveDialogueEnhancement = prefs[KEY_LIVE_DIALOGUE_ENHANCEMENT] ?: false,
         )
     }
 
@@ -165,6 +168,11 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setAudioDelay(ms: Int) = put(KEY_AUDIO_DELAY, ms.coerceIn(0, 2000))
 
+    suspend fun setLiveVolumeLeveling(value: Boolean) = put(KEY_LIVE_VOLUME_LEVELING, value)
+
+    suspend fun setLiveDialogueEnhancement(value: Boolean) =
+        put(KEY_LIVE_DIALOGUE_ENHANCEMENT, value)
+
     suspend fun setBackgroundAudio(value: Boolean) = put(KEY_BACKGROUND_AUDIO, value)
 
     suspend fun setArrowAction(value: ArrowAction) = put(KEY_ARROW_ACTION, value.name)
@@ -182,6 +190,22 @@ class SettingsRepository @Inject constructor(
     suspend fun setFloatingSdCap(value: Boolean) = put(KEY_FLOATING_SD_CAP, value)
 
     suspend fun setRecordingStorage(value: RecordingStorage) = put(KEY_RECORDING_STORAGE, value.name)
+
+    /** Remaps one press of one button, keeping every other mapping. */
+    suspend fun setRemoteButton(button: RemoteButton, kind: PressKind, action: RemoteAction) =
+        dataStore.edit { prefs ->
+            val current = RemoteButtonMappings.decode(prefs[KEY_REMOTE_BUTTONS])
+            prefs[KEY_REMOTE_BUTTONS] = current
+                .with(button, current.mapping(button).with(kind, action))
+                .encode()
+        }
+
+    /** Restores a whole mapping set, used by the backup restore. */
+    suspend fun setRemoteButtons(mappings: RemoteButtonMappings) =
+        put(KEY_REMOTE_BUTTONS, mappings.encode())
+
+    /** Back to the stock remote: every button keeps its built-in behaviour. */
+    suspend fun resetRemoteButtons() = put(KEY_REMOTE_BUTTONS, "")
 
     private suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         dataStore.edit { it[key] = value }
@@ -246,5 +270,9 @@ class SettingsRepository @Inject constructor(
         private val KEY_LIVE_OFFSET = intPreferencesKey("live_target_offset_ms")
         private val KEY_FLOATING_SD_CAP = booleanPreferencesKey("floating_sd_cap")
         private val KEY_RECORDING_STORAGE = stringPreferencesKey("recording_storage")
+        private val KEY_REMOTE_BUTTONS = stringPreferencesKey("remote_buttons")
+        private val KEY_LIVE_VOLUME_LEVELING = booleanPreferencesKey("live_volume_leveling")
+        private val KEY_LIVE_DIALOGUE_ENHANCEMENT =
+            booleanPreferencesKey("live_dialogue_enhancement")
     }
 }

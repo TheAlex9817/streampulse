@@ -23,7 +23,9 @@ class RemoteClient(private val pin: String) {
      * The target's answer, or null when it did not answer at all.
      *
      * "No answer" and "answered no" are different failures: the first is a device
-     * that went away, the second is a device that understood and refused.
+     * that went away, the second is a device that understood and refused. A 400
+     * is an answer (a command this peer does not know), so its reply is read;
+     * 401/429 are not.
      */
     suspend fun send(baseUrl: String, command: RemoteCommand): RemoteReply? = withContext(Dispatchers.IO) {
         val (code, body) = call(
@@ -31,7 +33,7 @@ class RemoteClient(private val pin: String) {
             "POST",
             RemoteProtocol.commandBody(command),
         )
-        if (code != 200) null else RemoteProtocol.decodeReply(body)
+        if (code == 200 || code == 400) RemoteProtocol.decodeReply(body) else null
     }
 
     private fun call(url: String, method: String, body: String?): Pair<Int, String> {

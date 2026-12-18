@@ -21,6 +21,8 @@ import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.ui.theme.IptvTheme
+import com.iptvplayer.feature.guide.SpoilerMode
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,6 +40,11 @@ class PlayerGuideTest {
 
     @get:Rule
     val compose = createComposeRule()
+
+    @After
+    fun resetSpoilerMode() {
+        SpoilerMode.reset()
+    }
 
     private val now = 1_900_000_000_000L
 
@@ -345,5 +352,49 @@ class PlayerGuideTest {
             "the ended programme must not stay visible after the boundary",
             compose.onAllNodesWithText("First Programme").fetchSemanticsNodes().isEmpty(),
         )
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun antiSpoilerHidesTitlesButKeepsChannelTimesAndTuning() {
+        SpoilerMode.reset()
+        val selected = mutableListOf<Long>()
+        val start = now - 15 * 60_000L
+        val end = now + 45 * 60_000L
+        compose.setContent {
+            IptvTheme(isTv = true) {
+                Box(Modifier.fillMaxSize()) {
+                    PlayerLiveGuide(
+                        channels = listOf(channel(1, "News One")),
+                        recentChannels = emptyList(),
+                        currentId = 1L,
+                        isTv = true,
+                        onSelect = { selected += it },
+                        onDismiss = {},
+                        loadProgramme = {
+                            programme("Evening Report", start, end) to
+                                programme("Late Edition", end, end + 1_800_000L)
+                        },
+                        nowMillis = now,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Evening Report").assertIsDisplayed()
+
+        compose.onNodeWithText("Anti-spoiler").performClick()
+        compose.waitForIdle()
+
+        assertTrue(compose.onAllNodesWithText("Evening Report").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Late Edition").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("News One").assertIsDisplayed()
+        compose.onNodeWithText(TimeFormat.range(start, end), substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Hidden programme").assertIsDisplayed()
+        compose.onNodeWithText("Hides guide titles in the app, not the video").assertIsDisplayed()
+
+        compose.onNodeWithText("News One").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(1L), selected)
     }
 }

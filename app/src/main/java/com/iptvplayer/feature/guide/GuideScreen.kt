@@ -26,8 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Sync
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.iptvplayer.R as AppR
 import com.iptvplayer.core.R
 import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.data.model.EpgProgram
@@ -86,6 +89,7 @@ fun GuideScreen(
     onOpenStream: (Stream) -> Unit,
     onPlayCatchup: (Stream, EpgProgram) -> Unit,
     onAddPlaylist: () -> Unit,
+    onOpenMultiview: (Long?, List<Long>) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     viewModel: GuideViewModel = hiltViewModel(),
 ) {
@@ -95,7 +99,11 @@ fun GuideScreen(
     val guideTextScale by viewModel.guideTextScale.collectAsStateWithLifecycle()
     val reminders by viewModel.reminders.collectAsStateWithLifecycle()
     val scheduledRecordings by viewModel.scheduledRecordings.collectAsStateWithLifecycle()
+    val multiviewSelection by viewModel.multiviewSelection.collectAsStateWithLifecycle()
+    val permissionEpoch by viewModel.permissionEpoch.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<Pair<Stream, EpgProgram>?>(null) }
+    // A relock invalidates the inspector: its programme may no longer be visible.
+    LaunchedEffect(permissionEpoch) { selected = null }
 
     when {
         state.loading && state.rows.isEmpty() -> LoadingBox(modifier)
@@ -138,11 +146,30 @@ fun GuideScreen(
                 onSelectDay = viewModel::selectDay,
                 onSync = viewModel::syncGuide,
             )
+            SpoilerModeNotice(
+                modifier = Modifier.padding(horizontal = if (LocalIsTv.current) 0.dp else 12.dp),
+            )
+            if (multiviewSelection.isNotEmpty()) {
+                GuideMultiviewBar(
+                    count = multiviewSelection.size,
+                    onOpen = {
+                        val ids = viewModel.multiviewStreamIds()
+                        if (ids.isNotEmpty()) {
+                            onOpenMultiview(
+                                multiviewSelection.firstOrNull()?.stream?.playlistId,
+                                ids,
+                            )
+                        }
+                    },
+                    onClear = viewModel::clearMultiviewSelection,
+                )
+            }
             GuideGrid(
                 rows = state.rows,
                 windowStart = state.windowStart,
                 windowEnd = state.windowEnd,
                 scale = guideTextScale,
+                multiviewSelection = multiviewSelection,
                 onProgramClick = { stream, program -> selected = stream to program },
                 modifier = Modifier.weight(1f),
             )
@@ -172,6 +199,10 @@ fun GuideScreen(
                     } else {
                         null
                     },
+                    isInMultiview = multiviewSelection.any {
+                        it.matches(stream, program)
+                    },
+                    onToggleMultiview = { viewModel.toggleMultiviewSelection(stream, program) },
                     onToggleReminder = {
                         if (reminders.any {
                                 it.playlistId == stream.playlistId && it.uid == stream.uid &&
@@ -268,6 +299,7 @@ private fun GuideToolbar(
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
+            item(key = "spoiler") { SpoilerModePill() }
             if (playlists.size > 1) {
                 items(playlists, key = { it.id }) { playlist ->
                     GuidePill(
@@ -323,6 +355,7 @@ private fun GuideGrid(
     windowStart: Long,
     windowEnd: Long,
     scale: Float,
+    multiviewSelection: List<GuideMultiviewSelection>,
     onProgramClick: (Stream, EpgProgram) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -388,6 +421,7 @@ private fun GuideGrid(
                         row = row,
                         scroll = scroll,
                         scale = scale,
+                        multiviewSelection = multiviewSelection,
                         onProgramClick = onProgramClick,
                     )
                 }
@@ -423,6 +457,7 @@ private fun GuideChannelRow(
     row: GuideRow,
     scroll: ScrollState,
     scale: Float,
+    multiviewSelection: List<GuideMultiviewSelection>,
     onProgramClick: (Stream, EpgProgram) -> Unit,
 ) {
     Row(
@@ -485,6 +520,9 @@ private fun GuideChannelRow(
                         scale = scale,
                         scroll = scroll,
                         startOffset = startOffset,
+                        selected = multiviewSelection.any {
+                            it.matches(row.stream, program)
+                        },
                         onClick = { onProgramClick(row.stream, program) },
                     )
                 }
@@ -501,6 +539,7 @@ private fun ProgramCell(
     scale: Float,
     scroll: ScrollState,
     startOffset: Dp,
+    selected: Boolean,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(AppRadius.Lg)
@@ -522,11 +561,11 @@ private fun ProgramCell(
                 },
             )
             .border(
-                width = 1.dp,
-                color = if (live) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
+                width = if (selected) 2.dp else 1.dp,
+                color = when {
+                    selected -> MaterialTheme.colorScheme.secondary
+                    live -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.outlineVariant
                 },
                 shape = shape,
             )
@@ -535,7 +574,7 @@ private fun ProgramCell(
     ) {
         Column(modifier = Modifier.pinToViewport(scroll, startOffset).fillMaxHeight()) {
         Text(
-            text = program.title,
+            text = spoilerTitle(program.title),
             style = MaterialTheme.typography.titleSmall.scaled(scale),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -603,6 +642,8 @@ private fun ProgramInspector(
     isScheduled: Boolean,
     onWatch: () -> Unit,
     onWatchCatchup: (() -> Unit)?,
+    isInMultiview: Boolean,
+    onToggleMultiview: () -> Unit,
     onToggleReminder: () -> Unit,
     onRemindAndSwitch: () -> Unit,
     onToggleRecording: () -> Unit,
@@ -641,20 +682,22 @@ private fun ProgramInspector(
                 )
             }
             Text(
-                text = program.title,
+                text = spoilerTitle(program.title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             program.description?.takeIf { it.isNotBlank() }?.let { description ->
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                spoilerDescription(description)?.let { shown ->
+                    Text(
+                        text = shown,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         Spacer(Modifier.width(AppSpacing.Lg))
@@ -678,6 +721,17 @@ private fun ProgramInspector(
                     onClick = catchup,
                 )
             }
+            PillButton(
+                label = stringResource(
+                    if (isInMultiview) {
+                        AppR.string.guide_multiview_toggle_on
+                    } else {
+                        AppR.string.guide_multiview_toggle
+                    },
+                ),
+                icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
+                onClick = onToggleMultiview,
+            )
             PillButton(
                 label = stringResource(
                     if (isScheduled) R.string.guide_cancel_recording else R.string.guide_record,

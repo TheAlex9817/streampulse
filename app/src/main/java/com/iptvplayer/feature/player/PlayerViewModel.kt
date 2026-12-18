@@ -16,7 +16,10 @@ import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.player.AspectRatioMode
 import com.iptvplayer.core.player.IptvPlayer
 import com.iptvplayer.core.player.IptvPlayerFactory
+import com.iptvplayer.core.player.PlaybackStatus
 import com.iptvplayer.core.player.TrackChoice
+import com.iptvplayer.core.player.timeshift.InstantReplay
+import com.iptvplayer.core.player.timeshift.InstantReplayTracker
 import com.iptvplayer.core.playback.MediaStats
 import com.iptvplayer.core.playback.NowPlaying
 import com.iptvplayer.core.playback.PlaybackSessionController
@@ -29,6 +32,7 @@ import com.iptvplayer.core.work.RecordingManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,9 +41,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** A small player floating over the main one. */
@@ -48,6 +54,18 @@ data class FloatingSlot(
     val player: IptvPlayer,
     val corner: Int,
     val widthFraction: Float,
+)
+
+/**
+ * The muted secondary window of an instant replay: its own player over the
+ * loopback playlist, the seconds it covers and how far it has run.
+ */
+data class InstantReplaySlot(
+    val player: IptvPlayer,
+    val seconds: Int,
+    val startMs: Long,
+    val endMs: Long,
+    val position: MutableStateFlow<Long>,
 )
 
 /**
@@ -121,6 +139,7 @@ class PlayerViewModel @Inject constructor(
     val transport: StateFlow<TransportState> = session.transport
     val stats: StateFlow<MediaStats> = session.stats
     val tracks: StateFlow<TrackState> = session.tracks
+    val sourceHistory: StateFlow<List<SourceHistoryEntry>> = session.sourceHistory
     val position: StateFlow<Long> = session.position
     val bufferedPosition: StateFlow<Long> = session.bufferedPosition
     val speed: StateFlow<Float> = session.speed
@@ -151,6 +170,11 @@ class PlayerViewModel @Inject constructor(
         .map { it.arrowAction }
         .stateIn(viewModelScope, SharingStarted.Eagerly, com.iptvplayer.core.data.prefs.ArrowAction.Zap)
 
+    /** Custom remote button mappings, from Settings. */
+    val remoteButtons: StateFlow<com.iptvplayer.core.data.prefs.RemoteButtonMappings> = settings.settings
+        .map { it.remoteButtons }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.iptvplayer.core.data.prefs.RemoteButtonMappings.Default)
+
     val audioDelayMs: StateFlow<Int> = settings.settings
         .map { it.audioDelayMs }
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
@@ -169,6 +193,16 @@ class PlayerViewModel @Inject constructor(
 
     private val _floating = MutableStateFlow<List<FloatingSlot>>(emptyList())
     val floating: StateFlow<List<FloatingSlot>> = _floating.asStateFlow()
+
+    private val _replay = MutableStateFlow<InstantReplaySlot?>(null)
+    val replay: StateFlow<InstantReplaySlot?> = _replay.asStateFlow()
+
+    /** Why the last replay request could not start (or could not play), if any. */
+    private val _replayNotice = MutableStateFlow<InstantReplay.Reason?>(null)
+    val replayNotice: StateFlow<InstantReplay.Reason?> = _replayNotice.asStateFlow()
+
+    private var replayJob: Job? = null
+    private var replayGeneration = 0L
 
     private val _pickerQuery = MutableStateFlow("")
     val pickerQuery: StateFlow<String> = _pickerQuery.asStateFlow()
@@ -200,6 +234,22 @@ class PlayerViewModel @Inject constructor(
                 .collect { text ->
                     _pickerResults.value = catalog.search(StreamKind.LIVE, text, PICKER_LIMIT)
                 }
+        }
+        // A tune replaces the buffer the replay reads: the window closes with it.
+        viewModelScope.launch {
+            session.stream
+                .map { it?.id }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { closeReplay() }
+        }
+        // Casting hands the picture to the receiver: the local replay player
+        // has no source left and must release its decoder at once.
+        viewModelScope.launch {
+            session.stats
+                .map { it.isCasting }
+                .distinctUntilChanged()
+                .collect { casting -> if (casting) closeReplay() }
         }
     }
 
@@ -246,12 +296,17 @@ class PlayerViewModel @Inject constructor(
 
     fun setHardwareDecoding(value: Boolean) = session.setHardwareDecoding(value)
 
-    fun onBackground() = session.onBackground()
+    fun onBackground() {
+        // The secondary window never survives the player leaving the screen.
+        closeReplay()
+        session.onBackground()
+    }
 
     fun onForeground() = session.onForeground()
 
     /** Explicit user action: leaves playback and releases the session's player. */
     fun stop() {
+        closeReplay()
         releaseFloating()
         setSleepTimer(null)
         session.stop()
@@ -428,10 +483,109 @@ class PlayerViewModel @Inject constructor(
         _floating.value = emptyList()
     }
 
+    // ---------------------------------------------------- instant replay
+
+    /**
+     * Starts a muted 15/30 s replay of the local timeshift window in a
+     * secondary window.
+     *
+     * Only the loopback buffer is read: no upstream connection is opened, the
+     * provider is never a fallback and the live picture is never seeked. When
+     * the buffer cannot cover the request, [replayNotice] says why instead of
+     * starting a window that would show the wrong second.
+     */
+    fun replay(seconds: Int) {
+        val main = session.player.value
+        val plan = InstantReplay.plan(
+            window = main?.replayWindow(),
+            // Read the position now instead of the 500 ms flow: right after a
+            // re-prepare the flow can still hold the previous window's second.
+            positionMs = main?.activePlayer?.currentPosition ?: 0L,
+            seconds = seconds,
+            casting = session.stats.value.isCasting,
+        )
+        when (plan) {
+            is InstantReplay.Plan.Unavailable -> _replayNotice.value = plan.reason
+            is InstantReplay.Plan.Play -> startReplay(seconds)
+        }
+    }
+
+    /** Closes the replay window and releases its player right away. */
+    fun closeReplay() {
+        replayGeneration++
+        replayJob?.cancel()
+        replayJob = null
+        _replay.value?.player?.release()
+        _replay.value = null
+    }
+
+    fun dismissReplayNotice() {
+        _replayNotice.value = null
+    }
+
+    private fun startReplay(seconds: Int) {
+        closeReplay()
+        _replayNotice.value = null
+        val generation = ++replayGeneration
+        replayJob = viewModelScope.launch {
+            // The replay player gets no timeshift of its own: it reads the
+            // main session's loopback playlist and can never touch the provider.
+            val replayPlayer = try {
+                playerFactory.create(enableCast = false, timeshift = false)
+            } catch (cancelled: CancellationException) {
+                // A newer replay or a tune superseded this one: not a failure.
+                throw cancelled
+            } catch (_: Exception) {
+                _replayNotice.value = InstantReplay.Reason.Failed
+                return@launch
+            }
+            if (generation != replayGeneration) {
+                // A newer replay, a tune or a dismiss won while it was created.
+                replayPlayer.release()
+                return@launch
+            }
+            // The ring kept sliding while the player was created: plan again on
+            // the window as it is right before opening, never on a stale one.
+            val main = session.player.value
+            val fresh = InstantReplay.plan(
+                window = main?.replayWindow(),
+                positionMs = main?.activePlayer?.currentPosition ?: 0L,
+                seconds = seconds,
+                casting = session.stats.value.isCasting,
+            )
+            if (fresh !is InstantReplay.Plan.Play) {
+                replayPlayer.release()
+                _replayNotice.value = (fresh as InstantReplay.Plan.Unavailable).reason
+                return@launch
+            }
+            replayPlayer.setVolume(0f)
+            replayPlayer.play(fresh.playlistUrl, StreamKind.LIVE, startPositionMs = fresh.startMs)
+            val position = MutableStateFlow(fresh.startMs)
+            _replay.value = InstantReplaySlot(replayPlayer, seconds, fresh.startMs, fresh.endMs, position)
+            val tracker = InstantReplayTracker(fresh.startMs, seconds)
+            while (generation == replayGeneration) {
+                val current = replayPlayer.activePlayer.currentPosition
+                position.value = current
+                val status = replayPlayer.state.value.status
+                val running = tracker.update(
+                    positionMs = current,
+                    failed = status is PlaybackStatus.Failed,
+                    ended = status == PlaybackStatus.Ended,
+                )
+                if (!running) break
+                delay(REPLAY_POLL_MS)
+            }
+            if (generation != replayGeneration) return@launch
+            if (tracker.failed) _replayNotice.value = InstantReplay.Reason.Failed
+            closeReplay()
+        }
+    }
+
     override fun onCleared() {
         // The presenter may leave the back stack (rotation, navigation): the
         // app-scoped session keeps its player and media session alive. Only
         // screen-local resources belong to this ViewModel.
+        closeReplay()
         releaseFloating()
         pickerJob?.cancel()
         sleepJob?.cancel()
@@ -441,5 +595,8 @@ class PlayerViewModel @Inject constructor(
         /** Main + three floating windows is the practical decoder budget. */
         const val MAX_FLOATING = 3
         const val PICKER_LIMIT = 40
+
+        /** How often the replay window checks whether it caught up. */
+        const val REPLAY_POLL_MS = 250L
     }
 }

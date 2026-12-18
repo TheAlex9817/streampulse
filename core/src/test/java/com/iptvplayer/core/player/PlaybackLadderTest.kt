@@ -57,4 +57,52 @@ class PlaybackLadderTest {
             ladder.map { it.url },
         )
     }
+
+    @Test
+    fun `known stable alternatives rank first while unknown and failing sources keep relative order`() {
+        val primary = "http://a/live.ts"
+        val unknown = "http://b/live"
+        val healthy = "http://c/live"
+        val failing = "http://d/live"
+        val stats = mapOf(
+            SourceStability.key(healthy) to SourceStats(plays = 3),
+            SourceStability.key(failing) to SourceStats(failures = 2),
+        )
+        val ladder = PlaybackLadder.build(
+            primaryUrl = primary,
+            primaryHints = listOf(MimeTypes.VIDEO_MP2T, MimeTypes.APPLICATION_M3U8),
+            alternatives = listOf(unknown, healthy, failing),
+        ) { url -> stats[SourceStability.key(url)] }
+        assertEquals(
+            listOf(healthy, primary, unknown, failing),
+            ladder.map { it.url }.distinct(),
+        )
+        // Every container hint still belongs to the primary URL group.
+        assertEquals(
+            listOf(
+                PlaybackAttempt(healthy, null),
+                PlaybackAttempt(primary, MimeTypes.VIDEO_MP2T),
+                PlaybackAttempt(primary, MimeTypes.APPLICATION_M3U8),
+                PlaybackAttempt(unknown, null),
+                PlaybackAttempt(failing, null),
+            ),
+            ladder,
+        )
+    }
+
+    @Test
+    fun `equal stability scores preserve the explicit source order`() {
+        val primary = "http://a/live"
+        val first = "http://b/live"
+        val second = "http://c/live"
+        val stats = listOf(primary, first, second).associate {
+            SourceStability.key(it) to SourceStats(plays = 1, width = 1280, height = 720)
+        }
+        val ladder = PlaybackLadder.build(
+            primaryUrl = primary,
+            primaryHints = listOf(null),
+            alternatives = listOf(first, second),
+        ) { url -> stats[SourceStability.key(url)] }
+        assertEquals(listOf(primary, first, second), ladder.map { it.url })
+    }
 }

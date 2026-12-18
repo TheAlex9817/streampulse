@@ -28,16 +28,22 @@ import com.iptvplayer.core.security.ParentalGate
 import com.iptvplayer.core.player.ExternalPlayer
 import com.iptvplayer.core.player.IptvPlayer
 import com.iptvplayer.core.player.IptvPlayerFactory
+import com.iptvplayer.core.player.PlaybackLadder
 import com.iptvplayer.core.player.PlaybackReload
 import com.iptvplayer.core.player.PlaybackStatus
 import com.iptvplayer.core.player.PlaybackTuning
 import com.iptvplayer.core.player.PlayerState
+import com.iptvplayer.core.player.SourceHistory
+import com.iptvplayer.core.player.SourceObservation
+import com.iptvplayer.core.player.SourceStats
 import com.iptvplayer.core.player.StreamInfo
 import com.iptvplayer.core.player.TrackChoice
 import com.iptvplayer.core.work.RecordingManager
 import com.iptvplayer.feature.player.RecentChannels
+import com.iptvplayer.feature.player.SourceHistoryEntry
 import com.iptvplayer.feature.player.permittedLiveChannel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -45,6 +51,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -174,6 +181,9 @@ class PlaybackSessionController @Inject constructor(
     private val _tracks = MutableStateFlow(TrackState())
     val tracks: StateFlow<TrackState> = _tracks.asStateFlow()
 
+    private val _sourceHistory = MutableStateFlow<List<SourceHistoryEntry>>(emptyList())
+    val sourceHistory: StateFlow<List<SourceHistoryEntry>> = _sourceHistory.asStateFlow()
+
     /** Leaf state: ticks every 500 ms while a stream plays. */
     private val _position = MutableStateFlow(0L)
     val position: StateFlow<Long> = _position.asStateFlow()
@@ -209,6 +219,16 @@ class PlaybackSessionController @Inject constructor(
     private var sessionObserverJob: Job? = null
     private var observedPlaylistId: Long? = null
     private val channelStateLock = Any()
+    private val sourceHistoryMutex = Mutex()
+    private val sourceHistoryStores = mutableMapOf<Pair<Long, Long>, SourceHistory>()
+    @Volatile private var activeSourceHistory: ActiveSourceHistory? = null
+    @Volatile private var currentSourceUrls: List<String> = emptyList()
+
+    private data class ActiveSourceHistory(
+        val profileId: Long,
+        val playlistId: Long,
+        val store: SourceHistory,
+    )
 
     @Volatile private var selectedCategoryId: Long? = null
     @Volatile private var cachedChannelKey: Pair<Long, StreamKind>? = null
@@ -325,6 +345,7 @@ class PlaybackSessionController @Inject constructor(
                 recordRecentTune(stream)
                 _player.value = existing
                 attachPlayer(existing)
+                loadSourceHistoryFor(stream)
                 val wasPlaying = existing.activePlayer.playWhenReady
                 maybeStartBackgroundService(stream)
                 enforceBackgroundPlayback(wasPlaying)
@@ -515,12 +536,27 @@ class PlaybackSessionController @Inject constructor(
 
     /** Stops playback for good. Only an explicit user action (or handoff) calls this. */
     fun stop() {
+        stopTracked()
+    }
+
+    /**
+     * Test-only handle on [stop]'s work. Teardown awaits the real completion of
+     * a stop queued behind an in-flight switch instead of guessing with idles.
+     */
+    @androidx.annotation.VisibleForTesting
+    internal fun stopTracked(): Job {
         requireMainThread()
-        scope.launch {
+        return scope.launch {
             switchLock.withLock {
                 stopInternal()
             }
         }
+    }
+
+    /** Test-only: ends the app-scoped session scope so teardown can drain it. */
+    @androidx.annotation.VisibleForTesting
+    internal fun cancelScopeForTest() {
+        scope.cancel()
     }
 
     suspend fun findByNumber(number: Int): Stream? {
@@ -618,11 +654,26 @@ class PlaybackSessionController @Inject constructor(
     }
 
     private suspend fun applySessionConstraints(playlistId: Long, constraints: SessionConstraints) {
+        var profileChanged = false
         synchronized(channelStateLock) {
             if (activeProfileId != constraints.profileId) {
                 activeProfileId = constraints.profileId
+                profileChanged = true
                 // Old-profile history must vanish at once, without another tune.
                 refreshRecentChannelsLocked()
+            }
+        }
+        if (profileChanged) {
+            val live = _stream.value
+            if (live != null && live.kind == StreamKind.LIVE && live.playlistId == playlistId) {
+                // Never show or record the previous profile while its
+                // replacement history loads on the IO dispatcher.
+                activeSourceHistory = null
+                _sourceHistory.value = emptyList()
+                reloadSourceHistory(live)
+            } else if (live == null || live.kind != StreamKind.LIVE) {
+                activeSourceHistory = null
+                _sourceHistory.value = emptyList()
             }
         }
         val current = _stream.value
@@ -704,6 +755,7 @@ class PlaybackSessionController @Inject constructor(
     }
 
     private fun attachPlayer(created: IptvPlayer) {
+        created.onSourceObservation = { observation -> onSourceObservation(observation) }
         playbackJob?.cancel()
         playbackJob = scope.launch {
             created.state.collect { state -> publishState(state) }
@@ -833,6 +885,9 @@ class PlaybackSessionController @Inject constructor(
         _transport.value = TransportState()
         _stats.value = MediaStats()
         _tracks.value = TrackState()
+        _sourceHistory.value = emptyList()
+        currentSourceUrls = emptyList()
+        activeSourceHistory = null
         _position.value = 0L
         _bufferedPosition.value = 0L
         _speed.value = 1f
@@ -903,9 +958,27 @@ class PlaybackSessionController @Inject constructor(
         } else {
             emptyList()
         }
+        val stability: ((String) -> SourceStats?)? = if (target.kind == StreamKind.LIVE) {
+            val profileId = currentProfileId()
+            val store = useSourceHistory(profileId, target.playlistId)
+            val urls = PlaybackLadder.sources(target.streamUrl, alternatives)
+            currentSourceUrls = urls
+            publishSourceHistory(target.id, store, urls)
+            val statsFor: (String) -> SourceStats? = { url -> store.stats(target.id, url) }
+            statsFor
+        } else {
+            currentSourceUrls = emptyList()
+            _sourceHistory.value = emptyList()
+            null
+        }
         val active = player()
         val wasPlaying = active.activePlayer.playWhenReady
-        active.play(target, startPositionMs = resume, alternatives = alternatives)
+        active.play(
+            target,
+            startPositionMs = resume,
+            alternatives = alternatives,
+            sourceStats = stability,
+        )
         maybeStartBackgroundService(target)
         enforceBackgroundPlayback(wasPlaying)
         sampleQuality(target)
@@ -992,6 +1065,63 @@ class PlaybackSessionController @Inject constructor(
         active.pause()
     }
 
+    private suspend fun currentProfileId(): Long =
+        runCatching { settings.settings.first().activeProfileId ?: 0L }
+            .getOrElse { activeProfileId }
+
+    private fun sourceHistoryFile(profileId: Long, playlistId: Long): File =
+        File(
+            File(context.filesDir, SOURCE_HISTORY_DIR),
+            "profile_${profileId}_playlist_${playlistId}.json",
+        )
+
+    private suspend fun useSourceHistory(profileId: Long, playlistId: Long): SourceHistory =
+        sourceHistoryMutex.withLock {
+            val scope = profileId to playlistId
+            val store = sourceHistoryStores[scope] ?: SourceHistory.open(
+                sourceHistoryFile(profileId, playlistId),
+            ).also { sourceHistoryStores[scope] = it }
+            activeSourceHistory = ActiveSourceHistory(profileId, playlistId, store)
+            store
+        }
+
+    private fun publishSourceHistory(streamId: Long, store: SourceHistory, urls: List<String>) {
+        _sourceHistory.value = urls.mapIndexed { index, url ->
+            SourceHistoryEntry(index, store.stats(streamId, url))
+        }
+    }
+
+    private suspend fun loadSourceHistoryFor(stream: Stream) {
+        if (stream.kind != StreamKind.LIVE) {
+            currentSourceUrls = emptyList()
+            _sourceHistory.value = emptyList()
+            return
+        }
+        val profileId = currentProfileId()
+        val alternatives = streamSources.forStream(stream.id).map { it.url }
+        val urls = PlaybackLadder.sources(stream.streamUrl, alternatives)
+        val store = useSourceHistory(profileId, stream.playlistId)
+        currentSourceUrls = urls
+        publishSourceHistory(stream.id, store, urls)
+    }
+
+    private suspend fun reloadSourceHistory(stream: Stream) {
+        val store = useSourceHistory(activeProfileId, stream.playlistId)
+        val urls = currentSourceUrls.ifEmpty { listOf(stream.streamUrl) }
+        publishSourceHistory(stream.id, store, urls)
+    }
+
+    private fun onSourceObservation(observation: SourceObservation) {
+        val target = _stream.value ?: return
+        if (target.kind != StreamKind.LIVE) return
+        if (observation.streamId != null && observation.streamId != target.id) return
+        val active = activeSourceHistory ?: return
+        if (active.profileId != activeProfileId || active.playlistId != target.playlistId) return
+        active.store.record(target.id, observation)
+        val urls = currentSourceUrls.ifEmpty { listOf(target.streamUrl) }
+        publishSourceHistory(target.id, active.store, urls)
+    }
+
     private fun sampleQuality(target: Stream) {
         // One sample after the stream has settled: what the channel really
         // delivers, for the quality badge in the list.
@@ -1050,6 +1180,8 @@ class PlaybackSessionController @Inject constructor(
         watchKey = WatchHistory.episodeKey(target.id)
         _now.value = null
         _next.value = null
+        currentSourceUrls = emptyList()
+        _sourceHistory.value = emptyList()
 
         seriesMetaJob?.cancel()
         seriesMetaJob = scope.launch {
@@ -1177,5 +1309,7 @@ class PlaybackSessionController @Inject constructor(
     private companion object {
         /** Long enough for the bitrate estimate to settle, short enough for a zap. */
         const val QUALITY_SAMPLE_DELAY_MS = 20_000L
+        /** Local, profile/playlist-scoped source stability history directory. */
+        const val SOURCE_HISTORY_DIR = "source_stability"
     }
 }

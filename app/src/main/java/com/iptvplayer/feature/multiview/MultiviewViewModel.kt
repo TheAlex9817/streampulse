@@ -13,7 +13,10 @@ import com.iptvplayer.core.pip.PipController
 import com.iptvplayer.core.playback.PlaybackSessionController
 import com.iptvplayer.core.player.IptvPlayer
 import com.iptvplayer.core.player.IptvPlayerFactory
+import com.iptvplayer.core.security.ParentalGate
 import com.iptvplayer.core.ui.navigation.MultiviewRoute
+import com.iptvplayer.core.ui.navigation.decodeMultiviewStreamIds
+import com.iptvplayer.feature.player.permittedLiveChannel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -51,6 +55,7 @@ class MultiviewViewModel @Inject constructor(
     private val pipController: PipController,
     private val playbackSession: PlaybackSessionController,
     private val settings: SettingsRepository,
+    private val parentalGate: ParentalGate,
     @param:dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
 ) : ViewModel() {
 
@@ -97,6 +102,21 @@ class MultiviewViewModel @Inject constructor(
     private val _active = MutableStateFlow(0)
     val active: StateFlow<Int> = _active.asStateFlow()
 
+    /**
+     * Pane that keeps the audio while focus moves elsewhere (stadium mode).
+     * Null is the default: audio follows the focused tile.
+     */
+    private val _audioPin = MutableStateFlow<Int?>(null)
+    val audioPin: StateFlow<Int?> = _audioPin.asStateFlow()
+
+    /** Manual delay behind live per pane, in milliseconds; absent means synced. */
+    private val _timingOffsets = MutableStateFlow<Map<Int, Int>>(emptyMap())
+    val timingOffsets: StateFlow<Map<Int, Int>> = _timingOffsets.asStateFlow()
+
+    /** Channels the last guide selection had to drop as stale or not permitted. */
+    private val _selectionDropped = MutableStateFlow(0)
+    val selectionDropped: StateFlow<Int> = _selectionDropped.asStateFlow()
+
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
@@ -111,26 +131,56 @@ class MultiviewViewModel @Inject constructor(
         launchSearch()
         viewModelScope.launch {
             // The provider's stream allowance is a hard refusal at play time,
-            // so it caps the mosaic together with the heap.
+            // so it caps the mosaic together with the heap. It is resolved
+            // before the mosaic is built, or a guide selection could open
+            // more connections than the subscription allows.
             providerPanes = com.iptvplayer.core.common.MultiviewCapacity.providerLimit(
                 playlists.playlists().map { it.accountMaxConnections },
             )
             _providerPaneCount.value = providerPanes
             _maxPanes.value = capacity()
-            val current = _layout.value
-            if (current.tileCount > capacity()) setLayout(current)
+            restore()
         }
-        viewModelScope.launch { restore() }
     }
 
+    /**
+     * Rebuilds the mosaic. Parental permission is re-read here, not reused from
+     * whatever the guide saw when the events were picked: a relock between
+     * picking and opening must win.
+     */
     private suspend fun restore() {
+        _selectionDropped.value = 0
+        val hasPin = parentalGate.hasPin()
+        val unlocked = parentalGate.categoriesUnlocked.value
+        val lockedByPlaylist = HashMap<Long, Set<Long>>()
+
+        /** Same policy as live TV; a failed check rejects the channel. */
+        suspend fun permits(stream: Stream): Boolean = runCatching {
+            val lockedCategoryIds = if (!hasPin || unlocked) {
+                emptySet()
+            } else {
+                lockedByPlaylist.getOrPut(stream.playlistId) {
+                    catalog.allCategories(StreamKind.LIVE, stream.playlistId)
+                        .first()
+                        .filter { it.locked }
+                        .map { it.id }
+                        .toSet()
+                }
+            }
+            permittedLiveChannel(stream, lockedCategoryIds, hasPin, unlocked)
+        }.getOrElse { false }
+
+        val routeIds = decodeMultiviewStreamIds(route?.streamIds)
+        if (routeIds.isNotEmpty()) {
+            restoreSelection(routeIds, ::permits)
+            return
+        }
+
         val snapshot = settings.settings.first()
         val savedLayout = MultiviewLayout.fromId(snapshot.multiviewLayout)
         // A mosaic saved on a bigger box is trimmed here, not when the box dies.
         val safeLayout = clampToBudget(savedLayout)
-        _budgetLimited.value = safeLayout != savedLayout && savedLayout.tileCount > paneBudget
-        _providerLimited.value = safeLayout != savedLayout &&
-            savedLayout.tileCount <= paneBudget && providerPanes != null
+        reportLimited(savedLayout.tileCount)
         val playlistId = route?.playlistId
             ?: playlists.playlists().firstOrNull()?.id
             ?: return
@@ -139,7 +189,7 @@ class MultiviewViewModel @Inject constructor(
             kind = StreamKind.LIVE,
             categoryId = route?.categoryId,
             limit = maxOf(safeLayout.tileCount, MULTIVIEW_SEED),
-        )
+        ).filter { permits(it) }
 
         val hasSaved = snapshot.multiviewChannels.isNotBlank()
         val savedIds = snapshot.multiviewChannels
@@ -148,17 +198,22 @@ class MultiviewViewModel @Inject constructor(
 
         val picked = arrayOfNulls<Stream>(safeLayout.tileCount)
         val missing = BooleanArray(safeLayout.tileCount)
+        // Saved but no longer permitted: the tile stays empty instead of being
+        // refilled with an unrelated channel.
+        val blocked = BooleanArray(safeLayout.tileCount)
         val used = HashSet<Long>()
         for (index in 0 until safeLayout.tileCount) {
             val id = savedIds.getOrNull(index) ?: EMPTY_ID
             if (id <= 0L) continue
             val stream = seed.firstOrNull { it.id == id }
                 ?: catalog.channel(id)?.takeIf { it.kind == StreamKind.LIVE }
-            if (stream != null) {
-                picked[index] = stream
-                used += stream.id
-            } else {
-                missing[index] = true
+            when {
+                stream == null -> missing[index] = true
+                permits(stream) -> {
+                    picked[index] = stream
+                    used += stream.id
+                }
+                else -> blocked[index] = true
             }
         }
 
@@ -167,7 +222,7 @@ class MultiviewViewModel @Inject constructor(
         var fillIndex = 0
         for (index in 0 until safeLayout.tileCount) {
             if (picked[index] != null) continue
-            if (hasSaved && !missing[index]) continue
+            if (hasSaved && (!missing[index] || blocked[index])) continue
             while (fillIndex < seed.size && seed[fillIndex].id in used) fillIndex++
             if (fillIndex >= seed.size) continue
             picked[index] = seed[fillIndex]
@@ -185,6 +240,72 @@ class MultiviewViewModel @Inject constructor(
         observeActive()
     }
 
+    /**
+     * Opens the mosaic with the events picked in the guide, in selection order.
+     *
+     * The selection is a snapshot: each channel is rechecked against the
+     * current parental policy and dropped when it no longer exists, is hidden
+     * or is locked. Nothing unrelated is seeded when every one is rejected.
+     * Capacity is sized from the playlists the selection really uses, and one
+     * playlist never carries more panes than its own connection allowance.
+     */
+    private suspend fun restoreSelection(ids: List<Long>, permits: suspend (Stream) -> Boolean) {
+        val limits = playlists.playlists().associate { it.id to it.accountMaxConnections }
+        val candidates = ids.mapNotNull { catalog.channel(it) }
+            .filter { it.kind == StreamKind.LIVE }
+            .distinctBy { it.id }
+        val permitted = candidates.filter { permits(it) }
+        _selectionDropped.value = ids.size - permitted.size
+
+        val provider = com.iptvplayer.core.common.MultiviewCapacity.providerLimit(
+            permitted.map { it.playlistId }.distinct().map { limits[it] },
+        )
+        val allowed = com.iptvplayer.core.common.MultiviewCapacity.panes(paneBudget, provider)
+        val admitted = admitByPlaylist(permitted, limits).take(allowed)
+        reportLimited(ids.size, allowed, provider)
+
+        val layout = MultiviewLayout.entries.firstOrNull { it.tileCount >= admitted.size }
+            ?: MultiviewLayout.entries.maxBy { it.tileCount }
+        _layout.value = layout
+        _slots.value = List(layout.tileCount) { index ->
+            admitted.getOrNull(index)?.let { createSlot(it, muted = index != 0) }
+        }
+        _active.value = 0
+        observeActive()
+        persist()
+    }
+
+    /**
+     * Keeps the selection in order while no playlist goes over its own
+     * declared connection allowance: the summed limit sizes the mosaic, but
+     * one line must not carry more panes than it sold.
+     */
+    private fun admitByPlaylist(streams: List<Stream>, limits: Map<Long, Int?>): List<Stream> {
+        val used = HashMap<Long, Int>()
+        return streams.filter { stream ->
+            val max = limits[stream.playlistId]
+            if (max == null || max <= 0) return@filter true
+            val count = used[stream.playlistId] ?: 0
+            if (count >= max) return@filter false
+            used[stream.playlistId] = count + 1
+            true
+        }
+    }
+
+    /**
+     * Publishes why the mosaic is smaller than asked. The provider limit is a
+     * hard refusal at play time, so it is reported even when the heap cut first.
+     */
+    private fun reportLimited(
+        requestedTiles: Int,
+        allowed: Int = capacity(),
+        provider: Int? = providerPanes,
+    ) {
+        val cut = requestedTiles > allowed
+        _budgetLimited.value = cut && requestedTiles > paneBudget
+        _providerLimited.value = cut && provider != null && requestedTiles > provider
+    }
+
     /** The largest preset that fits, used when the picked one does not. */
     private fun clampToBudget(layout: MultiviewLayout): MultiviewLayout =
         if (layout.tileCount <= capacity()) {
@@ -198,15 +319,14 @@ class MultiviewViewModel @Inject constructor(
 
     fun setLayout(requested: MultiviewLayout) {
         val newLayout = clampToBudget(requested)
-        val cut = newLayout != requested
-        _budgetLimited.value = cut && requested.tileCount > paneBudget
-        _providerLimited.value = cut && requested.tileCount <= paneBudget &&
-            providerPanes != null && requested.tileCount > capacity()
+        reportLimited(requested.tileCount)
         if (newLayout == _layout.value) return
         val current = _slots.value
         current.drop(newLayout.tileCount).forEach { it?.player?.release() }
         _layout.value = newLayout
         _slots.value = List(newLayout.tileCount) { index -> current.getOrNull(index) }
+        if (_audioPin.value?.let { it >= newLayout.tileCount } == true) _audioPin.value = null
+        _timingOffsets.update { offsets -> offsets.filterKeys { it < newLayout.tileCount } }
         val preferred = _active.value.coerceIn(0, newLayout.tileCount - 1)
         val target = resolveActiveIndex(_slots.value.map { it != null }, preferred)
         if (target >= 0) {
@@ -223,11 +343,56 @@ class MultiviewViewModel @Inject constructor(
     fun setActive(index: Int) {
         val current = _slots.value
         if (index !in current.indices || current[index] == null) return
-        current.forEachIndexed { i, slot ->
-            slot?.player?.setVolume(if (i == index) 1f else 0f)
-        }
         _active.value = index
+        applyAudio()
         observeActive()
+    }
+
+    /**
+     * The pin owns the audio when it is set; otherwise the focused tile does.
+     * Reapplied after every structural change so a replaced player never opens
+     * at the old volume.
+     */
+    private fun applyAudio() {
+        val audible = _audioPin.value ?: _active.value
+        _slots.value.forEachIndexed { index, slot ->
+            slot?.player?.setVolume(if (index == audible) 1f else 0f)
+        }
+    }
+
+    /** Stadium mode: keep one pane's audio while focus (and video) moves. */
+    fun toggleAudioPin(index: Int) {
+        if (_slots.value.getOrNull(index) == null) return
+        _audioPin.value = if (_audioPin.value == index) null else index
+        applyAudio()
+    }
+
+    /**
+     * Moves one pane [deltaMs] further behind live (negative catches up) by
+     * seeking inside the player's real buffer. A live stream without a
+     * seekable window reports [TimingAdjustment.Unsupported] instead of
+     * pretending to have synced, and the recorded delay is the one the seek
+     * really applied, never the requested one.
+     */
+    fun adjustTiming(index: Int, deltaMs: Int): TimingAdjustment {
+        val slot = _slots.value.getOrNull(index) ?: return TimingAdjustment.Unsupported
+        if (!canAdjustTiming(slot.player.state.value)) return TimingAdjustment.Unsupported
+        val previous = _timingOffsets.value[index] ?: 0
+        // Never seek past the ceiling, nor forward past live.
+        val room = if (deltaMs >= 0) SPORTS_TIMING_MAX_MS - previous else previous
+        val wanted = deltaMs.coerceIn(-room, room)
+        if (wanted == 0) return TimingAdjustment.AtLimit
+        val seek = timingSeek(slot.player.activePlayer.currentPosition, wanted)
+        if (seek.appliedDeltaMs == 0) return TimingAdjustment.AtLimit
+        val next = nextTimingOffsetMs(previous, seek.appliedDeltaMs)
+        if (next == 0 && seek.appliedDeltaMs < 0) {
+            _timingOffsets.update { it - index }
+            slot.player.seekToLiveEdge()
+        } else {
+            slot.player.activePlayer.seekTo(seek.targetMs)
+            _timingOffsets.update { it + (index to next) }
+        }
+        return TimingAdjustment.Applied
     }
 
     /** Puts [stream] in [index]; a null index fills the first empty tile. */
@@ -242,10 +407,16 @@ class MultiviewViewModel @Inject constructor(
         viewModelScope.launch {
             val current = _slots.value.toMutableList()
             current[target]?.player?.release()
-            current[target] = createSlot(stream, muted = target != _active.value)
+            current[target] = createSlot(
+                stream,
+                muted = target != (_audioPin.value ?: _active.value),
+            )
             _slots.value = current
+            _timingOffsets.update { it - target }
             if (target == _active.value || current.getOrNull(_active.value) == null) {
                 setActive(target)
+            } else {
+                applyAudio()
             }
             persist()
         }
@@ -257,8 +428,15 @@ class MultiviewViewModel @Inject constructor(
         current[index]?.player?.release()
         current[index] = null
         _slots.value = current
+        if (_audioPin.value == index) _audioPin.value = null
+        _timingOffsets.update { it - index }
         val next = current.indexOfFirst { it != null }
-        if (next >= 0) setActive(next) else pipController.clearPlayback()
+        if (next >= 0) {
+            setActive(next)
+        } else {
+            _audioPin.value = null
+            pipController.clearPlayback()
+        }
         persist()
     }
 
@@ -271,6 +449,15 @@ class MultiviewViewModel @Inject constructor(
         mutable[first] = mutable[second]
         mutable[second] = tmp
         _slots.value = mutable
+        // The delay lives in the player, so its label moves with the player.
+        _timingOffsets.update { offsets ->
+            val firstOffset = offsets[first]
+            val secondOffset = offsets[second]
+            offsets.toMutableMap().apply {
+                if (secondOffset == null) remove(first) else put(first, secondOffset)
+                if (firstOffset == null) remove(second) else put(second, firstOffset)
+            }
+        }
         setActive(_active.value)
         persist()
     }
@@ -288,9 +475,14 @@ class MultiviewViewModel @Inject constructor(
         }
         _slots.value = List(_slots.value.size) { null }
         _active.value = 0
+        _audioPin.value = null
+        _timingOffsets.value = emptyMap()
         stateJob?.cancel()
         stateJob = null
         handedOff = true
+        // The adopted player may have been the muted one of a pinned mosaic:
+        // fullscreen is the only stream now, so it owns the audio.
+        slot.player.setVolume(1f)
         playbackSession.adopt(slot.stream, slot.player)
         return slot.stream
     }
@@ -305,6 +497,12 @@ class MultiviewViewModel @Inject constructor(
     }
 
     fun setPipMode(inPip: Boolean) {
+        // PiP is a single window: a pinned pane would be paused and silent, so
+        // the pin does not survive it.
+        if (inPip && _audioPin.value != null) {
+            _audioPin.value = null
+            applyAudio()
+        }
         _slots.value.forEachIndexed { i, slot ->
             if (i == _active.value || slot == null) return@forEachIndexed
             if (inPip) slot.player.activePlayer.pause() else slot.player.activePlayer.play()
@@ -370,6 +568,8 @@ class MultiviewViewModel @Inject constructor(
         pipController.clearPlayback()
         _slots.value.forEach { it?.player?.release() }
         _slots.value = emptyList()
+        _audioPin.value = null
+        _timingOffsets.value = emptyMap()
     }
 
     private companion object {

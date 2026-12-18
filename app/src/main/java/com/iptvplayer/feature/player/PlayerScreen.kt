@@ -62,6 +62,8 @@ import androidx.compose.material.icons.outlined.PictureInPicture
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -82,6 +84,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -131,6 +134,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.PlayerView
+import com.iptvplayer.R as AppR
 import com.iptvplayer.core.R
 import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.common.findActivity
@@ -138,12 +142,14 @@ import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.data.prefs.RemoteAction
 import com.iptvplayer.core.cast.DlnaController
 import com.iptvplayer.core.cast.DlnaDevice
 import com.iptvplayer.core.cast.DlnaDiscovery
 import com.iptvplayer.core.pip.LocalIsInPip
 import com.iptvplayer.core.player.ExternalPlayer
 import com.iptvplayer.core.player.ChannelNumberInput
+import com.iptvplayer.core.player.timeshift.InstantReplay
 import kotlin.math.roundToInt
 import com.iptvplayer.core.player.StreamInfo
 import com.iptvplayer.core.ui.LocalWindowWidth
@@ -159,6 +165,9 @@ import com.iptvplayer.core.ui.theme.AppSpacing
 import com.iptvplayer.core.ui.theme.LocalExtraColors
 import com.iptvplayer.core.ui.theme.LocalIsTv
 import com.iptvplayer.feature.live.ChannelLogo
+import com.iptvplayer.feature.guide.SpoilerMode
+import com.iptvplayer.feature.guide.SpoilerModeNotice
+import com.iptvplayer.feature.guide.spoilerTitle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
@@ -215,6 +224,7 @@ fun PlayerScreen(
     val transport by viewModel.transport.collectAsStateWithLifecycle()
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
+    val sourceHistory by viewModel.sourceHistory.collectAsStateWithLifecycle()
     val aspectRatio by viewModel.aspectRatio.collectAsStateWithLifecycle()
     val now by viewModel.now.collectAsStateWithLifecycle()
     val next by viewModel.next.collectAsStateWithLifecycle()
@@ -246,6 +256,23 @@ fun PlayerScreen(
     val floating by viewModel.floating.collectAsStateWithLifecycle()
     val pickerQuery by viewModel.pickerQuery.collectAsStateWithLifecycle()
     val pickerResults by viewModel.pickerResults.collectAsStateWithLifecycle()
+    val replay by viewModel.replay.collectAsStateWithLifecycle()
+    val replayNotice by viewModel.replayNotice.collectAsStateWithLifecycle()
+    // The window slides as the proxy publishes and evicts: this is the current
+    // one, read from the active timeshift session only.
+    val replayWindow = player?.replayWindow()
+    val replayNoticeText = replayNotice?.let { reason ->
+        stringResource(
+            when (reason) {
+                InstantReplay.Reason.Casting -> AppR.string.instant_replay_unavailable_casting
+                InstantReplay.Reason.NoLocalBuffer -> AppR.string.instant_replay_unavailable_buffer
+                InstantReplay.Reason.NotStarted -> AppR.string.instant_replay_unavailable_starting
+                InstantReplay.Reason.UnknownPosition -> AppR.string.instant_replay_unavailable_position
+                InstantReplay.Reason.InsufficientBuffer -> AppR.string.instant_replay_unavailable_short
+                InstantReplay.Reason.Failed -> AppR.string.instant_replay_unavailable_failed
+            },
+        )
+    }
 
     LaunchedEffect(inPip) { viewModel.setFloatingPaused(inPip) }
 
@@ -273,6 +300,13 @@ fun PlayerScreen(
         if (zapOsd) {
             delay(ZAP_OSD_MS)
             zapOsd = false
+        }
+    }
+    // An unavailable replay is said once and then clears itself, like the OSD.
+    LaunchedEffect(replayNotice) {
+        if (replayNotice != null) {
+            delay(REPLAY_NOTICE_MS)
+            viewModel.dismissReplayNotice()
         }
     }
     LaunchedEffect(controlsVisible) {
@@ -398,6 +432,8 @@ fun PlayerScreen(
     // one-way door a remote makes very easy to fall into.
     BackHandler {
         when {
+            // The replay window is the newest layer: Back dismisses it first.
+            replay != null -> viewModel.closeReplay()
             infoOpen -> infoOpen = false
             channelListOpen -> channelListOpen = false
             controlsVisible -> controlsVisible = false
@@ -405,7 +441,105 @@ fun PlayerScreen(
         }
     }
 
+    // Custom remote. The mappings come from the shared settings through this
+    // screen's own view model; nothing here changes when every button is left
+    // on its default.
+    val remoteMappings by viewModel.remoteButtons.collectAsStateWithLifecycle()
+    val remoteKeyHandler = remember { RemoteKeyHandler() }
+    LaunchedEffect(remoteMappings) { remoteKeyHandler.mappings = remoteMappings }
+    // Remapping is a live-TV feature: VOD and episodes keep their keys.
+    val liveKeys = stream?.kind == StreamKind.LIVE
+
+    val runRemoteAction: (RemoteAction) -> Boolean = action@{ action ->
+        when (action) {
+            RemoteAction.Default -> false
+            RemoteAction.NextChannel -> { if (!controlsVisible) zapOsd = true; viewModel.next(); true }
+            RemoteAction.PreviousChannel -> { if (!controlsVisible) zapOsd = true; viewModel.previous(); true }
+            RemoteAction.SeekForward -> { viewModel.seekBy(SEEK_STEP_MS); true }
+            RemoteAction.SeekBackward -> { viewModel.seekBy(-SEEK_STEP_MS); true }
+            RemoteAction.PlayPause -> { viewModel.togglePlayPause(); true }
+            RemoteAction.ToggleControls -> { controlsVisible = !controlsVisible; true }
+            RemoteAction.OpenChannelList -> { channelListOpen = !channelListOpen; true }
+            RemoteAction.ToggleInfo -> { infoOpen = !infoOpen; true }
+        }
+    }
+
+    // One press of a key, without the held-repeat behaviour: the custom remote
+    // replays it when a mapped button leaves a gesture on its default.
+    val runDefaultPress: (Key) -> Boolean = press@{ key ->
+        when (key) {
+            Key.MediaPlayPause -> { viewModel.togglePlayPause(); true }
+            Key.MediaPlay -> { viewModel.play(); true }
+            Key.MediaPause -> { viewModel.pause(); true }
+            Key.MediaNext, Key.ChannelUp -> { if (!controlsVisible) zapOsd = true; viewModel.next(); true }
+            Key.MediaPrevious, Key.ChannelDown -> { if (!controlsVisible) zapOsd = true; viewModel.previous(); true }
+            // With the controls on screen the arrows belong to the focus
+            // system, so the D-pad walks the buttons.
+            Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> {
+                if (controlsVisible) {
+                    false
+                } else {
+                    val backwards = key == Key.DirectionUp || key == Key.DirectionLeft
+                    when (arrowAction) {
+                        com.iptvplayer.core.data.prefs.ArrowAction.Zap -> {
+                            zapOsd = true
+                            if (backwards) viewModel.previous() else viewModel.next()
+                        }
+                        com.iptvplayer.core.data.prefs.ArrowAction.Seek -> {
+                            viewModel.seekBy(if (backwards) -SEEK_STEP_MS else SEEK_STEP_MS)
+                        }
+                    }
+                    true
+                }
+            }
+            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                if (controlsVisible) {
+                    false
+                } else {
+                    controlsVisible = true
+                    true
+                }
+            }
+            else -> false
+        }
+    }
+
+    // The scheduler owns one timer per button and gesture type, so presses do
+    // not inherit or cancel each other's timers. It runs on the composition's
+    // scope, so leaving the player cancels everything.
+    val remoteScope = rememberCoroutineScope()
+    val remoteScheduler = remember { RemoteKeyScheduler(remoteKeyHandler, remoteScope) }
+    SideEffect {
+        remoteScheduler.onAction = { action ->
+            runRemoteAction(action)
+            Unit
+        }
+        remoteScheduler.onDefault = { button ->
+            runDefaultPress(button.defaultKey())
+            Unit
+        }
+    }
+    // A menu (or a failed playback) takes the keys over: drop anything still
+    // pending so no action lands late, behind the new screen.
+    LaunchedEffect(channelListOpen, infoOpen, failed) {
+        if (channelListOpen || infoOpen || failed) remoteScheduler.reset()
+    }
+    DisposableEffect(Unit) { onDispose { remoteScheduler.reset() } }
+
     val handleKey: (KeyEvent) -> Boolean = handler@{ event ->
+        // The tail of a press already started: resolve it even if a menu opened
+        // meanwhile, so the handler never keeps a stuck press. Repeats of an
+        // unmapped key are not ours.
+        if (event.type == KeyEventType.KeyUp) {
+            val button = remoteButtonOf(event.key) ?: return@handler false
+            // A menu owns the keys now: drop the pending press instead of
+            // letting it resolve behind the new screen.
+            if (channelListOpen || infoOpen) {
+                remoteScheduler.reset()
+                return@handler false
+            }
+            return@handler remoteScheduler.onKeyUp(button)
+        }
         if (event.type != KeyEventType.KeyDown) return@handler false
         // A failed playback puts a dialog on top: the D-pad belongs to its
         // buttons, not to the OSD behind it. Back still falls through.
@@ -418,6 +552,14 @@ fun PlayerScreen(
                 return@handler true
             }
         }
+        // A live key with a custom mapping: the mapping owns the press. A menu
+        // keeps the D-pad, and Back, digits and the system keys never get here.
+        if (liveKeys) {
+            val button = remoteButtonOf(event.key)
+            if (button != null && remoteMappingApplies(button, controlsVisible, channelListOpen || infoOpen)) {
+                if (remoteScheduler.onKeyDown(button)) return@handler true
+            }
+        }
         // The channel list owns the D-pad while it is open: arrows must move
         // between channels, not zap.
         if (channelListOpen || infoOpen) {
@@ -427,41 +569,7 @@ fun PlayerScreen(
                 else -> false
             }
         } else {
-            when (event.key) {
-                Key.MediaPlayPause -> { viewModel.togglePlayPause(); true }
-                Key.MediaPlay -> { viewModel.play(); true }
-                Key.MediaPause -> { viewModel.pause(); true }
-                Key.MediaNext, Key.ChannelUp -> { if (!controlsVisible) zapOsd = true; viewModel.next(); true }
-                Key.MediaPrevious, Key.ChannelDown -> { if (!controlsVisible) zapOsd = true; viewModel.previous(); true }
-                // With the controls on screen the arrows belong to the focus
-                // system, so the D-pad walks the buttons.
-                Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> {
-                    if (controlsVisible) {
-                        false
-                    } else {
-                        val backwards = event.key == Key.DirectionUp || event.key == Key.DirectionLeft
-                        when (arrowAction) {
-                            com.iptvplayer.core.data.prefs.ArrowAction.Zap -> {
-                                zapOsd = true
-                                if (backwards) viewModel.previous() else viewModel.next()
-                            }
-                            com.iptvplayer.core.data.prefs.ArrowAction.Seek -> {
-                                viewModel.seekBy(if (backwards) -SEEK_STEP_MS else SEEK_STEP_MS)
-                            }
-                        }
-                        true
-                    }
-                }
-                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                    if (controlsVisible) {
-                        false
-                    } else {
-                        controlsVisible = true
-                        true
-                    }
-                }
-                else -> false
-            }
+            runDefaultPress(event.key)
         }
     }
 
@@ -675,7 +783,33 @@ fun PlayerScreen(
                     (context as? com.iptvplayer.MainActivity)?.enterPip()
                 },
                 onAddFloating = { floatingPickerOpen = true },
+                replayWindow = replayWindow,
+                casting = stats.isCasting,
+                onReplay = viewModel::replay,
+                replayNotice = replayNoticeText,
             )
+        }
+
+        // The muted replay window. It sits above the overlay so it stays
+        // visible while the controls fade, and it is hidden in PiP where only
+        // the main player is shown.
+        replay?.let { slot ->
+            if (!inPip) {
+                InstantReplayWindow(
+                    seconds = slot.seconds,
+                    player = slot.player.activePlayer,
+                    positionFlow = slot.position,
+                    startMs = slot.startMs,
+                    endMs = slot.endMs,
+                    onClose = viewModel::closeReplay,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(top = 80.dp, end = 16.dp)
+                        .fillMaxWidth(if (isTv) 0.38f else 0.55f)
+                        .widthIn(max = 420.dp),
+                )
+            }
         }
 
         if (channelDigits.isNotEmpty()) {
@@ -722,6 +856,7 @@ fun PlayerScreen(
                 isLive = transport.isLive,
                 decoderName = stats.decoderName,
                 droppedFrames = stats.droppedFrames,
+                sourceHistory = sourceHistory,
                 onDismiss = { infoOpen = false },
             )
         }
@@ -895,6 +1030,10 @@ internal fun PlayerOverlay(
     onInfo: () -> Unit,
     onEnterPip: () -> Unit,
     onAddFloating: () -> Unit,
+    replayWindow: InstantReplay.Window?,
+    casting: Boolean,
+    onReplay: (Int) -> Unit,
+    replayNotice: String?,
 ) {
     // The overlay asks for focus itself: a request from the parent can land
     // before the button is attached, and it would be dropped silently. The focus
@@ -1163,6 +1302,10 @@ internal fun PlayerOverlay(
                 onSeek = onSeek,
                 positionFlow = positionFlow,
                 bufferedPositionFlow = bufferedPositionFlow,
+                replayWindow = replayWindow,
+                casting = casting,
+                onReplay = onReplay,
+                replayNotice = replayNotice,
                 modifier = measure,
             )
             Spacer(Modifier.height(AppSpacing.Md))
@@ -1355,13 +1498,41 @@ private fun ProgrammePanel(
                     Spacer(Modifier.width(AppSpacing.Sm))
                 }
                 Text(
-                    text = now?.title ?: stringResource(R.string.player_no_guide),
+                    text = now?.let { spoilerTitle(it.title) }
+                        ?: stringResource(R.string.player_no_guide),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                IconButton(
+                    onClick = { SpoilerMode.toggle() },
+                    modifier = Modifier.tvFocusable(
+                        CircleShape,
+                        borderColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = if (SpoilerMode.enabled) {
+                            Icons.Outlined.VisibilityOff
+                        } else {
+                            Icons.Outlined.Visibility
+                        },
+                        contentDescription = stringResource(
+                            if (SpoilerMode.enabled) {
+                                AppR.string.spoiler_mode_disable
+                            } else {
+                                AppR.string.spoiler_mode_enable
+                            },
+                        ),
+                        tint = if (SpoilerMode.enabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
             }
             if (now != null || streamQuality != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1386,11 +1557,12 @@ private fun ProgrammePanel(
             // Its own line: sharing the row with the times left "Next …" on a
             // 960 dp television, which says nothing at all.
             next?.let { upcoming ->
+                val nextTitle = spoilerTitle(upcoming.title)
                 MonoLabel(
                     text = stringResource(
                         R.string.player_next_programme,
                         TimeFormat.time(upcoming.startUtc),
-                        upcoming.title,
+                        nextTitle,
                     ),
                 )
             }
@@ -1411,6 +1583,7 @@ private fun ProgrammePanel(
                         },
                 )
             }
+            SpoilerModeNotice()
         }
     }
 }
@@ -1784,6 +1957,7 @@ internal fun InfoPanel(
     isLive: Boolean,
     decoderName: String?,
     droppedFrames: Int,
+    sourceHistory: List<SourceHistoryEntry> = emptyList(),
     onDismiss: () -> Unit,
 ) {
     val scroll = rememberScrollState()
@@ -1910,6 +2084,9 @@ internal fun InfoPanel(
                         label = stringResource(R.string.player_info_live),
                         value = stringResource(R.string.player_info_yes),
                     )
+                }
+                if (isLive && sourceHistory.isNotEmpty()) {
+                    SourceHistorySection(entries = sourceHistory)
                 }
             }
         },
@@ -2322,8 +2499,9 @@ internal fun ZapOsd(
                 }
                 Spacer(Modifier.height(2.dp))
                 if (now != null) {
+                    val nowTitle = spoilerTitle(now.title)
                     Text(
-                        text = "${now.title}  ·  ${TimeFormat.range(now.startUtc, now.endUtc)}",
+                        text = "$nowTitle  ·  ${TimeFormat.range(now.startUtc, now.endUtc)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.7f),
                         maxLines = 1,
@@ -2356,11 +2534,12 @@ internal fun ZapOsd(
                 }
                 next?.let { upcoming ->
                     Spacer(Modifier.height(2.dp))
+                    val nextTitle = spoilerTitle(upcoming.title)
                     Text(
                         text = stringResource(
                             R.string.player_next_programme,
                             TimeFormat.time(upcoming.startUtc),
-                            upcoming.title,
+                            nextTitle,
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.62f),
@@ -2422,6 +2601,10 @@ private fun LiveTimeline(
     onSeek: (Long) -> Unit,
     positionFlow: StateFlow<Long>,
     bufferedPositionFlow: StateFlow<Long>,
+    replayWindow: InstantReplay.Window?,
+    casting: Boolean,
+    onReplay: (Int) -> Unit,
+    replayNotice: String?,
     modifier: Modifier = Modifier,
 ) {
     val position by positionFlow.collectAsStateWithLifecycle()
@@ -2448,6 +2631,10 @@ private fun LiveTimeline(
             behind = isLive && bufferedPosition > 0L && bufferedPosition - position > LIVE_EDGE_MS,
             onGoLive = onGoLive,
             onSeek = onSeek,
+            replayWindow = replayWindow,
+            casting = casting,
+            onReplay = onReplay,
+            replayNotice = replayNotice,
             modifier = modifier,
         )
     }
@@ -2468,6 +2655,10 @@ private fun TimeshiftBar(
     isLive: Boolean = true,
     behind: Boolean = false,
     onGoLive: () -> Unit = {},
+    replayWindow: InstantReplay.Window? = null,
+    casting: Boolean = false,
+    onReplay: (Int) -> Unit = {},
+    replayNotice: String? = null,
 ) {
     if (bufferedPosition <= 0L && !isLive) return
     val max = bufferedPosition.coerceAtLeast(1L).toFloat()
@@ -2487,54 +2678,97 @@ private fun TimeshiftBar(
         shape = shape,
         modifier = modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (bufferedPosition > 0L) {
-                Slider(
-                    state = sliderState,
-                    onValueChange = { fraction -> draggedValue = fraction * max },
-                    onValueChangeFinished = {
-                        draggedValue?.let { onSeek(it.toLong()) }
-                        draggedValue = null
-                    },
-                    // The design's scrub bar: emerald for what has played, a tonal track
-                    // for what is buffered.
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
-                    ),
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (bufferedPosition > 0L) {
+                    Slider(
+                        state = sliderState,
+                        onValueChange = { fraction -> draggedValue = fraction * max },
+                        onValueChangeFinished = {
+                            draggedValue?.let { onSeek(it.toLong()) }
+                            draggedValue = null
+                        },
+                        // The design's scrub bar: emerald for what has played, a tonal
+                        // track for what is buffered.
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (behindMs != null) {
+                    // The "-02:14" of the design: how far the picture is from the
+                    // newest second this device has already received.
+                    Spacer(Modifier.width(AppSpacing.Md))
+                    MonoLabel(
+                        text = "-" + TimeFormat.clock(behindMs),
+                        color = if (behindMs < 10_000) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.secondary
+                        },
+                    )
+                }
+                if (isLive) {
+                    Spacer(Modifier.width(AppSpacing.Md))
+                    ReplayPill(
+                        label = stringResource(AppR.string.instant_replay_15),
+                        enabled = InstantReplay.canReplay(
+                            replayWindow,
+                            position,
+                            InstantReplay.SHORT_SECONDS,
+                            casting,
+                        ),
+                        onClick = { onReplay(InstantReplay.SHORT_SECONDS) },
+                    )
+                    Spacer(Modifier.width(AppSpacing.Xs))
+                    ReplayPill(
+                        label = stringResource(AppR.string.instant_replay_30),
+                        enabled = InstantReplay.canReplay(
+                            replayWindow,
+                            position,
+                            InstantReplay.LONG_SECONDS,
+                            casting,
+                        ),
+                        onClick = { onReplay(InstantReplay.LONG_SECONDS) },
+                    )
+                    Spacer(Modifier.width(AppSpacing.Md))
+                    PillButton(
+                        label = stringResource(R.string.player_go_live),
+                        tone = if (behind) PillTone.Primary else PillTone.Tonal,
+                        onClick = onGoLive,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                }
             }
-            if (behindMs != null) {
-                // The "-02:14" of the design: how far the picture is from the newest
-                // second this device has already received.
-                Spacer(Modifier.width(AppSpacing.Md))
+            // Why a replay did not start, said once under the controls.
+            if (replayNotice != null) {
                 MonoLabel(
-                    text = "-" + TimeFormat.clock(behindMs),
-                    color = if (behindMs < 10_000) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.secondary
-                    },
-                )
-            }
-            if (isLive) {
-                Spacer(Modifier.width(AppSpacing.Md))
-                PillButton(
-                    label = stringResource(R.string.player_go_live),
-                    tone = if (behind) PillTone.Primary else PillTone.Tonal,
-                    onClick = onGoLive,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    text = replayNotice,
+                    color = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Xs),
                 )
             }
         }
     }
+}
+
+/** One instant-replay length; disabled while the local ring cannot cover it. */
+@Composable
+private fun ReplayPill(label: String, enabled: Boolean, onClick: () -> Unit) {
+    PillButton(
+        label = label,
+        enabled = enabled,
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = 48.dp),
+    )
 }
 
 /** A row of the player picker: a channel or an episode, already formatted. */
@@ -2576,6 +2810,9 @@ private const val SEEK_MS_PER_DP = 200f
 
 /** How long the zap banner stays on screen. */
 private const val ZAP_OSD_MS = 2_500L
+
+/** How long an unavailable-replay notice stays under the controls. */
+private const val REPLAY_NOTICE_MS = 3_000L
 
 /** How long typed digits wait before resolving to a channel. */
 private const val CHANNEL_NUMBER_TIMEOUT_MS = 1_500L

@@ -69,7 +69,24 @@ data object AddPlaylistRoute
 data class MultiviewRoute(
     val playlistId: Long? = null,
     val categoryId: Long? = null,
+    /**
+     * Comma-separated live stream ids picked from the guide. Null/blank keeps
+     * the persisted mosaic instead of replacing it.
+     */
+    val streamIds: String? = null,
 )
+
+/** Canonical wire form of the guide's selected channels in the route. */
+fun encodeMultiviewStreamIds(ids: List<Long>): String =
+    ids.asSequence().filter { it > 0L }.distinct().joinToString(",")
+
+/** Reads the selected channel ids from a [MultiviewRoute], dropping bad tokens. */
+fun decodeMultiviewStreamIds(raw: String?): List<Long> =
+    raw.orEmpty()
+        .split(',')
+        .mapNotNull { it.trim().toLongOrNull() }
+        .filter { it > 0L }
+        .distinct()
 
 @Serializable
 data class PlayerRoute(

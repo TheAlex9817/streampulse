@@ -3,6 +3,7 @@
 package com.iptvplayer.core.player
 
 import com.iptvplayer.core.common.bestEffort
+import com.iptvplayer.core.common.LiveAudioOptions
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
@@ -12,6 +13,8 @@ import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Tracks
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.VideoSize
@@ -33,6 +36,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.AppSettings
+import com.iptvplayer.core.player.timeshift.InstantReplay
 import com.iptvplayer.core.player.timeshift.LiveWindow
 import com.iptvplayer.core.player.timeshift.TimeshiftSession
 import com.iptvplayer.core.data.remote.isUntrustedCertificate
@@ -95,10 +99,19 @@ class IptvPlayer(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
-                Player.STATE_BUFFERING -> _state.update { it.copy(status = PlaybackStatus.Buffering) }
+                Player.STATE_BUFFERING -> {
+                    _state.update { it.copy(status = PlaybackStatus.Buffering) }
+                    // Buffering before the first frame is startup, not an
+                    // interruption; once a source played, a new wait is one.
+                    if (attemptPlayed && !attemptBufferingAfterPlay) {
+                        attemptBufferingAfterPlay = true
+                        reportLiveSource(SourceEvent.INTERRUPTED)
+                    }
+                }
                 Player.STATE_READY -> {
                     // A successful frame means the stream recovered.
                     networkRetries = 0
+                    attemptBufferingAfterPlay = false
                     _state.update {
                         it.copy(
                             status = if (activePlayer.isPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused,
@@ -106,6 +119,7 @@ class IptvPlayer(
                             seekable = if (directLiveFallback) false else activePlayer.isCurrentMediaItemSeekable,
                         )
                     }
+                    if (activePlayer.isPlaying) reportPlayingOnce()
                 }
                 Player.STATE_ENDED -> {
                     _state.update { it.copy(status = PlaybackStatus.Ended) }
@@ -118,6 +132,7 @@ class IptvPlayer(
                         StallDetector.canRecover(now, lastStallRecoveryMs)
                     ) {
                         lastStallRecoveryMs = now
+                        reportLiveSource(SourceEvent.INTERRUPTED)
                         reconnectLive()
                     }
                 }
@@ -137,6 +152,7 @@ class IptvPlayer(
                     else -> current
                 }
             }
+            if (isPlaying) reportPlayingOnce()
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -191,6 +207,7 @@ class IptvPlayer(
                     textTracks = textChoices.distinctBy { it.language to it.label },
                 )
             }
+            reportMeasuredQuality()
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -210,6 +227,9 @@ class IptvPlayer(
             if (current?.kind == StreamKind.LIVE && ReconnectPolicy.isRetriable(error.errorCode)) {
                 val delay = ReconnectPolicy.delayMs(networkRetries + 1)
                 if (delay != null) {
+                    reportLiveSource(SourceEvent.INTERRUPTED)
+                    // The retry enters buffering; count this wait once.
+                    attemptBufferingAfterPlay = true
                     networkRetries++
                     _state.update { it.copy(status = PlaybackStatus.Buffering, error = null) }
                     mainHandler.postDelayed(reconnect, delay)
@@ -219,6 +239,7 @@ class IptvPlayer(
             // Retries exhausted, or an error no retry fixes (dead URL, wrong
             // container): walk the ladder, which ends in the user's
             // alternative sources.
+            reportLiveSource(SourceEvent.FAILED)
             if (current != null && attemptIndex < attempts.size - 1) {
                 attemptIndex++
                 networkRetries = 0
@@ -387,6 +408,15 @@ class IptvPlayer(
         }
     }
 
+    /**
+     * Live-only PCM conditioning (leveling, dialogue). Null when both options
+     * are off, so the default audio path stays exactly the stock one.
+     */
+    private val liveAudioProcessor: LiveAudioProcessor? = LiveAudioOptions(
+        volumeLeveling = settings.liveVolumeLeveling,
+        dialogueEnhancement = settings.liveDialogueEnhancement,
+    ).takeIf { it.isActive }?.let { LiveAudioProcessor(it) }
+
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context, renderersFactory())
         .setTrackSelector(trackSelector)
         .setMediaSourceFactory(
@@ -423,12 +453,25 @@ class IptvPlayer(
         }
 
     private var current: Playable? = null
+    /** The catalogue channel this playback belongs to, when known. */
+    private var currentStreamId: Long? = null
     /** Last track list, kept so a menu choice can name one concrete track. */
     private var lastTracks: Tracks? = null
     private var attempts: List<PlaybackAttempt> = emptyList()
     private var attemptIndex = 0
+    /** True once the current attempt actually reached Playing. */
+    private var attemptPlayed = false
+    /** One interruption is counted per wait, not per state callback. */
+    private var attemptBufferingAfterPlay = false
     /** Resume point for the next [prepare]; consumed once. */
     private var startPositionMs = 0L
+
+    /**
+     * Receives real playback observations for live sources. The session turns
+     * them into bounded, URL-free stability history; the player itself keeps
+     * no history and never probes another source.
+     */
+    var onSourceObservation: ((SourceObservation) -> Unit)? = null
 
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var networkRetries = 0
@@ -490,12 +533,14 @@ class IptvPlayer(
                     )
                 }
                 if (recoveryBudget.canRecover()) {
+                    reportLiveSource(SourceEvent.INTERRUPTED)
                     recoveryBudget.recordRecovery()
                     reconnectLive()
                 } else {
                     // Out of attempts: an error the viewer can act on beats a
                     // spinner that never ends.
                     if (_state.value.status !is PlaybackStatus.Failed) {
+                        reportLiveSource(SourceEvent.FAILED)
                         _state.update {
                             it.copy(status = PlaybackStatus.Failed(STREAM_STOPPED_MESSAGE), error = null)
                         }
@@ -521,13 +566,23 @@ class IptvPlayer(
         mimeHint: String? = null,
         startPositionMs: Long = 0L,
         alternatives: List<String> = emptyList(),
+        sourceStats: ((String) -> SourceStats?)? = null,
     ) {
         // A channel can force the software decoder when its hardware one fails.
         val useSoftwareOnly = stream.forceSoftwareDecoder || !settings.useHardwareDecoding
         // The channel's own language choice wins over the global setting. The
         // TrackSelectionParameters overload merges, keeping video-size caps.
         trackSelector.setParameters(buildTrackParameters(stream))
-        playInternal(stream.streamUrl, stream.kind, mimeHint, startPositionMs, alternatives, useSoftwareOnly)
+        playInternal(
+            stream.streamUrl,
+            stream.kind,
+            mimeHint,
+            startPositionMs,
+            alternatives,
+            useSoftwareOnly,
+            stream.id,
+            sourceStats,
+        )
         // A subtitle the user picked for this channel comes back with it.
         stream.subtitleUri?.let { raw ->
             val uri = android.net.Uri.parse(raw)
@@ -550,9 +605,19 @@ class IptvPlayer(
         mimeHint: String? = null,
         startPositionMs: Long = 0L,
         alternatives: List<String> = emptyList(),
+        sourceStats: ((String) -> SourceStats?)? = null,
     ) {
         // Episodes and bare URLs follow the global decoder setting.
-        playInternal(url, kind, mimeHint, startPositionMs, alternatives, !settings.useHardwareDecoding)
+        playInternal(
+            url,
+            kind,
+            mimeHint,
+            startPositionMs,
+            alternatives,
+            !settings.useHardwareDecoding,
+            streamId = null,
+            sourceStats = sourceStats,
+        )
     }
 
     private fun playInternal(
@@ -562,6 +627,8 @@ class IptvPlayer(
         startPositionMs: Long,
         alternatives: List<String>,
         useSoftwareOnly: Boolean,
+        streamId: Long? = null,
+        sourceStats: ((String) -> SourceStats?)? = null,
     ) {
         if (released) return
         recoveryBudget.reset()
@@ -570,10 +637,15 @@ class IptvPlayer(
         networkRetries = 0
         directLiveFallback = false
         current = Playable(url, kind)
+        // The audio stages are live-only: an episode opened on this same player
+        // passes through, and the flush of the new stream resets the DSP.
+        liveAudioProcessor?.setLive(kind == StreamKind.LIVE)
+        currentStreamId = streamId
         attempts = PlaybackLadder.build(
             primaryUrl = url,
             primaryHints = mimeHint?.let { listOf(it) } ?: hintsFor(url, kind),
             alternatives = alternatives,
+            stability = sourceStats ?: { null },
         )
         attemptIndex = 0
         this.startPositionMs = startPositionMs.coerceAtLeast(0L)
@@ -637,6 +709,7 @@ class IptvPlayer(
         if (released || timeshift !== session) return
         if (session.segmentCount > 0) return
         if (current?.kind != StreamKind.LIVE) return
+        reportLiveSource(SourceEvent.INTERRUPTED)
         timeshift = null
         session.close()
         directLiveFallback = true
@@ -664,6 +737,45 @@ class IptvPlayer(
     private var timeshift: TimeshiftSession? = null
     /** True when the proxy failed before its first segment and live plays direct. */
     private var directLiveFallback = false
+
+    /**
+     * The local window an instant replay can read right now, or null when the
+     * picture is not being served by this device's loopback proxy: direct live,
+     * Cast, timeshift off, VOD, or a failed proxy that never published a segment.
+     *
+     * Only [TimeshiftSource.playlistUrl] is exposed, and only after the player
+     * confirms the picture is that same loopback item with a seekable live
+     * window: a replay may never reconnect the provider or move the main player.
+     * The window duration comes from the player's own timeline, so it stays in
+     * the same coordinates as [androidx.media3.common.Player.getCurrentPosition]
+     * after a re-prepare on a retained ring.
+     */
+    fun replayWindow(): InstantReplay.Window? {
+        if (_isCasting.value) return null
+        val session = timeshift ?: return null
+        val source = session.source() ?: return null
+        if (!source.servesProxy || !source.hasSegments) return null
+        if (!source.playlistUrl.startsWith("http://127.0.0.1:")) return null
+        val player = activePlayer
+        if (player.currentMediaItem?.localConfiguration?.uri?.toString() != source.playlistUrl) {
+            return null
+        }
+        // An ad has its own position inside the window: the picture cannot be
+        // mapped to the channel's ring while one plays.
+        if (player.isPlayingAd) return null
+        if (!player.isCurrentMediaItemSeekable) return null
+        val timeline = player.currentTimeline
+        if (timeline.isEmpty) return null
+        val window = Timeline.Window()
+        timeline.getWindow(player.currentMediaItemIndex, window)
+        val durationMs = window.durationMs
+        if (durationMs == C.TIME_UNSET || durationMs <= 0) return null
+        return InstantReplay.Window(
+            playlistUrl = source.playlistUrl,
+            windowMs = (session.windowSeconds * 1000).toLong(),
+            durationMs = durationMs,
+        )
+    }
 
     /** Back to the live edge after pausing or rewinding the buffer. */
     fun seekToLiveEdge() {
@@ -843,8 +955,39 @@ class IptvPlayer(
         castPlayer?.release()
     }
 
+    private fun reportLiveSource(event: SourceEvent) {
+        val source = current ?: return
+        if (source.kind != StreamKind.LIVE) return
+        val url = attempts.getOrNull(attemptIndex)?.url ?: return
+        val info = _state.value.info
+        val bitrate = if (info.videoBitrate > 0) info.videoBitrate.toLong() else info.bitrate
+        onSourceObservation?.invoke(
+            SourceObservation(
+                url = url,
+                event = event,
+                width = info.videoWidth,
+                height = info.videoHeight,
+                bitrateBps = bitrate,
+                streamId = currentStreamId,
+            ),
+        )
+    }
+
+    private fun reportPlayingOnce() {
+        if (current?.kind != StreamKind.LIVE || attemptPlayed) return
+        attemptPlayed = true
+        reportLiveSource(SourceEvent.PLAYED)
+    }
+
+    private fun reportMeasuredQuality() {
+        if (current?.kind != StreamKind.LIVE || !attemptPlayed) return
+        reportLiveSource(SourceEvent.QUALITY)
+    }
+
     private fun prepare(attempt: PlaybackAttempt?) {
         val source = current ?: return
+        attemptPlayed = false
+        attemptBufferingAfterPlay = false
         // The new stream starts with a blank slate: resolution and the live flag
         // belong to the previous channel until the player reports otherwise.
         _state.update {
@@ -981,11 +1124,17 @@ class IptvPlayer(
     }
 
     private fun renderersFactory(): DefaultRenderersFactory {
-        // A delay needs its own audio sink; with none the stock path is used.
-        val factory = if (settings.audioDelayMs > 0) {
-            DelayRenderersFactory(context, settings.audioDelayMs)
-        } else {
+        // A delay or the live stages need their own audio sink; with neither
+        // the stock path is used. The live stages go first so the lip-sync
+        // delay remains the last word on timing.
+        val processors = buildList<AudioProcessor> {
+            liveAudioProcessor?.let { add(it) }
+            if (settings.audioDelayMs > 0) add(AudioDelayProcessor(settings.audioDelayMs))
+        }
+        val factory = if (processors.isEmpty()) {
             DefaultRenderersFactory(context)
+        } else {
+            DelayRenderersFactory(context, processors.toTypedArray())
         }
         factory
             .setEnableDecoderFallback(true)

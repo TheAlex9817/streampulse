@@ -5,6 +5,7 @@ package com.iptvplayer.feature.multiview
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,13 +26,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +69,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.iptvplayer.R as AppR
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.pip.LocalIsInPip
@@ -103,6 +108,9 @@ fun MultiviewScreen(
     val providerLimited by viewModel.providerLimited.collectAsStateWithLifecycle()
     val slots by viewModel.slots.collectAsStateWithLifecycle()
     val active by viewModel.active.collectAsStateWithLifecycle()
+    val audioPin by viewModel.audioPin.collectAsStateWithLifecycle()
+    val timingOffsets by viewModel.timingOffsets.collectAsStateWithLifecycle()
+    val selectionDropped by viewModel.selectionDropped.collectAsStateWithLifecycle()
     val inPip = LocalIsInPip.current
 
     var pickerOpen by remember { mutableStateOf(false) }
@@ -215,6 +223,14 @@ fun MultiviewScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
+                if (selectionDropped > 0) {
+                    Text(
+                        text = stringResource(AppR.string.sports_selection_dropped, selectionDropped),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
                 if (budgetLimited) {
                     Text(
                         text = stringResource(R.string.multiview_budget, maxPanes),
@@ -257,6 +273,10 @@ fun MultiviewScreen(
                                     inPip = false,
                                     seamless = seamless,
                                     isSwapSource = swapSource == index,
+                                    audioPinned = audioPin == index,
+                                    isAudible = index == (audioPin ?: active),
+                                    timingOffsetMs = timingOffsets[index],
+                                    onTogglePin = { viewModel.toggleAudioPin(index) },
                                     // Only on gain: clearing on loss raced the next
                                     // tile's gain and hid the bar for a frame.
                                     onSwap = { swapSource = index },
@@ -319,6 +339,59 @@ fun MultiviewScreen(
                                 actionsFor = null
                                 viewModel.remove(index)
                             }) { Text(stringResource(R.string.multiview_remove)) }
+                            HorizontalDivider(Modifier.padding(vertical = AppSpacing.Xs))
+                            val playerState by slot.player.state.collectAsStateWithLifecycle()
+                            val offset = timingOffsets[index] ?: 0
+                            Text(
+                                text = stringResource(AppR.string.sports_timing_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (canAdjustTiming(playerState)) {
+                                Text(
+                                    text = stringResource(
+                                        AppR.string.sports_timing_offset,
+                                        offset / 1_000,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
+                                    TextButton(onClick = {
+                                        viewModel.adjustTiming(index, -SPORTS_TIMING_STEP_MS)
+                                    }) {
+                                        Text(
+                                            stringResource(
+                                                AppR.string.sports_timing_advance,
+                                                SPORTS_TIMING_STEP_MS / 1_000,
+                                            ),
+                                        )
+                                    }
+                                    TextButton(onClick = {
+                                        viewModel.adjustTiming(index, SPORTS_TIMING_STEP_MS)
+                                    }) {
+                                        Text(
+                                            stringResource(
+                                                AppR.string.sports_timing_delay,
+                                                SPORTS_TIMING_STEP_MS / 1_000,
+                                            ),
+                                        )
+                                    }
+                                    if (offset > 0) {
+                                        TextButton(onClick = {
+                                            viewModel.adjustTiming(index, -offset)
+                                        }) {
+                                            Text(stringResource(AppR.string.sports_timing_reset))
+                                        }
+                                    }
+                                }
+                            } else {
+                                // Honest fallback: no seekable window, no sync.
+                                Text(
+                                    text = stringResource(AppR.string.sports_timing_unavailable),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
                     },
                     confirmButton = {
@@ -384,11 +457,15 @@ private fun PlayerTile(
     inPip: Boolean,
     seamless: Boolean,
     isSwapSource: Boolean,
+    audioPinned: Boolean = false,
+    isAudible: Boolean = isActive,
+    timingOffsetMs: Int? = null,
     onActivate: () -> Unit,
     onSwap: () -> Unit,
     onRemove: () -> Unit,
     onReplace: () -> Unit,
     onFullscreen: () -> Unit,
+    onTogglePin: () -> Unit = {},
     onLongPress: () -> Unit = {},
 ) {
     val shape = if (seamless) RoundedCornerShape(0.dp) else RoundedCornerShape(AppRadius.Lg)
@@ -414,8 +491,8 @@ private fun PlayerTile(
             .onFocusChanged { focused = it.hasFocus }
             // Holding OK opens the tile's actions. Compose's combinedClickable
             // long click is pointer-only, so the remote path is the same key
-            // down/up handling the channel list uses.
-            .clickable(onClick = onActivate)
+            // down/up handling the channel list uses; touch uses the long click.
+            .combinedClickable(onClick = onActivate, onLongClick = onLongPress)
             .onKeyEvent { event ->
                 val center = event.key == Key.DirectionCenter ||
                     event.key == Key.Enter || event.key == Key.NumPadEnter
@@ -479,11 +556,11 @@ private fun PlayerTile(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
         ) {
-            if (isActive) {
+            when {
                 // Amber: the signal the room is listening to.
-                LiveBadge(label = stringResource(R.string.multiview_audio_active))
-            } else {
-                MutedBadge()
+                audioPinned -> LiveBadge(label = stringResource(AppR.string.sports_audio_pinned))
+                isAudible -> LiveBadge(label = stringResource(R.string.multiview_audio_active))
+                else -> MutedBadge()
             }
         }
 
@@ -542,14 +619,40 @@ private fun PlayerTile(
                     } ?: stringResource(R.string.live_on_air),
                     color = Color.White.copy(alpha = 0.72f),
                 )
+                timingOffsetMs?.takeIf { it > 0 }?.let { offset ->
+                    MonoLabel(
+                        text = stringResource(AppR.string.sports_timing_badge, offset / 1_000),
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
             }
-            if (isActive) {
+            if (isAudible) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                     contentDescription = stringResource(R.string.multiview_audio),
                     tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(20.dp),
                 )
+            }
+            if (!inPip) {
+                IconButton(onClick = onTogglePin) {
+                    Icon(
+                        imageVector = if (audioPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                        contentDescription = stringResource(
+                            if (audioPinned) {
+                                AppR.string.sports_audio_unpin
+                            } else {
+                                AppR.string.sports_audio_pin
+                            },
+                        ),
+                        tint = if (audioPinned) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            Color.White.copy(alpha = 0.8f)
+                        },
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
         if (isSwapSource) {

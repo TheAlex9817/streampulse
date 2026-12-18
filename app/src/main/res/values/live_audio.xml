@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_audio_volume_leveling">Volume leveling</string>
+    <string name="live_audio_volume_leveling_summary">Evens out loudness between live channels so zapping and ads do not jump in volume.</string>
+    <string name="live_audio_dialogue">Dialogue enhancement</string>
+    <string name="live_audio_dialogue_summary">Brings speech forward on live channels without turning music into mono.</string>
+    <string name="live_audio_note">Live TV only: movies and episodes play unchanged. Applies when the player is created. Streams that are not standard PCM audio (for example Dolby passthrough) play unchanged.</string>
+</resources>

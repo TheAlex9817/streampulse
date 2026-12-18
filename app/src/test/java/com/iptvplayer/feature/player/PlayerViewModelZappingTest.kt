@@ -7,6 +7,10 @@ import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.data.prefs.PressKind
+import com.iptvplayer.core.data.prefs.RemoteAction
+import com.iptvplayer.core.data.prefs.RemoteButton
+import com.iptvplayer.core.data.prefs.RemoteButtonMappings
 import com.iptvplayer.testsupport.TestStack
 import com.iptvplayer.testsupport.awaitCondition
 import com.iptvplayer.testsupport.callOnClearedForTest
@@ -338,6 +342,28 @@ class PlayerViewModelZappingTest {
                 viewModel.callOnClearedForTest()
             }
         }
+
+    @Test
+    fun `the custom remote mapping follows the shared settings`() = runBlocking {
+        val viewModel = playerViewModel()
+        try {
+            assertEquals(RemoteButtonMappings.Default, viewModel.remoteButtons.value)
+
+            stack.settings.setRemoteButton(RemoteButton.Ok, PressKind.Long, RemoteAction.OpenChannelList)
+            assertTrue(
+                awaitCondition {
+                    viewModel.remoteButtons.value.action(RemoteButton.Ok, PressKind.Long) ==
+                        RemoteAction.OpenChannelList
+                },
+            )
+
+            // Restoring the defaults is visible too: the mapping is reversible.
+            stack.settings.resetRemoteButtons()
+            assertTrue(awaitCondition { viewModel.remoteButtons.value.isDefault })
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
 
     @Test
     fun `category lock changes refresh the live guide list and recents without a tune`() =

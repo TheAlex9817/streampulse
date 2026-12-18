@@ -78,6 +78,13 @@ class TimeshiftSession(
     val segmentCount: Int get() = ring.size
 
     /**
+     * Seconds still kept in the ring: what a rewind or an instant replay can
+     * reach right now. Evicted seconds are gone from here while
+     * [publishedSeconds] keeps counting them as the live edge.
+     */
+    val windowSeconds: Double get() = ring.all().sumOf { it.seconds }
+
+    /**
      * Opens [url] once and returns the loopback playlist the player should read.
      * The call returns immediately: the server answers the playlist when the
      * first segment exists, and redirects to [url] if the upstream refuses.

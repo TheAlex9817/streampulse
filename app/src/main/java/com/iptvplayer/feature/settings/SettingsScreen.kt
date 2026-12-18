@@ -97,10 +97,12 @@ import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iptvplayer.BuildConfig
 import com.iptvplayer.core.R
+import com.iptvplayer.R as AppR
 import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.common.RecordingStorage
 import com.iptvplayer.core.data.model.RecordingStatus
 import com.iptvplayer.core.data.prefs.OutputFormat
+import com.iptvplayer.core.data.prefs.RemoteButton
 import com.iptvplayer.core.data.prefs.ThemeMode
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.WindowWidth
@@ -232,6 +234,7 @@ fun SettingsScreen(
             R.string.settings_sync,
             R.string.settings_reminders,
             R.string.settings_network,
+            AppR.string.remote_buttons_title,
             R.string.settings_recordings,
             R.string.settings_channels,
             R.string.settings_backup,
@@ -456,6 +459,27 @@ fun SettingsScreen(
                 selected = settings.audioDelayMs,
                 onSelect = viewModel::setAudioDelay,
             )
+            SwitchRow(
+                title = stringResource(AppR.string.live_audio_volume_leveling),
+                summary = stringResource(AppR.string.live_audio_volume_leveling_summary),
+                checked = settings.liveVolumeLeveling,
+                onCheckedChange = viewModel::setLiveVolumeLeveling,
+            )
+            SwitchRow(
+                title = stringResource(AppR.string.live_audio_dialogue),
+                summary = stringResource(AppR.string.live_audio_dialogue_summary),
+                checked = settings.liveDialogueEnhancement,
+                onCheckedChange = viewModel::setLiveDialogueEnhancement,
+            )
+            if (settings.liveVolumeLeveling || settings.liveDialogueEnhancement) {
+                // Says plainly when the choice lands and where it cannot help.
+                Text(
+                    text = stringResource(AppR.string.live_audio_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
             SwitchRow(
                 title = stringResource(R.string.settings_resume_last_channel),
                 summary = stringResource(R.string.settings_resume_last_channel_summary),
@@ -758,6 +782,35 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
+
+        // Custom remote: one button at a time keeps this an index instead of a
+        // wall of every button times every press kind.
+        var remoteButton by rememberSaveable { mutableStateOf(RemoteButton.Ok) }
+        SettingsSection(stringResource(AppR.string.remote_buttons_title)) {
+            Text(
+                text = stringResource(AppR.string.remote_buttons_summary),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OptionRow(
+                title = stringResource(AppR.string.remote_buttons_key),
+                options = configurableButtons.map { it to stringResource(remoteButtonLabelRes(it)) },
+                selected = remoteButton,
+                onSelect = { remoteButton = it },
+            )
+            configurablePressKinds.forEach { kind ->
+                OptionRow(
+                    title = stringResource(pressKindLabelRes(kind)),
+                    options = mappableActions.map { it to stringResource(remoteActionLabelRes(it)) },
+                    selected = settings.remoteButtons.action(remoteButton, kind),
+                    onSelect = { viewModel.setRemoteButton(remoteButton, kind, it) },
+                )
+            }
+            PillButton(
+                label = stringResource(AppR.string.remote_buttons_reset),
+                onClick = viewModel::resetRemoteButtons,
+            )
         }
 
         val recordingsHeaderFocus = remember { FocusRequester() }

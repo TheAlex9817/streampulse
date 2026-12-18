@@ -93,6 +93,8 @@ import com.iptvplayer.core.ui.theme.AppSpacing
 import com.iptvplayer.core.ui.theme.LocalIsTv
 import kotlinx.coroutines.launch
 import com.iptvplayer.feature.common.FilterPill
+import com.iptvplayer.feature.guide.spoilerDescription
+import com.iptvplayer.feature.guide.spoilerTitle
 
 /**
  * Live TV: a featured channel on top, the filters as one scrollable chip row, and
@@ -641,20 +643,23 @@ private fun FeaturedChannelCard(
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(
-                text = program?.title ?: stringResource(R.string.live_no_guide),
+                text = program?.let { spoilerTitle(it.title) }
+                    ?: stringResource(R.string.live_no_guide),
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             program?.description?.takeIf { it.isNotBlank() }?.let { description ->
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                spoilerDescription(description)?.let { shown ->
+                    Text(
+                        text = shown,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             if (program != null) {
                 val progress = program.progressAt(now)

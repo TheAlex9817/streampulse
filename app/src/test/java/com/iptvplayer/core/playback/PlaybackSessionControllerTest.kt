@@ -6,11 +6,18 @@ import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.player.SourceEvent
+import com.iptvplayer.core.player.SourceHistory
+import com.iptvplayer.core.player.SourceObservation
 import com.iptvplayer.testsupport.TestStack
 import com.iptvplayer.testsupport.awaitCondition
+import java.io.File
+import java.util.concurrent.Executor
+import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -151,6 +158,47 @@ class PlaybackSessionControllerTest {
         assertNull(session.nowPlaying.value)
         assertNull(PlaybackHandle.actions)
         assertTrue(awaitCondition { !session.isActive })
+    }
+
+    @Test
+    fun `closing the stack waits for a stop queued behind an in-flight adoption`() {
+        val session = stack.playbackSession
+        val existing = runBlocking { stack.playerFactory.create(enableCast = false, timeshift = false) }
+        // Hold the session switch lock: the adoption suspends on a gated Room
+        // call after it has published the adopted player.
+        stack.queryExecutor.close()
+        session.adopt(channels[1], existing)
+        assertTrue(
+            "adoption must publish the player while still holding the switch lock",
+            awaitCondition { session.player.value === existing },
+        )
+        session.stop()
+        // A single idle cannot finish that stop: the adoption still owns the lock.
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertSame(existing, session.player.value)
+
+        // Let the gated query finish only after that idle would have run.
+        val opener = thread(name = "test-stack-gate-opener") {
+            Thread.sleep(500)
+            stack.queryExecutor.open()
+        }
+        stack.close()
+        opener.join()
+
+        val released = session.player.value == null
+        if (!released) {
+            // A broken teardown must not poison the following tests: finish the
+            // leaked work here instead of leaving it to the next sandbox.
+            if (!awaitCondition(timeoutMs = 2_000) { session.player.value == null }) {
+                session.cancelScopeForTest()
+                awaitCondition(timeoutMs = 2_000) { session.player.value == null }
+            }
+        }
+        assertTrue("close must wait for the queued stop before disposing dependencies", released)
+        assertTrue(
+            "teardown left queued work on the main looper",
+            Shadows.shadowOf(Looper.getMainLooper()).isIdle,
+        )
     }
 
     @Test
@@ -416,5 +464,225 @@ class PlaybackSessionControllerTest {
         assertNull(app.nextStoppedService)
         session.onBackground()
         assertTrue(session.player.value!!.activePlayer.playWhenReady)
+    }
+
+    @Test
+    fun `known stable alternative is selected automatically and exposed in live info`() = runBlocking {
+        val channel = channels[0]
+        val alternative = "http://127.0.0.1:1/alt.ts"
+        assertTrue(stack.streamSources.add(channel.id, alternative, channel.streamUrl))
+        val file = File(
+            File(stack.context.filesDir, "source_stability"),
+            "profile_0_playlist_${channel.playlistId}.json",
+        )
+        val direct = Executor { it.run() }
+        SourceHistory.open(file, executor = direct).record(
+            channel.id,
+            SourceObservation(
+                url = alternative,
+                event = SourceEvent.PLAYED,
+                width = 1920,
+                height = 1080,
+                bitrateBps = 5_000_000,
+            ),
+            nowMs = 1L,
+        )
+
+        val session = stack.playbackSession
+        session.startStream(channel.id)
+        assertTrue(awaitCondition { session.stream.value?.id == channel.id && session.player.value != null })
+        assertTrue(
+            awaitCondition {
+                session.player.value?.activePlayer?.currentMediaItem
+                    ?.localConfiguration?.uri?.toString() == alternative
+            },
+        )
+        assertTrue(
+            awaitCondition {
+                session.sourceHistory.value.any { it.index == 1 && it.stats?.plays == 1 }
+            },
+        )
+        assertEquals(2, session.sourceHistory.value.size)
+    }
+
+    @Test
+    fun `source history never crosses profiles or playlists`() = runBlocking {
+        val channel = channels[0]
+        val alternative = "http://127.0.0.1:1/alt.ts"
+        assertTrue(stack.streamSources.add(channel.id, alternative, channel.streamUrl))
+        val directory = File(stack.context.filesDir, "source_stability")
+        val direct = Executor { it.run() }
+        SourceHistory.open(
+            File(directory, "profile_0_playlist_${channel.playlistId}.json"),
+            executor = direct,
+        ).record(
+            channel.id,
+            SourceObservation(alternative, SourceEvent.PLAYED),
+            nowMs = 1L,
+        )
+        // A successful observation recorded under another playlist must not
+        // influence this playlist's channel.
+        SourceHistory.open(
+            File(directory, "profile_0_playlist_999999.json"),
+            executor = direct,
+        ).record(
+            channel.id,
+            SourceObservation(alternative, SourceEvent.PLAYED),
+            nowMs = 2L,
+        )
+        stack.settings.setActiveProfile(1L)
+
+        val session = stack.playbackSession
+        session.startStream(channel.id)
+        assertTrue(awaitCondition { session.stream.value?.id == channel.id && session.player.value != null })
+        assertTrue(
+            awaitCondition {
+                session.player.value?.activePlayer?.currentMediaItem
+                    ?.localConfiguration?.uri?.toString() == channel.streamUrl
+            },
+        )
+        assertTrue(session.sourceHistory.value.none { it.stats != null })
+    }
+
+    @Test
+    fun `actual live observations update the bounded hashed history of the current channel`() = runBlocking {
+        val channel = channels[0]
+        val alternative = "http://127.0.0.1:1/alt.ts"
+        assertTrue(stack.streamSources.add(channel.id, alternative, channel.streamUrl))
+        val session = stack.playbackSession
+        session.startStream(channel.id)
+        assertTrue(awaitCondition { session.stream.value?.id == channel.id && session.player.value != null })
+
+        val observer = session.player.value!!.onSourceObservation
+        assertNotNull(observer)
+        val callback = observer!!
+        callback.invoke(
+            SourceObservation(
+                url = alternative,
+                event = SourceEvent.PLAYED,
+                width = 1280,
+                height = 720,
+                bitrateBps = 2_000_000,
+                streamId = channel.id,
+            ),
+        )
+        // A stale observation from another channel must not touch this one.
+        callback.invoke(
+            SourceObservation(
+                url = channel.streamUrl,
+                event = SourceEvent.FAILED,
+                streamId = channel.id + 999,
+            ),
+        )
+
+        assertTrue(
+            awaitCondition {
+                session.sourceHistory.value.any { entry ->
+                    entry.index == 1 && entry.stats?.let { it.plays == 1 && it.failures == 0 } == true
+                }
+            },
+        )
+        val file = File(
+            File(stack.context.filesDir, "source_stability"),
+            "profile_0_playlist_${channel.playlistId}.json",
+        )
+        assertTrue("history was not persisted asynchronously", awaitCondition { file.exists() })
+        val persisted = file.readText()
+        assertFalse(persisted.contains("http"))
+        assertFalse(persisted.contains("alt.ts"))
+    }
+
+    @Test
+    fun `profile change while live clears previous source history immediately`() = runBlocking {
+        val channel = channels[0]
+        val alternative = "http://127.0.0.1:1/alt.ts"
+        assertTrue(stack.streamSources.add(channel.id, alternative, channel.streamUrl))
+        val file = File(
+            File(stack.context.filesDir, "source_stability"),
+            "profile_0_playlist_${channel.playlistId}.json",
+        )
+        val direct = Executor { it.run() }
+        val store = SourceHistory.open(file, executor = direct)
+        store.record(channel.id, SourceObservation(alternative, SourceEvent.PLAYED), nowMs = 1L)
+        store.record(channel.id, SourceObservation(alternative, SourceEvent.PLAYED), nowMs = 2L)
+
+        val session = stack.playbackSession
+        session.startStream(channel.id)
+        assertTrue(
+            awaitCondition {
+                session.stream.value?.id == channel.id &&
+                    session.sourceHistory.value.any { it.index == 1 && it.stats?.plays == 2 }
+            },
+        )
+
+        stack.settings.setActiveProfile(1L)
+        assertTrue(
+            awaitCondition {
+                session.stream.value?.id == channel.id &&
+                    session.sourceHistory.value.none { it.stats != null }
+            },
+        )
+    }
+
+    @Test
+    fun `rapid live switches keep source history of the latest channel`() = runBlocking {
+        val first = channels[0]
+        val second = channels[1]
+        val firstAlternative = "http://127.0.0.1:1/first-alt.ts"
+        val secondAlternative = "http://127.0.0.1:1/second-alt.ts"
+        assertTrue(stack.streamSources.add(first.id, firstAlternative, first.streamUrl))
+        assertTrue(stack.streamSources.add(second.id, secondAlternative, second.streamUrl))
+        val directory = File(stack.context.filesDir, "source_stability")
+        val direct = Executor { it.run() }
+        val file = File(directory, "profile_0_playlist_${first.playlistId}.json")
+        val history = SourceHistory.open(file, executor = direct)
+        history.record(
+            first.id,
+            SourceObservation(firstAlternative, SourceEvent.PLAYED),
+            nowMs = 1L,
+        )
+        history.record(
+            first.id,
+            SourceObservation(firstAlternative, SourceEvent.PLAYED),
+            nowMs = 2L,
+        )
+        history.record(
+            first.id,
+            SourceObservation(firstAlternative, SourceEvent.PLAYED),
+            nowMs = 3L,
+        )
+        history.record(
+            second.id,
+            SourceObservation(secondAlternative, SourceEvent.PLAYED),
+            nowMs = 4L,
+        )
+
+        val session = stack.playbackSession
+        session.startStream(first.id)
+        assertTrue(
+            awaitCondition {
+                session.stream.value?.id == first.id &&
+                    session.sourceHistory.value.any { it.index == 1 && it.stats?.plays == 3 } &&
+                    session.sourceHistory.value.none { it.stats?.plays == 1 }
+            },
+        )
+
+        session.startStream(second.id)
+        assertTrue(
+            awaitCondition {
+                session.stream.value?.id == second.id &&
+                    session.sourceHistory.value.any { it.index == 1 && it.stats?.plays == 1 } &&
+                    session.sourceHistory.value.none { it.stats?.plays == 3 }
+            },
+        )
+
+        session.startStream(first.id)
+        assertTrue(
+            awaitCondition {
+                session.stream.value?.id == first.id &&
+                    session.sourceHistory.value.any { it.index == 1 && it.stats?.plays == 3 } &&
+                    session.sourceHistory.value.none { it.stats?.plays == 1 }
+            },
+        )
     }
 }

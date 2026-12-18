@@ -59,6 +59,7 @@ import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
 import com.iptvplayer.core.ui.theme.LocalIsTv
+import com.iptvplayer.feature.guide.spoilerTitle
 
 /**
  * One channel card of the two-column grid: number, logo, name, what is on air,
@@ -251,8 +252,9 @@ fun ChannelRow(
                     // Without a guide there is nothing to say here: the hero
                     // already states it, and the card keeps the room for the
                     // telemetry instead of cutting "No programme informa…".
-                    text = program?.let {
-                        "${it.title}  ·  ${TimeFormat.range(it.startUtc, it.endUtc)}"
+                    text = program?.let { current ->
+                        val title = spoilerTitle(current.title)
+                        "$title  ·  ${TimeFormat.range(current.startUtc, current.endUtc)}"
                     } ?: "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

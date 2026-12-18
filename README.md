@@ -65,6 +65,20 @@ XMLTV address field.
 | Settings | Theme (dark/light/system), night mode, screen brightness, hardware decoding, tunneled playback, buffer size, audio language, subtitle style, User-Agent, Xtream output format (TS/HLS), refresh interval, EPG days, Wi-Fi-only sync. |
 | Android TV | Leanback launcher entry plus banner, focus-driven D-pad navigation, navigation rail instead of a bottom bar. Channels you pin from their row menu are published to the TV home screen as one "StreamPulse" row of cards; selecting a card deep-links back into the player. |
 
+## Live TV controls
+
+| To… | Use… |
+|---|---|
+| Find a programme | **Live home** shows a resume suggestion, favourites and upcoming programmes when available. Favourites belong to the playlist. |
+| Check a channel before tuning | Enable **Preview**, then linger on a channel with the remote or choose **Preview channel** by touch. Preview is muted and stops when main playback starts. It uses the last known provider capacity, not a live check. |
+| Change remote shortcuts | In **Settings → Remote buttons**, assign short, long or double presses. Back, digits and system keys stay reserved. The D-pad still navigates open menus. Reset to restore defaults. |
+| Compare sources | Open **Stream info → Source stability**. Live playback records interruptions, failures and measured quality per profile and playlist. The player uses this history to rank alternatives without probing idle channels. |
+| Watch several events | Select channels from programme details in **Guide**, then open **Multiview**. Device and provider limits apply. Pin a tile's audio to keep listening while focusing another tile. Adjust delay manually on seekable feeds. |
+| Replay a moment | Choose **Replay 15s** or **Replay 30s** for a muted second window. Replay requires enough locally buffered video and a spare decoder. It is unavailable while casting. |
+| Hide results | Toggle **Anti-spoiler** in the guide or player. It hides programme text for this session, not scores in the broadcast itself. |
+| Adjust live sound | Enable **Volume leveling** or dialogue enhancement in Settings before starting a new player. Both default to off. Unsupported audio formats pass through unchanged. |
+| Use a paired phone | Use the PIN-protected remote for section navigation, search text, playback controls, now/next information and sending a channel to Multiview. Use matching, unambiguous channel names on both devices. |
+
 ## Out of scope
 
 Full CastPlayer switching needs a Chromecast device to verify. Full DVR (rewind

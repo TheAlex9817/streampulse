@@ -165,6 +165,28 @@ class RemoteServer(
             RemoteActions.NEXT, RemoteActions.PREVIOUS,
             -> target.control(command.action, null)
 
+            RemoteActions.NAVIGATE -> {
+                val destination = command.target
+                if (destination == null || destination !in RemoteNavigation.ALL) {
+                    return 400 to RemoteProtocol.replyBody(RemoteReply(false, "unknown destination"))
+                }
+                target.companion(command)
+            }
+
+            RemoteActions.SEARCH -> {
+                val text = RemoteProtocol.cleanSearchText(command.text)
+                    ?: return 400 to RemoteProtocol.replyBody(RemoteReply(false, "search needs text"))
+                target.companion(command.copy(text = text))
+            }
+
+            RemoteActions.MULTIVIEW -> {
+                val hasChannel = (command.streamId ?: 0L) > 0L || !command.name.isNullOrBlank()
+                if (!hasChannel) {
+                    return 400 to RemoteProtocol.replyBody(RemoteReply(false, "multiview needs a channel"))
+                }
+                target.companion(command)
+            }
+
             else -> return 400 to RemoteProtocol.replyBody(RemoteReply(false, "unknown action"))
         }
         return 200 to RemoteProtocol.replyBody(RemoteReply(ok))

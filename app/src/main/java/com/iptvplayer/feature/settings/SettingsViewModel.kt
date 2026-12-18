@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.iptvplayer.core.data.prefs.AppSettings
 import com.iptvplayer.core.data.prefs.OutputFormat
+import com.iptvplayer.core.data.prefs.PressKind
+import com.iptvplayer.core.data.prefs.RemoteAction
+import com.iptvplayer.core.data.prefs.RemoteButton
 import com.iptvplayer.core.data.backup.BackupManager
 import com.iptvplayer.core.data.backup.BackupCipher
 import com.iptvplayer.core.sync.LanSyncClient
@@ -245,11 +248,24 @@ class SettingsViewModel @Inject constructor(
 
     fun setAudioDelay(ms: Int) = update { settingsRepository.setAudioDelay(ms) }
 
+    fun setLiveVolumeLeveling(value: Boolean) =
+        update { settingsRepository.setLiveVolumeLeveling(value) }
+
+    fun setLiveDialogueEnhancement(value: Boolean) =
+        update { settingsRepository.setLiveDialogueEnhancement(value) }
+
     fun setBackgroundAudio(value: Boolean) =
         update { settingsRepository.setBackgroundAudio(value) }
 
     fun setArrowAction(value: com.iptvplayer.core.data.prefs.ArrowAction) =
         update { settingsRepository.setArrowAction(value) }
+
+    /** Remaps one press kind of one remote button. */
+    fun setRemoteButton(button: RemoteButton, kind: PressKind, action: RemoteAction) =
+        update { settingsRepository.setRemoteButton(button, kind, action) }
+
+    /** Back to the stock remote: every press keeps its built-in behaviour. */
+    fun resetRemoteButtons() = update { settingsRepository.resetRemoteButtons() }
 
     fun setResumeLastChannel(value: Boolean) =
         update { settingsRepository.setResumeLastChannel(value) }

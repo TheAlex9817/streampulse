@@ -67,14 +67,19 @@ class AudioDelayProcessor(private val delayMs: Int) : BaseAudioProcessor() {
 }
 
 /**
- * Renderers that insert [AudioDelayProcessor] into the audio sink. Only used
- * when a delay is configured: the default path stays exactly as before.
+ * Renderers that insert the given [AudioProcessor]s into the audio sink. Only
+ * used when at least one stage is configured: the default path stays exactly
+ * as before.
  */
 @OptIn(UnstableApi::class)
 class DelayRenderersFactory(
     context: Context,
-    private val delayMs: Int,
+    private val audioProcessors: Array<AudioProcessor>,
 ) : DefaultRenderersFactory(context) {
+
+    /** The common case: one lip-sync delay. */
+    constructor(context: Context, delayMs: Int) :
+        this(context, arrayOf(AudioDelayProcessor(delayMs)))
 
     override fun buildAudioSink(
         context: Context,
@@ -83,6 +88,6 @@ class DelayRenderersFactory(
     ): AudioSink = DefaultAudioSink.Builder(context)
         .setEnableFloatOutput(enableFloatOutput)
         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-        .setAudioProcessors(arrayOf(AudioDelayProcessor(delayMs)))
+        .setAudioProcessors(audioProcessors)
         .build()
 }

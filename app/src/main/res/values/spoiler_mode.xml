@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Anti-spoiler mode for live TV: session-wide, off by default. -->
+    <string name="spoiler_mode">Anti-spoiler</string>
+    <string name="spoiler_mode_scope">Hides guide titles in the app, not the video</string>
+    <string name="spoiler_mode_enable">Turn on anti-spoiler</string>
+    <string name="spoiler_mode_disable">Turn off anti-spoiler</string>
+    <string name="spoiler_hidden_programme">Hidden programme</string>
+    <string name="spoiler_hidden_description">Description hidden by anti-spoiler mode</string>
+</resources>

@@ -11,25 +11,41 @@ data class PlaybackAttempt(val url: String, val mimeHint: String?)
  *
  * The primary URL is tried with every container hint the extension suggests
  * (a `.m3u8` served as MPEG-TS is common). Only when those are exhausted do the
- * user's alternative sources come in, in the order they were added, each
- * sniffed by the player. A duplicate or blank alternative never enters the
- * ladder, so a failover cannot loop on the URL that just failed.
+ * user's alternative sources come in, in their configured order, each sniffed
+ * by the player. A duplicate or blank alternative never enters the ladder, so
+ * a failover cannot loop on the URL that just failed.
+ *
+ * For live channels the explicit source order is refined by [SourceStability]:
+ * a source with real playback history can be promoted or demoted, while
+ * unknown sources and ties keep the order the user configured. Every hint of
+ * a source stays grouped with its URL.
  */
 object PlaybackLadder {
+
+    /** Unique equivalent source URLs in explicit order: primary first. */
+    fun sources(primaryUrl: String, alternatives: List<String>): List<String> {
+        val extra = alternatives.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != primaryUrl }
+            .distinct()
+        return listOf(primaryUrl) + extra
+    }
 
     fun build(
         primaryUrl: String,
         primaryHints: List<String?>,
         alternatives: List<String>,
+        stability: (String) -> SourceStats? = { null },
     ): List<PlaybackAttempt> {
         val hints = primaryHints.ifEmpty { listOf(null) }
-        val primary = hints.map { PlaybackAttempt(primaryUrl, it) }
-        val extra = alternatives.asSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && it != primaryUrl }
-            .distinct()
-            .map { PlaybackAttempt(it, null) }
-        return primary + extra
+        val ordered = SourceStability.rank(sources(primaryUrl, alternatives), stability)
+        return ordered.flatMap { url ->
+            if (url == primaryUrl) {
+                hints.map { PlaybackAttempt(url, it) }
+            } else {
+                listOf(PlaybackAttempt(url, null))
+            }
+        }
     }
 }
 

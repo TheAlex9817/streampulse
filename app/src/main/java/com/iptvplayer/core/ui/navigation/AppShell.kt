@@ -27,6 +27,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -43,6 +45,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.iptvplayer.core.R
 import com.iptvplayer.core.pip.LocalIsInPip
+import com.iptvplayer.core.remote.LiveCompanion
+import com.iptvplayer.core.remote.RemoteNavigation
+import com.iptvplayer.core.remote.companionSection
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.WindowWidth
 import com.iptvplayer.core.ui.components.AppPill
@@ -82,6 +87,24 @@ fun AppShell(
     // Playback and the multiview own the whole screen; in PiP the rail and the
     // system bars would eat the tiny window.
     val chromeHidden = currentDestination.isFullScreen() || LocalIsInPip.current
+
+    // A paired phone remote asks for a section, a Multiview or a search. The
+    // request is a value that waits here: a command that arrives while the app
+    // is stopped is applied when it comes back, not lost.
+    val companionRequest by LiveCompanion.navigation.collectAsStateWithLifecycle()
+    LaunchedEffect(companionRequest?.id) {
+        val request = companionRequest ?: return@LaunchedEffect
+        when (request.target) {
+            RemoteNavigation.BACK -> navController.popBackStack()
+            RemoteNavigation.MULTIVIEW -> navController.openCompanionMultiview(request.streamIds)
+            // Local only: the phone continues a hand-off in its own player.
+            RemoteNavigation.PLAYER -> request.streamIds.firstOrNull()?.let {
+                navController.navigate(PlayerRoute(streamId = it))
+            }
+            else -> companionSection(request.target)?.let { navController.navigateTopLevel(it) }
+        }
+        LiveCompanion.consumeNavigation(request.id)
+    }
 
     val onSelect: (TopLevelDestination) -> Unit = { destination ->
         navController.navigateTopLevel(destination)
@@ -348,6 +371,25 @@ private fun NavHostController.navigateTopLevel(destination: TopLevelDestination)
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
         restoreState = true
+    }
+}
+
+/**
+ * Opens Multiview from a paired remote.
+ *
+ * Kept here, next to the shell, so the back-stack rule is one function: a
+ * Multiview that is already open is replaced by the new selection instead of
+ * kept under it. Every Multiview entry owns its players and reads its route
+ * once, so leaving the old entry alive would keep a stale mosaic decoding and
+ * the new channel would never appear.
+ */
+internal fun NavHostController.openCompanionMultiview(streamIds: List<Long>) {
+    val open = currentBackStack.value
+        .firstOrNull { it.destination.hasRoute(MultiviewRoute::class) }
+        ?.destination?.id
+    navigate(MultiviewRoute(streamIds = encodeMultiviewStreamIds(streamIds))) {
+        if (open != null) popUpTo(open) { inclusive = true }
+        launchSingleTop = true
     }
 }
 

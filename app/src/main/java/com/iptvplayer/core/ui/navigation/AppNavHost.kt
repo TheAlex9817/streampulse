@@ -108,6 +108,15 @@ fun AppNavHost(
                     )
                 },
                 onAddPlaylist = { navController.navigate(AddPlaylistRoute) },
+                onOpenMultiview = { playlistId, streamIds ->
+                    navController.navigate(
+                        MultiviewRoute(
+                            playlistId = playlistId,
+                            categoryId = null,
+                            streamIds = encodeMultiviewStreamIds(streamIds),
+                        ),
+                    )
+                },
             )
         }
 

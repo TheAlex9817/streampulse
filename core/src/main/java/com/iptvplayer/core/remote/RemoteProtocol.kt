@@ -11,6 +11,10 @@ data class RemoteState(
     val playing: Boolean = false,
     val positionMs: Long = 0L,
     val kind: String = "LIVE",
+    /** Programme on air now on the target, when its guide knows it. */
+    val nowTitle: String? = null,
+    /** The programme after it. */
+    val nextTitle: String? = null,
 )
 
 /**
@@ -20,6 +24,9 @@ data class RemoteState(
  * device, and a phone with a different playlist (or a TV that imported it later)
  * would point at the wrong channel. The target plays the URL and uses its own
  * row when it recognises it.
+ *
+ * The companion fields carry no URL and no secret: a destination from the
+ * fixed list, ordinary search text and a channel the target resolves itself.
  */
 @Serializable
 data class RemoteCommand(
@@ -28,6 +35,12 @@ data class RemoteCommand(
     val name: String? = null,
     val kind: String? = null,
     val positionMs: Long? = null,
+    /** Allow-listed app destination for [RemoteActions.NAVIGATE]. */
+    val target: String? = null,
+    /** Ordinary search text for [RemoteActions.SEARCH]; never a credential. */
+    val text: String? = null,
+    /** Live channel row for [RemoteActions.MULTIVIEW]; the target resolves it. */
+    val streamId: Long? = null,
 )
 
 @Serializable
@@ -41,6 +54,36 @@ object RemoteActions {
     const val NEXT = "next"
     const val PREVIOUS = "previous"
     const val SEEK = "seek"
+    const val NAVIGATE = "navigate"
+    const val SEARCH = "search"
+    const val MULTIVIEW = "multiview"
+}
+
+/**
+ * In-app destinations a paired controller may open: a fixed list of names, so
+ * a command can never ask for an arbitrary URL or activity.
+ */
+object RemoteNavigation {
+    const val LIVE = "live"
+    const val GUIDE = "guide"
+    const val MOVIES = "movies"
+    const val SERIES = "series"
+    const val SEARCH = "search"
+    const val MULTIVIEW = "multiview"
+    const val SETTINGS = "settings"
+    const val REMOTE = "remote"
+    const val BACK = "back"
+
+    /**
+     * Local only: opens the player on the device that asked for a hand-off.
+     * Kept out of [ALL], so a peer can never request it.
+     */
+    const val PLAYER = "player"
+
+    /** What a command from the wire may name. */
+    val ALL: Set<String> = linkedSetOf(
+        LIVE, GUIDE, MOVIES, SERIES, SEARCH, MULTIVIEW, SETTINGS, REMOTE, BACK,
+    )
 }
 
 /** The wire format, in one place so server and client cannot drift. */
@@ -49,6 +92,9 @@ object RemoteProtocol {
     const val HEADER_PIN = "X-Remote-Pin"
     const val PATH_STATE = "/state"
     const val PATH_COMMAND = "/command"
+
+    /** Longest ordinary search text a controller may send. */
+    const val MAX_SEARCH_TEXT = 120
 
     val json = Json {
         ignoreUnknownKeys = true
@@ -61,6 +107,17 @@ object RemoteProtocol {
         json.encodeToString(RemoteCommand.serializer(), command)
 
     fun replyBody(reply: RemoteReply): String = json.encodeToString(RemoteReply.serializer(), reply)
+
+    /**
+     * Ordinary search text: control characters dropped (a pasted newline or a
+     * NUL is never part of a query) and bounded. Null when nothing is left.
+     */
+    fun cleanSearchText(raw: String?): String? = raw
+        .orEmpty()
+        .filterNot { it.isISOControl() }
+        .trim()
+        .take(MAX_SEARCH_TEXT)
+        .ifBlank { null }
 
     /** Null when the body is not a command. */
     fun decodeCommand(body: String): RemoteCommand? =
@@ -85,4 +142,13 @@ interface RemoteTarget {
 
     /** True when the action made sense in the current state. */
     fun control(action: String, positionMs: Long?): Boolean
+
+    /**
+     * App intents from a paired controller (navigation, search, Multiview).
+     *
+     * Separate from [control] because they are not player transport, and
+     * defaulted so a target from an older build keeps serving the commands it
+     * knows: an unsupported one is a refusal, not a dead server.
+     */
+    fun companion(command: RemoteCommand): Boolean = false
 }

@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
@@ -62,6 +63,7 @@ import coil3.compose.AsyncImage
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.EpgSearchResult
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.remote.LiveCompanion
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.LoadingBox
@@ -74,6 +76,7 @@ import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
 import com.iptvplayer.feature.live.ChannelRow
 import com.iptvplayer.feature.common.FilterPill
+import com.iptvplayer.feature.guide.spoilerTitle
 
 /** Which group of results the viewer is looking at. */
 internal enum class SearchFilter { All, Channels, Programmes, Media }
@@ -101,6 +104,16 @@ fun SearchScreen(
     val channels = viewModel.channels.collectAsLazyPagingItems()
     val movies = viewModel.movies.collectAsLazyPagingItems()
     val series = viewModel.series.collectAsLazyPagingItems()
+
+    // Text typed on a paired phone remote. It only ever reaches the ordinary
+    // search query, never a PIN or password field; the field below is the one
+    // the viewer would have typed in.
+    val companionSearch by LiveCompanion.search.collectAsStateWithLifecycle()
+    LaunchedEffect(companionSearch) {
+        val text = companionSearch ?: return@LaunchedEffect
+        viewModel.onQueryChange(text)
+        LiveCompanion.consumeSearch(text)
+    }
 
     var filter by remember { mutableStateOf(SearchFilter.All) }
 
@@ -448,7 +461,7 @@ private fun MediaResult(
  * opening the programme still takes the viewer to its channel.
  */
 @Composable
-private fun ProgrammeResult(
+internal fun ProgrammeResult(
     result: EpgSearchResult,
     onClick: () -> Unit,
 ) {
@@ -466,7 +479,7 @@ private fun ProgrammeResult(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = result.program.title,
+                text = spoilerTitle(result.program.title),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,

@@ -14,6 +14,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -27,12 +30,16 @@ import com.iptvplayer.core.ui.components.PillButton
 import com.iptvplayer.core.ui.components.PillTone
 import com.iptvplayer.core.ui.components.SectionHeader
 import com.iptvplayer.core.ui.theme.AppSpacing
+import com.iptvplayer.feature.live.ChannelPickerDialog
 
 /**
  * Control what the other devices on the network play.
  *
  * The device list comes from mDNS; a device is opened with its PIN and then
- * driven with the same commands the protocol carries.
+ * driven with the same commands the protocol carries. Once connected, the
+ * phone is also a second screen: it reads the peer's now/next programme,
+ * moves the live session between both devices, sends a chosen channel to
+ * Multiview, and types into the peer's ordinary search.
  */
 @Composable
 fun RemoteScreen(viewModel: RemoteViewModel = hiltViewModel()) {
@@ -43,7 +50,11 @@ fun RemoteScreen(viewModel: RemoteViewModel = hiltViewModel()) {
     val remoteState by viewModel.remoteState.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val refused by viewModel.refused.collectAsStateWithLifecycle()
+    val notice by viewModel.notice.collectAsStateWithLifecycle()
     val nowPlaying by viewModel.nowPlaying.collectAsStateWithLifecycle()
+    val channelQuery by viewModel.channelQuery.collectAsStateWithLifecycle()
+    val channelResults by viewModel.channelResults.collectAsStateWithLifecycle()
+    var pickChannel by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -104,18 +115,14 @@ fun RemoteScreen(viewModel: RemoteViewModel = hiltViewModel()) {
                     color = MaterialTheme.colorScheme.primary,
                 )
                 remoteState?.let { state ->
-                    Text(
-                        text = state.title.ifBlank { "—" },
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    CompanionNowNext(state)
+                    CompanionMediaControls(state = state, onCommand = viewModel::send)
                 }
-                PillButton(
-                    label = stringResource(R.string.remote_send_current),
-                    onClick = viewModel::sendCurrent,
-                    tone = PillTone.Primary,
-                    enabled = nowPlaying != null,
-                    modifier = Modifier.fillMaxWidth(),
+                CompanionHandoff(
+                    state = remoteState,
+                    canSendToTv = nowPlaying != null,
+                    onSendToTv = viewModel::sendCurrent,
+                    onBringToPhone = viewModel::bringToPhone,
                 )
                 if (nowPlaying == null) {
                     Text(
@@ -124,16 +131,20 @@ fun RemoteScreen(viewModel: RemoteViewModel = hiltViewModel()) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Row(
+                PillButton(
+                    label = stringResource(com.iptvplayer.R.string.live_companion_send_to_multiview),
+                    onClick = { pickChannel = true },
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
-                ) {
-                    PillButton(stringResource(R.string.remote_previous), { viewModel.send(RemoteCommand(RemoteActions.PREVIOUS)) })
-                    PillButton(stringResource(R.string.remote_pause), { viewModel.send(RemoteCommand(RemoteActions.PAUSE)) })
-                    PillButton(stringResource(R.string.remote_resume), { viewModel.send(RemoteCommand(RemoteActions.RESUME)) })
-                    PillButton(stringResource(R.string.remote_next), { viewModel.send(RemoteCommand(RemoteActions.NEXT)) })
-                    PillButton(stringResource(R.string.remote_stop), { viewModel.send(RemoteCommand(RemoteActions.STOP)) })
-                }
+                )
+                CompanionNavigation(
+                    onNavigate = { target ->
+                        viewModel.send(RemoteCommand(RemoteActions.NAVIGATE, target = target))
+                    },
+                    onSearch = { text ->
+                        viewModel.send(RemoteCommand(RemoteActions.SEARCH, text = text))
+                    },
+                )
+                CompanionNoticeText(notice)
                 PillButton(
                     label = stringResource(R.string.remote_disconnect),
                     onClick = viewModel::disconnect,
@@ -154,5 +165,19 @@ fun RemoteScreen(viewModel: RemoteViewModel = hiltViewModel()) {
                 )
             }
         }
+    }
+
+    if (pickChannel) {
+        ChannelPickerDialog(
+            title = stringResource(com.iptvplayer.R.string.live_companion_pick_channel),
+            query = channelQuery,
+            results = channelResults,
+            onQueryChange = viewModel::setChannelQuery,
+            onPick = { stream ->
+                viewModel.sendToMultiview(stream)
+                pickChannel = false
+            },
+            onDismiss = { pickChannel = false },
+        )
     }
 }

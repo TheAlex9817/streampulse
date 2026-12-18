@@ -147,4 +147,16 @@ data class AppSettings(
      * HD windows fine; a weak box can turn it on to save decoders and data.
      */
     val floatingSdCap: Boolean = false,
+    /**
+     * Custom remote button mappings. All Default keeps every built-in key
+     * exactly as it was; only configured presses change behaviour.
+     */
+    val remoteButtons: RemoteButtonMappings = RemoteButtonMappings.Default,
+    /**
+     * Even out loudness between live channels. Off by default; it only runs on
+     * live TV and only on PCM audio the sink can read.
+     */
+    val liveVolumeLeveling: Boolean = false,
+    /** Bring speech forward on live channels. Off by default; live TV only. */
+    val liveDialogueEnhancement: Boolean = false,
 )

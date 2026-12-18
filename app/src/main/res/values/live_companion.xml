@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The phone companion of the live remote: second screen, hand-off, Multiview. -->
+<resources>
+    <string name="live_companion_now">Now: %1$s</string>
+    <string name="live_companion_next">Next: %1$s</string>
+    <string name="live_companion_seek_back">−15 s</string>
+    <string name="live_companion_seek_forward">+15 s</string>
+    <string name="live_companion_bring_to_phone">Bring to phone</string>
+    <string name="live_companion_send_to_multiview">Send channel to Multiview</string>
+    <string name="live_companion_pick_channel">Send a live channel to Multiview</string>
+    <string name="live_companion_search_hint">Text for the TV search</string>
+    <string name="live_companion_search_send">Send text</string>
+    <string name="live_companion_handed_off">Playing on this phone</string>
+    <string name="live_companion_channel_not_found">That channel is not in this phone\'s list</string>
+    <string name="live_companion_channel_ambiguous">Several channels share that name</string>
+    <string name="live_companion_live_only">Only live channels can move</string>
+    <string name="live_companion_nothing_playing">The TV is not playing anything</string>
+    <string name="live_companion_no_device">Connect to a device first</string>
+    <string name="live_companion_handoff_failed">The phone could not start it; the TV keeps playing</string>
+    <string name="live_companion_peer_changed">The TV changed; nothing was stopped</string>
+</resources>

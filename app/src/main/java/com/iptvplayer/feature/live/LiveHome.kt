@@ -34,6 +34,7 @@ import com.iptvplayer.core.ui.components.MonoLabel
 import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
+import com.iptvplayer.feature.guide.spoilerTitle
 import com.iptvplayer.feature.player.permittedLiveChannel
 
 /** One future programme shown for a channel that matters to the current profile. */
@@ -149,7 +150,7 @@ internal fun LiveHomeRow(
                     LiveHomeCard(
                         stream = stream,
                         eyebrow = stringResource(AppR.string.live_home_continue),
-                        title = stream.nowPlayingIn(nowPlaying)?.title ?: stream.displayName,
+                        title = liveNowTitle(stream, nowPlaying),
                         subtitle = stream.displayName,
                         onClick = { onOpen(stream) },
                     )
@@ -159,7 +160,7 @@ internal fun LiveHomeRow(
                 LiveHomeCard(
                     stream = stream,
                     eyebrow = stringResource(AppR.string.live_home_favourite),
-                    title = stream.nowPlayingIn(nowPlaying)?.title ?: stream.displayName,
+                    title = liveNowTitle(stream, nowPlaying),
                     subtitle = stream.displayName,
                     onClick = { onOpen(stream) },
                 )
@@ -171,7 +172,7 @@ internal fun LiveHomeRow(
                         AppR.string.live_home_next,
                         TimeFormat.time(next.program.startUtc),
                     ),
-                    title = next.program.title,
+                    title = spoilerTitle(next.program.title),
                     subtitle = next.channel.displayName,
                     onClick = { onOpen(next.channel) },
                 )
@@ -230,4 +231,11 @@ private fun LiveHomeCard(
             )
         }
     }
+}
+
+/** The channel's on-air title, masked while anti-spoiler is on. */
+@Composable
+private fun liveNowTitle(stream: Stream, nowPlaying: Map<String, EpgProgram>): String {
+    val program = stream.nowPlayingIn(nowPlaying) ?: return stream.displayName
+    return spoilerTitle(program.title)
 }

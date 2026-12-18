@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Guide: multi-event selection that opens Multiview. -->
+    <string name="guide_multiview_selected">%1$d events selected for Multiview</string>
+    <string name="guide_multiview_open">Open Multiview</string>
+    <string name="guide_multiview_clear">Clear selection</string>
+    <string name="guide_multiview_toggle">Add to Multiview</string>
+    <string name="guide_multiview_toggle_on">Remove from Multiview</string>
+
+    <!-- Stadium mode: audio pinned to one pane while focus moves. -->
+    <string name="sports_audio_pin">Pin audio to this pane</string>
+    <string name="sports_audio_unpin">Unpin audio</string>
+    <string name="sports_audio_pinned">Audio pinned</string>
+
+    <!-- Manual relative timing compensation per pane. -->
+    <string name="sports_timing_title">Timing compensation</string>
+    <string name="sports_timing_offset">%1$d s behind live</string>
+    <string name="sports_timing_delay">Delay %1$d s</string>
+    <string name="sports_timing_advance">Advance %1$d s</string>
+    <string name="sports_timing_reset">Back to live</string>
+    <string name="sports_timing_unavailable">Sync unavailable: this live stream has no seekable buffer.</string>
+    <string name="sports_timing_badge">%1$d s behind</string>
+    <string name="sports_selection_dropped">%1$d selected channels are locked or no longer available.</string>
+</resources>

@@ -40,6 +40,10 @@ import com.iptvplayer.core.tvhome.TvHomePublisher
 import com.iptvplayer.core.work.RecordingManager
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -114,11 +118,46 @@ private class GatedCatalogDao(
     )
 }
 
+/**
+ * Room query executor that can be closed to hold every queued call. A test
+ * uses it to suspend an adoption deterministically inside the session switch
+ * lock, instead of racing the scheduler.
+ */
+internal class GatedExecutor : Executor {
+    private val delegate = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "test-stack-query").apply { isDaemon = true }
+    }
+    private val lock = ReentrantLock()
+    private val gate = lock.newCondition()
+    private var openState = true
+
+    fun close() = lock.withLock { openState = false }
+
+    fun open() = lock.withLock {
+        openState = true
+        gate.signalAll()
+    }
+
+    override fun execute(command: Runnable) {
+        delegate.execute {
+            lock.withLock { while (!openState) gate.await() }
+            command.run()
+        }
+    }
+
+    fun shutdown() {
+        open()
+        delegate.shutdown()
+    }
+}
+
 /** Real dependencies over an in-memory Room database, for ViewModel tests. */
 internal class TestStack {
     val context: Context = RuntimeEnvironment.getApplication()
+    val queryExecutor = GatedExecutor()
     val db: AppDatabase = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
         .allowMainThreadQueries()
+        .setQueryExecutor(queryExecutor)
         .build()
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dir: File = Files.createTempDirectory("test-stack").toFile()
@@ -187,12 +226,45 @@ internal class TestStack {
         accountRefresher = accountRefresher,
     )
 
+    private var closed = false
+
+    /**
+     * Ends the app-scoped session before its dependencies die. A stop queued
+     * behind an in-flight adoption must actually finish and release its player
+     * while the database and DataStore are still alive; only then is the
+     * session scope cancelled and drained, so no continuation survives into
+     * the next test's sandbox.
+     */
     fun close() {
-        playbackSession.stop()
-        shadowOf(Looper.getMainLooper()).idle()
-        scope.cancel()
-        db.close()
-        dir.deleteRecursively()
+        if (closed) return
+        closed = true
+        var stopped = true
+        try {
+            val stop = playbackSession.stopTracked()
+            stopped = awaitCondition(timeoutMs = 10_000) { stop.isCompleted }
+        } finally {
+            playbackSession.cancelScopeForTest()
+            drainMainLooper()
+            db.close()
+            queryExecutor.shutdown()
+            scope.cancel()
+            dir.deleteRecursively()
+        }
+        check(stopped) {
+            "PlaybackSessionController.stop did not complete in 10s during teardown"
+        }
+    }
+
+    /** Runs queued main-looper work until it stays quiet for a few rounds. */
+    private fun drainMainLooper(quietRounds: Int = 3, timeoutMs: Long = 2_000) {
+        val looper = shadowOf(Looper.getMainLooper())
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var quiet = 0
+        while (quiet < quietRounds && System.currentTimeMillis() < deadline) {
+            quiet = if (looper.isIdle) quiet + 1 else 0
+            looper.idle()
+            Thread.sleep(10)
+        }
     }
 }
 

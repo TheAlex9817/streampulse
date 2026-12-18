@@ -10,8 +10,11 @@ import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.player.AspectRatioMode
 import com.iptvplayer.core.player.StreamInfo
+import com.iptvplayer.core.player.timeshift.InstantReplay
 import com.iptvplayer.core.ui.theme.IptvTheme
+import com.iptvplayer.feature.guide.SpoilerMode
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -32,6 +35,11 @@ import kotlin.math.max
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlayerControlsTest {
     @get:Rule val compose = createComposeRule()
+
+    @After
+    fun resetSpoilerMode() {
+        SpoilerMode.reset()
+    }
 
     @Test
     fun eachMenuSuspendsTheCountdownAndDismissalStartsAFreshOne() {
@@ -74,7 +82,8 @@ class PlayerControlsTest {
                     isLive = true, seekable = false, timeshiftEdgeMs = 0, onGoLive = {},
                     mainControlFocus = focus, onBack = {}, onPrevious = {}, onPlayPause = {},
                     onNext = {}, onChannels = {}, onAspectRatio = {}, onInfo = {},
-                    onEnterPip = {}, onAddFloating = {},
+                    onEnterPip = {}, onAddFloating = {}, replayWindow = null, casting = false,
+                    onReplay = {}, replayNotice = null,
                 )
             }
         }
@@ -126,6 +135,55 @@ class PlayerControlsTest {
         compose.onNodeWithText("Next ${TimeFormat.time(NEXT_START_UTC)} · Midnight News").assertIsDisplayed()
         compose.onNodeWithText("1080p · HEVC · 4.3 Mbps").assertIsDisplayed()
         compose.onNodeWithText("Go live").assertIsDisplayed()
+    }
+
+    @Test
+    fun replayControlsEnableOnlyWhenTheLocalWindowCoversTheRewind() {
+        var requested = 0
+        compose.setContentOverlay(
+            playing = true,
+            positionMs = 58_000L,
+            replayWindow = InstantReplay.Window(
+                playlistUrl = "http://127.0.0.1:1234/index.m3u8",
+                windowMs = 60_000L,
+                durationMs = 60_000L,
+            ),
+            onReplay = { requested = it },
+        )
+        compose.waitForIdle()
+        compose.onNodeWithText("Replay 15s").assertIsEnabled().performClick()
+        compose.onNodeWithText("Replay 30s").assertIsEnabled()
+        compose.runOnIdle { assertEquals(15, requested) }
+    }
+
+    @Test
+    fun replayControlsAreDisabledWhenTheLocalWindowIsTooShort() {
+        compose.setContentOverlay(
+            playing = true,
+            positionMs = 58_000L,
+            replayWindow = InstantReplay.Window(
+                playlistUrl = "http://127.0.0.1:1234/index.m3u8",
+                windowMs = 10_000L,
+                durationMs = 60_000L,
+            ),
+        )
+        compose.waitForIdle()
+        compose.onNodeWithText("Replay 15s").assertIsNotEnabled()
+        compose.onNodeWithText("Replay 30s").assertIsNotEnabled()
+    }
+
+    @Test
+    fun replayControlsAreDisabledWithoutALocalWindow() {
+        compose.setContentOverlay(playing = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Replay 15s").assertIsNotEnabled()
+    }
+
+    @Test
+    fun anUnavailableReplaySaysWhyUnderTheControls() {
+        compose.setContentOverlay(playing = true, replayNotice = "Not enough buffered video yet")
+        compose.waitForIdle()
+        compose.onNodeWithText("Not enough buffered video yet").assertIsDisplayed()
     }
 
     @Test
@@ -206,9 +264,100 @@ class PlayerControlsTest {
         compose.onNodeWithText("No programme information").assertIsDisplayed()
     }
 
+    @Test
+    fun antiSpoilerToggleHidesProgrammeTitlesButKeepsIdentityQualityAndProgress() {
+        SpoilerMode.reset()
+        compose.setContentOverlay(playing = true, includeProgramme = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Noir Marathon").assertIsDisplayed()
+        compose.onNodeWithText("Next ${TimeFormat.time(NEXT_START_UTC)} · Midnight News")
+            .assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Turn on anti-spoiler").performClick()
+        compose.waitForIdle()
+
+        assertTrue(compose.onAllNodesWithText("Noir Marathon").fetchSemanticsNodes().isEmpty())
+        assertTrue(
+            compose.onAllNodesWithText("Midnight News", substring = true).fetchSemanticsNodes().isEmpty(),
+        )
+        compose.onNodeWithText("Hidden programme").assertIsDisplayed()
+        compose.onNodeWithText("Cinema Noir HD").assertIsDisplayed()
+        compose.onNodeWithText("1080p · HEVC · 4.3 Mbps").assertIsDisplayed()
+        compose.onNodeWithText("Go live").assertIsDisplayed()
+        compose.onNodeWithText("Hides guide titles in the app, not the video").assertIsDisplayed()
+        assertTrue(
+            "progress must survive the masking",
+            compose.onAllNodes(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
+            ).fetchSemanticsNodes().isNotEmpty(),
+        )
+
+        compose.onNodeWithContentDescription("Turn off anti-spoiler").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Noir Marathon").assertIsDisplayed()
+    }
+
+    @Test
+    fun zapOsdHidesProgrammeTitlesWhileAntiSpoilerIsOn() {
+        SpoilerMode.reset()
+        val now = System.currentTimeMillis()
+        val current = EpgProgram(
+            playlistId = 1,
+            xmltvChannelId = "noir",
+            title = "Noir Marathon",
+            startUtc = now - 15 * 60_000L,
+            endUtc = now + 45 * 60_000L,
+        )
+        val next = EpgProgram(
+            playlistId = 1,
+            xmltvChannelId = "noir",
+            title = "Midnight News",
+            startUtc = current.endUtc,
+            endUtc = current.endUtc + 30 * 60_000L,
+        )
+        val stream = Stream(
+            playlistId = 1,
+            uid = "noir",
+            name = "Cinema Noir HD",
+            streamUrl = "",
+            channelNumber = 3,
+        )
+        compose.setContent {
+            IptvTheme(isTv = true) {
+                ZapOsd(stream = stream, now = current, next = next)
+            }
+        }
+        compose.onNodeWithText("Noir Marathon", substring = true).assertIsDisplayed()
+
+        compose.runOnIdle { SpoilerMode.toggle() }
+        compose.waitForIdle()
+
+        assertTrue(
+            compose.onAllNodesWithText("Noir Marathon", substring = true).fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(
+            compose.onAllNodesWithText("Midnight News", substring = true).fetchSemanticsNodes().isEmpty(),
+        )
+        compose.onNodeWithText("Cinema Noir HD").assertIsDisplayed()
+        compose.onNodeWithText(
+            TimeFormat.range(current.startUtc, current.endUtc),
+            substring = true,
+        ).assertIsDisplayed()
+        assertTrue(
+            "progress must survive the masking",
+            compose.onAllNodes(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
+            ).fetchSemanticsNodes().isNotEmpty(),
+        )
+    }
+
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.setContentOverlay(
         playing: Boolean,
         includeProgramme: Boolean = false,
+        positionMs: Long = 178_000L,
+        replayWindow: com.iptvplayer.core.player.timeshift.InstantReplay.Window? = null,
+        replayNotice: String? = null,
+        onReplay: (Int) -> Unit = {},
     ) {
         val now = mutableStateOf<EpgProgram?>(null)
         val stream = Stream(
@@ -218,7 +367,7 @@ class PlayerControlsTest {
             streamUrl = "",
             channelNumber = 3,
         )
-        val position = MutableStateFlow(178_000L)
+        val position = MutableStateFlow(positionMs)
         val buffered = MutableStateFlow(180_000L)
         val menus = PlayerMenus()
         val focus = FocusRequester()
@@ -260,7 +409,8 @@ class PlayerControlsTest {
                     mainControlFocus = focus, onBack = {}, onPrevious = {},
                     onPlayPause = {}, onNext = {}, onChannels = {},
                     onAspectRatio = {}, onInfo = {}, onEnterPip = {},
-                    onAddFloating = {},
+                    onAddFloating = {}, replayWindow = replayWindow, casting = false,
+                    onReplay = onReplay, replayNotice = replayNotice,
                 )
             }
         }

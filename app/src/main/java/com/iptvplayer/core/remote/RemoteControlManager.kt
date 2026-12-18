@@ -8,12 +8,16 @@ import android.os.Looper
 import android.provider.Settings
 import androidx.core.net.toUri
 import com.iptvplayer.MainActivity
+import com.iptvplayer.R
 import com.iptvplayer.core.common.bestEffort
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.di.ApplicationScope
 import com.iptvplayer.core.playback.PlaybackSessionController
+import com.iptvplayer.core.security.ParentalGate
 import com.iptvplayer.core.sync.LanAddress
+import com.iptvplayer.feature.guide.SpoilerMode
+import com.iptvplayer.feature.guide.spoilerSafeCompanionState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -42,6 +46,7 @@ class RemoteControlManager @Inject constructor(
     private val settings: SettingsRepository,
     private val catalog: CatalogRepository,
     private val playbackSession: PlaybackSessionController,
+    private val parentalGate: ParentalGate,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
 
@@ -68,12 +73,20 @@ class RemoteControlManager @Inject constructor(
         override fun state(): RemoteState {
             val now = playbackSession.nowPlaying.value
             val playing = playbackSession.playing.value
-            return RemoteState(
-                device = _status.value.deviceName,
-                title = now?.title.orEmpty(),
-                playing = playing,
-                positionMs = if (playing) playbackSession.positionMs() else 0L,
-                kind = now?.kind?.name ?: "LIVE",
+            return spoilerSafeCompanionState(
+                state = RemoteState(
+                    device = _status.value.deviceName,
+                    title = now?.title.orEmpty(),
+                    playing = playing,
+                    positionMs = if (playing) playbackSession.positionMs() else 0L,
+                    kind = now?.kind?.name ?: "LIVE",
+                    // The player already keeps now/next with the channel's guide
+                    // offset applied; the companion only reads it.
+                    nowTitle = playbackSession.now.value?.title,
+                    nextTitle = playbackSession.next.value?.title,
+                ),
+                enabled = SpoilerMode.enabled,
+                placeholder = context.getString(R.string.spoiler_hidden_programme),
             )
         }
 
@@ -109,6 +122,52 @@ class RemoteControlManager @Inject constructor(
             }
             return true
         }
+
+        /**
+         * Navigation, ordinary search text and Multiview from the paired
+         * phone. Runs on the server's thread, so the catalogue read blocks
+         * here (never the UI) exactly like [play] does.
+         */
+        override fun companion(command: RemoteCommand): Boolean = when (command.action) {
+            RemoteActions.NAVIGATE -> openSection(command.target.orEmpty())
+            RemoteActions.SEARCH -> command.text?.takeIf { it.isNotBlank() }?.let { text ->
+                LiveCompanion.search(text)
+                wake()
+                true
+            } ?: false
+            RemoteActions.MULTIVIEW -> openMultiview(command)
+            else -> false
+        }
+    }
+
+    /**
+     * Opens a section of this app, from the fixed list the protocol allows.
+     * The phone never types into another app and never asks for a URL.
+     */
+    private fun openSection(target: String): Boolean {
+        if (target !in RemoteNavigation.ALL) return false
+        LiveCompanion.navigate(target)
+        wake()
+        return true
+    }
+
+    /**
+     * Puts one live channel in Multiview. The channel is resolved here, on
+     * this device's catalogue, and re-checked against the parental policy:
+     * the id or name the phone sent is a hint, this device decides.
+     */
+    private fun openMultiview(command: RemoteCommand): Boolean {
+        val stream = runBlocking { resolveMultiviewChannel(command, catalog, parentalGate) } ?: return false
+        LiveCompanion.navigate(RemoteNavigation.MULTIVIEW, listOf(stream.id))
+        wake()
+        return true
+    }
+
+    /** Shows the app so the command the phone sent is actually seen. */
+    private fun wake() {
+        val intent = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        main.post { bestEffort { context.startActivity(intent) } }
     }
 
     /** Follows the setting from app start on, so a device restores its server. */

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="remote_buttons_title">Remote buttons</string>
+    <string name="remote_buttons_summary">Live TV only. Assign an action to the short, long and double press of a button. While the on-screen controls or a menu are open the D-pad keeps navigating them, and Back, digits and the system keys are never remapped.</string>
+    <string name="remote_buttons_key">Button</string>
+    <string name="remote_buttons_reset">Restore defaults</string>
+
+    <string name="remote_press_short">Short press</string>
+    <string name="remote_press_long">Long press</string>
+    <string name="remote_press_double">Double press</string>
+
+    <string name="remote_button_up">Up</string>
+    <string name="remote_button_down">Down</string>
+    <string name="remote_button_left">Left</string>
+    <string name="remote_button_right">Right</string>
+    <string name="remote_button_ok">OK</string>
+    <string name="remote_button_channel_up">Channel +</string>
+    <string name="remote_button_channel_down">Channel −</string>
+    <string name="remote_button_play_pause">Play / pause</string>
+    <string name="remote_button_next">Next</string>
+    <string name="remote_button_previous">Previous</string>
+    <string name="remote_button_rewind">Rewind</string>
+    <string name="remote_button_fast_forward">Fast forward</string>
+
+    <string name="remote_action_default">Keep default</string>
+    <string name="remote_action_next_channel">Next channel</string>
+    <string name="remote_action_previous_channel">Previous channel</string>
+    <string name="remote_action_seek_forward">Seek forward</string>
+    <string name="remote_action_seek_backward">Seek back</string>
+    <string name="remote_action_play_pause">Play / pause</string>
+    <string name="remote_action_toggle_controls">Show / hide controls</string>
+    <string name="remote_action_open_channel_list">Channel list</string>
+    <string name="remote_action_toggle_info">Stream info</string>
+</resources>

@@ -1,8 +1,14 @@
 package com.iptvplayer.core.data.backup
 
 import com.iptvplayer.core.data.model.PlaylistType
+import com.iptvplayer.core.data.prefs.ButtonMapping
 import com.iptvplayer.core.data.prefs.OutputFormat
+import com.iptvplayer.core.data.prefs.RemoteAction
+import com.iptvplayer.core.data.prefs.RemoteButton
+import com.iptvplayer.core.data.prefs.RemoteButtonMappings
 import com.iptvplayer.core.data.prefs.ThemeMode
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -123,5 +129,124 @@ class BackupManagerTest {
 
         assertEquals("user", draft.username)
         assertEquals("pass", draft.password)
+    }
+
+    @Test
+    fun `a backup written before the custom remote still loads`() {
+        // The field is absent: the restore must read it as the stock remote.
+        val old = """
+            {
+              "version": 1,
+              "settings": {
+                "themeMode": "Dark",
+                "useHardwareDecoding": true,
+                "bufferSizeMs": 3000,
+                "lowLatencyMode": false,
+                "userAgent": "",
+                "outputFormat": "TS",
+                "autoRefreshEnabled": true,
+                "refreshIntervalHours": 6,
+                "epgSyncEnabled": true,
+                "epgDaysToKeep": 3,
+                "keepEpgHistoryHours": 12,
+                "preferredAudioLanguage": "",
+                "parentalPin": null
+              }
+            }
+        """.trimIndent()
+
+        val backup = json.decodeFromString<Backup>(old)
+
+        assertEquals("", backup.settings?.remoteButtons)
+        assertEquals(
+            RemoteButtonMappings.Default,
+            RemoteButtonMappings.decode(backup.settings?.remoteButtons),
+        )
+    }
+
+    @Test
+    fun `the custom remote survives a backup round trip`() {
+        val mappings = RemoteButtonMappings.Default
+            .with(RemoteButton.Ok, ButtonMapping(long = RemoteAction.OpenChannelList))
+            .with(RemoteButton.ChannelUp, ButtonMapping(short = RemoteAction.NextChannel))
+        val settings = BackupSettings(
+            themeMode = "Dark",
+            useHardwareDecoding = true,
+            bufferSizeMs = 1500,
+            lowLatencyMode = false,
+            userAgent = "",
+            outputFormat = "TS",
+            autoRefreshEnabled = true,
+            refreshIntervalHours = 6,
+            epgSyncEnabled = true,
+            epgDaysToKeep = 3,
+            keepEpgHistoryHours = 12,
+            preferredAudioLanguage = "",
+            parentalPin = null,
+            remoteButtons = mappings.encode(),
+        )
+
+        val written = Json.encodeToString(Backup(settings = settings))
+        val restored = json.decodeFromString<Backup>(written).settings
+
+        assertEquals(mappings, RemoteButtonMappings.decode(restored?.remoteButtons))
+    }
+
+    @Test
+    fun `a backup written before the live audio settings still loads`() {
+        // The fields are absent: an older file must restore as "both off",
+        // which is also the default of the app.
+        val old = """
+            {
+              "version": 1,
+              "settings": {
+                "themeMode": "Dark",
+                "useHardwareDecoding": true,
+                "bufferSizeMs": 3000,
+                "lowLatencyMode": false,
+                "userAgent": "",
+                "outputFormat": "TS",
+                "autoRefreshEnabled": true,
+                "refreshIntervalHours": 6,
+                "epgSyncEnabled": true,
+                "epgDaysToKeep": 3,
+                "keepEpgHistoryHours": 12,
+                "preferredAudioLanguage": "",
+                "parentalPin": null
+              }
+            }
+        """.trimIndent()
+
+        val backup = json.decodeFromString<Backup>(old)
+
+        assertEquals(false, backup.settings?.liveVolumeLeveling)
+        assertEquals(false, backup.settings?.liveDialogueEnhancement)
+    }
+
+    @Test
+    fun `the live audio settings survive a backup round trip`() {
+        val settings = BackupSettings(
+            themeMode = "Dark",
+            useHardwareDecoding = true,
+            bufferSizeMs = 1500,
+            lowLatencyMode = false,
+            userAgent = "",
+            outputFormat = "TS",
+            autoRefreshEnabled = true,
+            refreshIntervalHours = 6,
+            epgSyncEnabled = true,
+            epgDaysToKeep = 3,
+            keepEpgHistoryHours = 12,
+            preferredAudioLanguage = "",
+            parentalPin = null,
+            liveVolumeLeveling = true,
+            liveDialogueEnhancement = true,
+        )
+
+        val written = Json.encodeToString(Backup(settings = settings))
+        val restored = json.decodeFromString<Backup>(written).settings
+
+        assertEquals(true, restored?.liveVolumeLeveling)
+        assertEquals(true, restored?.liveDialogueEnhancement)
     }
 }
