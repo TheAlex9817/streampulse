@@ -367,10 +367,10 @@ fun ChannelLogo(
         contentAlignment = Alignment.Center,
     ) {
         val providerUrl = remember(url) { sanitizeImageUrl(url) }
+        var providerFailed by remember(providerUrl) { mutableStateOf(false) }
         // Offline iptv-org index: a real logo by channel name when the panel's
         // own URL is missing or dead.
-        val publicUrl = remember(name) { PublicLogoIndex.resolve(name) }
-        var providerFailed by remember(providerUrl) { mutableStateOf(false) }
+        val publicUrl = rememberFallbackLogoUrl(providerUrl, providerFailed, name)
         var publicFailed by remember(publicUrl) { mutableStateOf(false) }
         val shown = when {
             !providerUrl.isNullOrBlank() && !providerFailed -> providerUrl
@@ -400,6 +400,27 @@ fun ChannelLogo(
             )
         }
     }
+}
+
+/**
+ * The public-index logo for a channel, resolved only when the provider URL is
+ * missing or has failed. The lookup is remembered by channel name, so a
+ * changed channel resolves again and a recomposition of the same one does not.
+ */
+@Composable
+internal fun rememberFallbackLogoUrl(
+    providerUrl: String?,
+    providerFailed: Boolean,
+    name: String?,
+    resolvePublic: (String?) -> String? = PublicLogoIndex::resolve,
+): String? {
+    if (!providerUrl.isNullOrBlank() && !providerFailed) return null
+    val publicUrl = remember(name) { resolvePublic(name) }
+    // The provider URL already failed and the index points at the same
+    // string: showing it again would retry it forever. Checked outside
+    // remember(name), so a changed provider URL can still use it.
+    if (providerFailed && publicUrl == providerUrl) return null
+    return publicUrl
 }
 
 /** Looks up the programme on air for a stream inside a now-playing map. */
