@@ -39,6 +39,7 @@ import com.iptvplayer.core.data.prefs.AppSettings
 import com.iptvplayer.core.player.timeshift.InstantReplay
 import com.iptvplayer.core.player.timeshift.LiveWindow
 import com.iptvplayer.core.player.timeshift.TimeshiftSession
+import com.iptvplayer.core.player.timeshift.isRetiredTimeshiftSegment
 import com.iptvplayer.core.data.remote.isUntrustedCertificate
 import com.iptvplayer.core.data.remote.sslFailureMessage
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -230,6 +231,10 @@ class IptvPlayer(
                 onTimeshiftFailed(failedProxy)
                 return
             }
+            // A segment an older playlist still named can be retired before
+            // the request lands: reload the healthy window instead of
+            // treating it as a failed source.
+            if (reloadRetiredSegment(error)) return
             // A transient network failure gets its backoff retries before the
             // source is written off: skipping to another line on the first
             // timeout would abandon a provider that was about to recover.
@@ -758,6 +763,36 @@ class IptvPlayer(
         directLiveFallback = true
         _state.update { it.copy(timeshiftEdgeMs = 0, seekable = false) }
         prepare(attempts.getOrNull(attemptIndex))
+    }
+
+    /**
+     * Reloads the loopback playlist when the error is a segment the retire
+     * queue already deleted. The window is healthy and only the file named by
+     * an older playlist is gone, so this stays silent: it is not a provider
+     * failure and must not cost an attempt or a stability mark.
+     *
+     * Rate-limited by the shared recovery cooldown so a store that keeps losing
+     * listed segments cannot turn into an endless prepare loop; after that the
+     * normal ladder (which also re-opens the window) takes over.
+     */
+    private fun reloadRetiredSegment(error: PlaybackException): Boolean {
+        val window = timeshift ?: return false
+        if (directLiveFallback) return false
+        val http = error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+            ?: return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!StallDetector.canRecover(now, lastStallRecoveryMs)) return false
+        if (!isRetiredTimeshiftSegment(
+                http.responseCode,
+                http.dataSpec.uri.toString(),
+                window.source()?.playlistUrl,
+            )
+        ) {
+            return false
+        }
+        lastStallRecoveryMs = now
+        prepare(attempts.getOrNull(attemptIndex))
+        return true
     }
 
     /**

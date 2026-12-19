@@ -241,6 +241,20 @@ class TimeshiftSessionTest {
     }
 
     @Test
+    fun `a 404 under the window's own origin is a retired segment, not a source failure`() {
+        val playlist = "http://127.0.0.1:9000/index.m3u8"
+        assertTrue(isRetiredTimeshiftSegment(404, "http://127.0.0.1:9000/seg_7.ts", playlist))
+        // The upstream's own 404 is a real source failure.
+        assertFalse(isRetiredTimeshiftSegment(404, "http://panel/live/1.ts", playlist))
+        // Another session's loopback (a rebuilt window) is not this window.
+        assertFalse(isRetiredTimeshiftSegment(404, "http://127.0.0.1:9001/seg_7.ts", playlist))
+        // Other proxy statuses are not a retired segment.
+        assertFalse(isRetiredTimeshiftSegment(503, "http://127.0.0.1:9000/index.m3u8", playlist))
+        assertFalse(isRetiredTimeshiftSegment(404, null, playlist))
+        assertFalse(isRetiredTimeshiftSegment(404, "http://127.0.0.1:9000/seg_7.ts", null))
+    }
+
+    @Test
     fun `close defers session directory deletion to the cleanup executor`() {
         val root = tempRoot()
         val queued = ArrayList<Runnable>()

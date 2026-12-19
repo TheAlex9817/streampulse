@@ -290,6 +290,26 @@ data class TimeshiftSource(
         }
 }
 
+/**
+ * True when the loopback proxy answered 404 for a URL under its own playlist.
+ *
+ * The ring only lists segments it still holds, but a player can still be
+ * reading an older playlist: the segment is evicted, its retire grace runs out
+ * and the file is deleted before the request lands. The window itself is
+ * healthy, so this is not a source failure: reloading the playlist (which lists
+ * only present segments) is the recovery, not the attempt ladder.
+ */
+internal fun isRetiredTimeshiftSegment(
+    responseCode: Int,
+    failedUrl: String?,
+    playlistUrl: String?,
+): Boolean {
+    if (responseCode != 404) return false
+    val failed = failedUrl ?: return false
+    val playlist = playlistUrl ?: return false
+    return failed.startsWith("${playlist.substringBeforeLast('/')}/")
+}
+
 private val timeshiftCleanupExecutor: Executor =
     Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "timeshift-cleanup").apply { isDaemon = true }

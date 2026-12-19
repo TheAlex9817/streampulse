@@ -1,5 +1,7 @@
 package com.iptvplayer.core.player.timeshift
 
+import androidx.media3.common.PlaybackException
+import com.iptvplayer.core.player.ReconnectPolicy
 import java.net.HttpURLConnection
 import java.net.Socket
 import java.net.URL
@@ -204,20 +206,35 @@ class TimeshiftServerTest {
     }
 
     @Test
-    fun `a segment evicted from ring and store is a 404 after its grace`() {
+    fun `a late reader of a retired segment gets a 404 the player cannot retry`() {
         val ring = TimeshiftRing(budgetBytes = 3_000L, segmentSeconds = 1.0)
         val store = MemorySegmentStore()
         val server = TimeshiftServer(ring, store, "http://upstream/live.ts", firstSegmentWaitMs = 100)
         server.start()
         try {
-            repeat(4) { n ->
+            repeat(3) { n ->
                 ring.add(segment(n.toLong()))
                 store.put("seg_$n.ts", ByteArray(16))
             }
-            // The tight budget evicted seg_0, and its 10 s grace is over: the
-            // file is gone while a playlist a slow client still holds names it.
+            // What the player was served and still holds.
+            val (_, playlist) = get(server.playlistUrl())
+            assertTrue(playlist.contains("seg_0.ts"))
+
+            // Another publish over the budget evicts seg_0, and its 10 s
+            // retire grace runs out: the session deletes the file.
+            ring.add(TimeshiftSegment(sequence = 3, name = "seg_3.ts", bytes = 3_000, seconds = 1.0))
+            store.put("seg_3.ts", ByteArray(16))
             store.remove("seg_0.ts")
+
+            // The late reader asks for a segment its playlist named: the
+            // channel is healthy, only the file is gone.
             assertEquals(404, getBytes("http://127.0.0.1:${portOf(server)}/seg_0.ts").first)
+            // Media3 retries the same segment URL with backoff and then
+            // surfaces the error. Whether it reports it as a bad HTTP status
+            // or a missing file, the app's reconnect policy does not retry it:
+            // without a player-side reload only the attempt ladder is left.
+            assertFalse(ReconnectPolicy.isRetriable(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
+            assertFalse(ReconnectPolicy.isRetriable(PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND))
         } finally {
             server.stop()
         }
