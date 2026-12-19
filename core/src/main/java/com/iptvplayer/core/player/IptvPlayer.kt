@@ -595,6 +595,9 @@ class IptvPlayer(
                     failForGood()
                 }
             }
+            // A recovery re-prepared the stream, and prepare() already posted
+            // the next tick: posting again would fork a second permanent chain.
+            mainHandler.removeCallbacks(this)
             mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
         }
     }
@@ -1116,7 +1119,10 @@ class IptvPlayer(
         startPositionMs = 0L
         player.prepare()
         player.playWhenReady = true
-        // Every prepare supersedes a retry posted for the previous window.
+        // Every prepare supersedes a retry posted for the previous window: a
+        // backoff reconnect or an ended-window reopen would otherwise prepare
+        // the same attempt a second time.
+        mainHandler.removeCallbacks(reconnect)
         mainHandler.removeCallbacks(reopenEnded)
         mainHandler.removeCallbacks(stallWatchdog)
         mainHandler.postDelayed(stallWatchdog, WATCHDOG_INTERVAL_MS)
