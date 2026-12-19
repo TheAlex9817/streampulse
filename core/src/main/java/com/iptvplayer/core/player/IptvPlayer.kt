@@ -308,6 +308,13 @@ class IptvPlayer(
     val activePlayer: Player
         get() = if (_isCasting.value && castPlayer != null) castPlayer else exoPlayer
 
+    // Picture filters are changed live from the player menu: each setter keeps
+    // the other one and re-applies the combined pass list. Declared before the
+    // init block below, which already applies them: Kotlin initialises in
+    // textual order, so a later declaration would be read as null here.
+    private var imagePreset = settings.imagePreset
+    private var sharpening = settings.videoSharpening
+
     init {
         castPlayer?.setSessionAvailabilityListener(object : SessionAvailabilityListener {
             override fun onCastSessionAvailable() {
@@ -628,11 +635,6 @@ class IptvPlayer(
     /** Per-player decoder choice: this channel's, else the global setting. */
     @Volatile
     private var softwareOnly = !settings.useHardwareDecoding
-
-    // Picture filters are changed live from the player menu: each setter keeps
-    // the other one and re-applies the combined pass list.
-    private var imagePreset = settings.imagePreset
-    private var sharpening = settings.videoSharpening
 
     fun play(
         stream: Stream,
