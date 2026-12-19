@@ -54,6 +54,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -425,7 +430,19 @@ internal fun LiveContent(
     // render channels it still permits.
     val permittedHome = home.filtered(previewGuard::isPermitted)
 
-    Column(modifier = modifier) {
+    // A viewer who already pressed a direction or OK owns the focus: a list
+    // that finishes loading later must not take it back. Only the untouched
+    // screen (coming back from the player) gets the automatic restore.
+    var viewerNavigated by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier.onPreviewKeyEvent { event ->
+            if (event.type == KeyEventType.KeyDown && event.key.isViewerNavigation()) {
+                viewerNavigated = true
+            }
+            false
+        },
+    ) {
         FeaturedSection(
             paged = channels,
             focused = focused,
@@ -508,6 +525,7 @@ internal fun LiveContent(
                     previewController.onFocus(null)
                 }
             },
+            viewerNavigated = viewerNavigated,
             modifier = Modifier.weight(1f),
         )
     }
@@ -913,6 +931,7 @@ private fun ChannelGrid(
     onPreview: (Stream) -> Unit,
     onFocused: (Stream) -> Unit,
     onBlurred: (Stream) -> Unit,
+    viewerNavigated: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val refresh = items.loadState.refresh
@@ -942,9 +961,11 @@ private fun ChannelGrid(
             // Coming back from the player must land on the channel that was
             // playing, not on whatever happens to be first. The scroll and the
             // id live in the ViewModel because this screen is disposed while the
-            // player is on top.
-            LaunchedEffect(items.itemCount, lastPosition?.id) {
+            // player is on top. A viewer who already pressed a key chose the
+            // focus: the late load only restores an untouched screen.
+            LaunchedEffect(items.itemCount, lastPosition?.id, viewerNavigated) {
                 val saved = lastPosition ?: return@LaunchedEffect
+                if (viewerNavigated) return@LaunchedEffect
                 if (restored) return@LaunchedEffect
                 val loaded = items.itemSnapshotList.items.any { it.id == saved.id }
                 if (!loaded) return@LaunchedEffect
@@ -995,6 +1016,14 @@ private fun ChannelGrid(
             }
         }
     }
+}
+
+/** The keys a viewer uses to move and confirm: they mean the viewer chose the focus. */
+private fun Key.isViewerNavigation(): Boolean = when (this) {
+    Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight,
+    Key.DirectionCenter, Key.Enter, Key.NumPadEnter,
+    -> true
+    else -> false
 }
 
 /**
