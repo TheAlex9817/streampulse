@@ -206,6 +206,29 @@ class TimeshiftServerTest {
     }
 
     @Test
+    fun `a connecting window answers 503 and serves the playlist once a segment arrives`() {
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
+        val store = MemorySegmentStore()
+        val server = TimeshiftServer(ring, store, "http://upstream/live.ts", firstSegmentWaitMs = 100)
+        server.start()
+        try {
+            // The empty ring is the only reason for the 503: the window is
+            // still open and the upstream connection is still the only one.
+            assertEquals(503, getNoRedirect(server.playlistUrl()).first)
+
+            // One segment published moments later is served by the same
+            // window. A player that walked away from the 503 never sees it.
+            ring.add(segment(0))
+            store.put("seg_0.ts", ByteArray(16))
+            val (code, body) = get(server.playlistUrl())
+            assertEquals(200, code)
+            assertTrue(body.contains("seg_0.ts"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun `a late reader of a retired segment gets a 404 the player cannot retry`() {
         val ring = TimeshiftRing(budgetBytes = 3_000L, segmentSeconds = 1.0)
         val store = MemorySegmentStore()

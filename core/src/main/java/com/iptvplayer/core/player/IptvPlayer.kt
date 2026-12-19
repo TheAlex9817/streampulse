@@ -236,10 +236,24 @@ class IptvPlayer(
             // the request lands: reload the healthy window instead of
             // treating it as a failed source.
             if (reloadRetiredSegment(error)) return
+            // A loopback 503 is the proxy saying "the upstream is still
+            // connecting", not a dead source: every ladder attempt would
+            // re-open the same playlist URL and exhaust it without ever
+            // trying the upstream. It gets the same bounded backoff as a
+            // network hiccup, which keeps the one provider connection.
+            val http = error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+            val proxyNotReady = ReconnectPolicy.isProxyNotReady(
+                errorCode = error.errorCode,
+                responseCode = http?.responseCode,
+                failedUrl = http?.dataSpec?.uri?.toString(),
+                playlistUrl = timeshift?.source()?.takeIf { it.servesProxy }?.playlistUrl,
+            )
             // A transient network failure gets its backoff retries before the
             // source is written off: skipping to another line on the first
             // timeout would abandon a provider that was about to recover.
-            if (current?.kind == StreamKind.LIVE && ReconnectPolicy.isRetriable(error.errorCode)) {
+            if (current?.kind == StreamKind.LIVE &&
+                (proxyNotReady || ReconnectPolicy.isRetriable(error.errorCode))
+            ) {
                 val delay = ReconnectPolicy.delayMs(networkRetries + 1)
                 if (delay != null) {
                     reportLiveSource(SourceEvent.INTERRUPTED)

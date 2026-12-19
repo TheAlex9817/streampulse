@@ -24,6 +24,24 @@ object ReconnectPolicy {
     }
 
     /**
+     * A 503 from the loopback timeshift proxy is not a dead source: the proxy
+     * answers "not ready" while its upstream is still connecting. Retrying it
+     * with the same bounded backoff keeps the one provider connection; walking
+     * the ladder instead re-opens the same playlist URL for every attempt and
+     * exhausts it without ever trying the upstream.
+     */
+    fun isProxyNotReady(
+        errorCode: Int,
+        responseCode: Int?,
+        failedUrl: String?,
+        playlistUrl: String?,
+    ): Boolean =
+        errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
+            responseCode == 503 &&
+            failedUrl != null &&
+            failedUrl == playlistUrl
+
+    /**
      * Backoff before retry [attempt] (1-based), or null when attempts are
      * exhausted. Exponential with a ceiling, so a dead provider is not hammered.
      */
