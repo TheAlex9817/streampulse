@@ -66,6 +66,50 @@ class VideoEffectsTest {
     }
 
     @Test
+    fun `a neutral grey keeps the three channels equal`() {
+        for (preset in ImagePreset.entries) {
+            val cube = preset.lutCube() ?: continue
+            for (step in 0..cube.lastIndex) {
+                val pixel = cube[step][step][step]
+                val red = (pixel shr 16) and 0xFF
+                val green = (pixel shr 8) and 0xFF
+                val blue = pixel and 0xFF
+                assertEquals("$preset red/green at $step", red, green)
+                assertEquals("$preset green/blue at $step", green, blue)
+            }
+        }
+    }
+
+    @Test
+    fun `the dominant colour keeps its channel`() {
+        for (preset in ImagePreset.entries) {
+            val cube = preset.lutCube() ?: continue
+            val last = cube.lastIndex
+            fun channels(pixel: Int) =
+                listOf((pixel shr 16) and 0xFF, (pixel shr 8) and 0xFF, pixel and 0xFF)
+            // A red-dominant input must still be red-dominant, and likewise
+            // for blue: a swapped channel order would fail these.
+            val red = channels(cube[last][0][0])
+            assertTrue("$preset red passes green", red[0] >= red[1])
+            assertTrue("$preset red passes blue", red[0] >= red[2])
+            val blue = channels(cube[0][0][last])
+            assertTrue("$preset blue passes red", blue[2] >= blue[0])
+            assertTrue("$preset blue passes green", blue[2] >= blue[1])
+        }
+    }
+
+    @Test
+    fun `sports spreads colour more than soft`() {
+        fun spread(preset: ImagePreset): Int {
+            val cube = preset.lutCube()!!
+            val pixel = cube[cube.lastIndex][0][0]
+            val channels = listOf((pixel shr 16) and 0xFF, (pixel shr 8) and 0xFF, pixel and 0xFF)
+            return channels.max() - channels.min()
+        }
+        assertTrue(spread(ImagePreset.Sports) > spread(ImagePreset.Soft))
+    }
+
+    @Test
     fun `black and white stay at the ends of the cube`() {
         val cube = ImagePreset.Vivid.lutCube()!!
         val last = cube.lastIndex
