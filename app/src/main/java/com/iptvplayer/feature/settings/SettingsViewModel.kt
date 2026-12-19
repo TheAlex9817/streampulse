@@ -203,6 +203,9 @@ class SettingsViewModel @Inject constructor(
     fun setVideoSharpening(value: Boolean) =
         update { settingsRepository.setVideoSharpening(value) }
 
+    fun setImagePreset(value: com.iptvplayer.core.data.prefs.ImagePreset) =
+        update { settingsRepository.setImagePreset(value) }
+
     fun setLiveTargetOffset(ms: Int) =
         update { settingsRepository.setLiveTargetOffset(ms) }
 

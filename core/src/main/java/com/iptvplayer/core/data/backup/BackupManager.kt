@@ -15,6 +15,7 @@ import com.iptvplayer.core.data.model.Reminder
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.ArrowAction
 import com.iptvplayer.core.data.prefs.AccentColor
+import com.iptvplayer.core.data.prefs.ImagePreset
 import com.iptvplayer.core.data.prefs.PlaybackEngine
 import com.iptvplayer.core.data.prefs.TimeshiftStorage
 import com.iptvplayer.core.data.prefs.OutputFormat
@@ -106,6 +107,7 @@ data class BackupSettings(
     val screenBrightness: String = "System",
     val nightMode: Boolean = false,
     val videoSharpening: Boolean = false,
+    val imagePreset: String = "Standard",
     val recordingStorage: String = "INTERNAL",
     // Added later. Device references (last playlist, profile or channel id) are
     // deliberately absent: they point at rows that may not survive a restore.
@@ -254,6 +256,7 @@ class BackupManager @Inject constructor(
             screenBrightness = settingsSnapshot.screenBrightness.name,
             nightMode = settingsSnapshot.nightMode,
             videoSharpening = settingsSnapshot.videoSharpening,
+            imagePreset = settingsSnapshot.imagePreset.name,
             recordingStorage = settingsSnapshot.recordingStorage.name,
             tmdbApiKey = settingsSnapshot.tmdbApiKey,
             primaryAccent = settingsSnapshot.primaryAccent.name,
@@ -417,6 +420,7 @@ class BackupManager @Inject constructor(
             settings.setScreenBrightness(enumOrDefault(s.screenBrightness, ScreenBrightness.System))
             settings.setNightMode(s.nightMode)
             settings.setVideoSharpening(s.videoSharpening)
+            settings.setImagePreset(enumOrDefault(s.imagePreset, ImagePreset.Standard))
             settings.setRecordingStorage(enumOrDefault(s.recordingStorage, RecordingStorage.INTERNAL))
             settings.setTmdbApiKey(s.tmdbApiKey)
             settings.setPrimaryAccent(enumOrDefault(s.primaryAccent, AccentColor.Emerald))

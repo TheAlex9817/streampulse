@@ -14,6 +14,7 @@ import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.model.WatchHistory
+import com.iptvplayer.core.data.prefs.ImagePreset
 import com.iptvplayer.core.data.prefs.PlaybackEngine
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.data.repo.CatalogRepository
@@ -518,6 +519,12 @@ class PlaybackSessionController @Inject constructor(
         requireMainThread()
         scope.launch { settings.setVideoSharpening(value) }
         _player.value?.setVideoSharpening(value)
+    }
+
+    fun setImagePreset(value: ImagePreset) {
+        requireMainThread()
+        scope.launch { settings.setImagePreset(value) }
+        _player.value?.setImagePreset(value)
     }
 
     /** Rebuilds the pipeline in place when audio delay changes. */

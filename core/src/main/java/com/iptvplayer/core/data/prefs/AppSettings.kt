@@ -25,6 +25,9 @@ enum class ArrowAction { Zap, Seek }
 /** Which engine plays the stream. */
 enum class PlaybackEngine { Media3, External }
 
+/** Colour character applied on top of the optional sharpening pass. */
+enum class ImagePreset { Standard, Sports, Vivid, Soft }
+
 /**
  * Everything the user can configure. Kept as one immutable snapshot so the UI can
  * observe a single object instead of a dozen flows.
@@ -138,6 +141,8 @@ data class AppSettings(
     val forceDisplayMode: Boolean = false,
     /** Lanczos upscaling of SD/HD sources to the output size. */
     val videoSharpening: Boolean = false,
+    /** Colour preset applied to the picture; Standard leaves it untouched. */
+    val imagePreset: ImagePreset = ImagePreset.Standard,
     /** Target distance behind the live edge, in ms; 0 keeps the player default. */
     val liveTargetOffsetMs: Int = 0,
     /** Where manual and scheduled recordings are stored. */

@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.AppSettings
+import com.iptvplayer.core.data.prefs.ImagePreset
 import com.iptvplayer.core.player.timeshift.InstantReplay
 import com.iptvplayer.core.player.timeshift.LiveWindow
 import com.iptvplayer.core.player.timeshift.TimeshiftSession
@@ -348,7 +349,9 @@ class IptvPlayer(
                 }
             }
         })
-        if (settings.videoSharpening) setVideoSharpening(true)
+        if (settings.videoSharpening || settings.imagePreset != ImagePreset.Standard) {
+            applyVideoEffects()
+        }
     }
 
     private val analyticsListener = object : AnalyticsListener {
@@ -611,6 +614,11 @@ class IptvPlayer(
     /** Per-player decoder choice: this channel's, else the global setting. */
     @Volatile
     private var softwareOnly = !settings.useHardwareDecoding
+
+    // Picture filters are changed live from the player menu: each setter keeps
+    // the other one and re-applies the combined pass list.
+    private var imagePreset = settings.imagePreset
+    private var sharpening = settings.videoSharpening
 
     fun play(
         stream: Stream,
@@ -980,15 +988,26 @@ class IptvPlayer(
      */
     fun setVideoSharpening(enabled: Boolean) {
         if (released) return
-        val effects = if (enabled) {
-            val metrics = context.resources.displayMetrics
-            listOf(
-                androidx.media3.effect.LanczosResample.scaleToFit(metrics.widthPixels, metrics.heightPixels),
-                SharpenConvolution(),
-            )
-        } else {
-            emptyList()
-        }
+        sharpening = enabled
+        applyVideoEffects()
+    }
+
+    /** Colour preset on top of the sharpening pass, applied live. */
+    fun setImagePreset(preset: ImagePreset) {
+        if (released) return
+        imagePreset = preset
+        applyVideoEffects()
+    }
+
+    /**
+     * Rebuilds the GL pass list. The effects only exist on the GL output path:
+     * tunneled playback and surfaces without a GL context ignore them, which
+     * is why this stays best-effort instead of failing playback.
+     */
+    private fun applyVideoEffects() {
+        if (released) return
+        val metrics = context.resources.displayMetrics
+        val effects = videoEffects(imagePreset, sharpening, metrics.widthPixels, metrics.heightPixels)
         bestEffort { exoPlayer.setVideoEffects(effects) }
     }
 

@@ -73,6 +73,7 @@ class SettingsRepository @Inject constructor(
             tunneledPlayback = prefs[KEY_TUNNELED] ?: false,
             forceDisplayMode = prefs[KEY_FORCE_DISPLAY_MODE] ?: false,
             videoSharpening = prefs[KEY_SHARPENING] ?: false,
+            imagePreset = enumOrDefault(prefs[KEY_IMAGE_PRESET], ImagePreset.Standard),
             liveTargetOffsetMs = (prefs[KEY_LIVE_OFFSET] ?: 0).coerceIn(0, 60_000),
             floatingSdCap = prefs[KEY_FLOATING_SD_CAP] ?: false,
             recordingStorage = enumOrDefault(prefs[KEY_RECORDING_STORAGE], RecordingStorage.INTERNAL),
@@ -185,6 +186,8 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setVideoSharpening(value: Boolean) = put(KEY_SHARPENING, value)
 
+    suspend fun setImagePreset(value: ImagePreset) = put(KEY_IMAGE_PRESET, value.name)
+
     suspend fun setLiveTargetOffset(ms: Int) = put(KEY_LIVE_OFFSET, ms.coerceIn(0, 60_000))
 
     suspend fun setFloatingSdCap(value: Boolean) = put(KEY_FLOATING_SD_CAP, value)
@@ -267,6 +270,7 @@ class SettingsRepository @Inject constructor(
         private val KEY_TUNNELED = booleanPreferencesKey("tunneled_playback")
         private val KEY_FORCE_DISPLAY_MODE = booleanPreferencesKey("force_display_mode")
         private val KEY_SHARPENING = booleanPreferencesKey("video_sharpening")
+        private val KEY_IMAGE_PRESET = stringPreferencesKey("image_preset")
         private val KEY_LIVE_OFFSET = intPreferencesKey("live_target_offset_ms")
         private val KEY_FLOATING_SD_CAP = booleanPreferencesKey("floating_sd_cap")
         private val KEY_RECORDING_STORAGE = stringPreferencesKey("recording_storage")

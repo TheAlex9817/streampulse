@@ -11,7 +11,9 @@ import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.FloatingPrefs
+import com.iptvplayer.core.data.prefs.ImagePreset
 import com.iptvplayer.core.data.prefs.SettingsRepository
+import com.iptvplayer.core.common.ScreenBrightness
 import com.iptvplayer.core.data.repo.CatalogRepository
 import com.iptvplayer.core.player.AspectRatioMode
 import com.iptvplayer.core.player.IptvPlayer
@@ -187,6 +189,15 @@ class PlayerViewModel @Inject constructor(
         .map { it.videoSharpening }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    val imagePreset: StateFlow<ImagePreset> = settings.settings
+        .map { it.imagePreset }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ImagePreset.Standard)
+
+    /** Persisted brightness, restored when the player's transient drag ends. */
+    val screenBrightness: StateFlow<ScreenBrightness> = settings.settings
+        .map { it.screenBrightness }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ScreenBrightness.System)
+
     val forceDisplayMode: StateFlow<Boolean> = settings.settings
         .map { it.forceDisplayMode }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -304,6 +315,8 @@ class PlayerViewModel @Inject constructor(
     fun setSpeed(value: Float) = session.setSpeed(value)
 
     fun setVideoSharpening(value: Boolean) = session.setVideoSharpening(value)
+
+    fun setImagePreset(value: ImagePreset) = session.setImagePreset(value)
 
     fun setAudioDelay(ms: Int) = session.setAudioDelay(ms)
 

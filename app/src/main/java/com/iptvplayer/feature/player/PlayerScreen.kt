@@ -136,12 +136,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.PlayerView
 import com.iptvplayer.R as AppR
 import com.iptvplayer.core.R
+import com.iptvplayer.core.common.DisplayPreferences
 import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.common.findActivity
 import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.data.prefs.ImagePreset
 import com.iptvplayer.core.data.prefs.RemoteAction
 import com.iptvplayer.core.cast.DlnaController
 import com.iptvplayer.core.cast.DlnaDevice
@@ -191,8 +193,8 @@ fun PlayerScreen(
     val inPip = LocalIsInPip.current
     // Force landscape on phones; TVs are already landscape.
     val context = LocalContext.current
+    val activity = context as? Activity
     DisposableEffect(Unit) {
-        val activity = context as? Activity
         val previous = activity?.requestedOrientation
         val previousBackground = activity?.window?.decorView?.background
         // MediaRouter (Chromecast) crashes when the window background is
@@ -245,6 +247,8 @@ fun PlayerScreen(
     val audioDelayMs by viewModel.audioDelayMs.collectAsStateWithLifecycle()
     val hardwareDecoding by viewModel.hardwareDecoding.collectAsStateWithLifecycle()
     val videoSharpening by viewModel.videoSharpening.collectAsStateWithLifecycle()
+    val imagePreset by viewModel.imagePreset.collectAsStateWithLifecycle()
+    val persistedBrightness by viewModel.screenBrightness.collectAsStateWithLifecycle()
     val forceDisplayMode by viewModel.forceDisplayMode.collectAsStateWithLifecycle()
     val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
     // Position and buffered position are leaf state: read on demand by gestures
@@ -253,6 +257,19 @@ fun PlayerScreen(
     var seekBuffered by remember { mutableStateOf(0L) }
     var volumePreview by remember { mutableStateOf<Float?>(null) }
     var volume by remember { mutableFloatStateOf(1f) }
+    var brightnessPreview by remember { mutableStateOf<Float?>(null) }
+    var brightness by remember { mutableFloatStateOf(1f) }
+    // The drag is transient: leaving the player puts the window back on the
+    // persisted option, System included.
+    DisposableEffect(persistedBrightness) {
+        onDispose {
+            activity?.window?.let { window ->
+                window.attributes = window.attributes.apply {
+                    screenBrightness = DisplayPreferences.windowBrightness(persistedBrightness)
+                }
+            }
+        }
+    }
     val floating by viewModel.floating.collectAsStateWithLifecycle()
     val pickerQuery by viewModel.pickerQuery.collectAsStateWithLifecycle()
     val pickerResults by viewModel.pickerResults.collectAsStateWithLifecycle()
@@ -595,8 +612,9 @@ fun PlayerScreen(
                     onDoubleTap = if (isTv) null else { _ -> viewModel.togglePlayPause() },
                 )
             }
-            // Swipe sideways to seek inside the buffer, up/down to change the
-            // volume. Two detectors: each only claims its own direction.
+            // Swipe sideways to seek inside the buffer. A vertical swipe on the
+            // right half changes the volume; on the left half it changes the
+            // screen brightness for as long as the player is open.
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = {
@@ -622,16 +640,46 @@ fun PlayerScreen(
                 )
             }
             .pointerInput(Unit) {
+                // One detector, two halves: the side the drag starts on picks
+                // the control, and it keeps it until the finger lifts.
+                var onBrightness = false
                 detectVerticalDragGestures(
-                    onDragStart = { volumePreview = volume },
+                    onDragStart = { offset ->
+                        onBrightness = offset.x < size.width / 2f
+                        if (onBrightness) {
+                            brightness = DisplayPreferences.playerBrightnessAfterDrag(
+                                start = activity?.window?.attributes?.screenBrightness ?: -1f,
+                                dragFraction = 0f,
+                            )
+                            brightnessPreview = brightness
+                        } else {
+                            volumePreview = volume
+                        }
+                    },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
-                        volume = (volume - dragAmount / size.height).coerceIn(0f, 1f)
-                        volumePreview = volume
-                        viewModel.setVolume(volume)
+                        if (onBrightness) {
+                            brightness = DisplayPreferences.playerBrightnessAfterDrag(brightness, dragAmount / size.height)
+                            brightnessPreview = brightness
+                            activity?.window?.let { window ->
+                                window.attributes = window.attributes.apply {
+                                    screenBrightness = brightness
+                                }
+                            }
+                        } else {
+                            volume = (volume - dragAmount / size.height).coerceIn(0f, 1f)
+                            volumePreview = volume
+                            viewModel.setVolume(volume)
+                        }
                     },
-                    onDragEnd = { volumePreview = null },
-                    onDragCancel = { volumePreview = null },
+                    onDragEnd = {
+                        volumePreview = null
+                        brightnessPreview = null
+                    },
+                    onDragCancel = {
+                        volumePreview = null
+                        brightnessPreview = null
+                    },
                 )
             },
     ) {
@@ -758,6 +806,8 @@ fun PlayerScreen(
                 onHardwareDecoding = viewModel::setHardwareDecoding,
                 videoSharpening = videoSharpening,
                 onVideoSharpening = viewModel::setVideoSharpening,
+                imagePreset = imagePreset,
+                onImagePreset = viewModel::setImagePreset,
                 positionFlow = viewModel.position,
                 bufferedPositionFlow = viewModel.bufferedPosition,
                 onSeek = viewModel::seekTo,
@@ -953,10 +1003,11 @@ fun PlayerScreen(
             )
         }
 
-        if (seekPreview != null || volumePreview != null) {
+        if (seekPreview != null || volumePreview != null || brightnessPreview != null) {
             GestureHud(
                 seekPreview = seekPreview,
                 volumePreview = volumePreview,
+                brightnessPreview = brightnessPreview,
                 bufferedPosition = seekBuffered,
                 modifier = Modifier.align(Alignment.Center),
             )
@@ -1034,6 +1085,8 @@ internal fun PlayerOverlay(
     casting: Boolean,
     onReplay: (Int) -> Unit,
     replayNotice: String?,
+    imagePreset: ImagePreset = ImagePreset.Standard,
+    onImagePreset: (ImagePreset) -> Unit = {},
 ) {
     // The overlay asks for focus itself: a request from the parent can land
     // before the button is attached, and it would be dropped silently. The focus
@@ -1345,6 +1398,8 @@ internal fun PlayerOverlay(
                 onHardwareDecoding = onHardwareDecoding,
                 videoSharpening = videoSharpening,
                 onVideoSharpening = onVideoSharpening,
+                imagePreset = imagePreset,
+                onImagePreset = onImagePreset,
                 onPrevious = onPrevious,
                 onPlayPause = onPlayPause,
                 onNext = onNext,
@@ -1621,6 +1676,8 @@ private fun PlayerControls(
     onVideoSharpening: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    imagePreset: ImagePreset = ImagePreset.Standard,
+    onImagePreset: (ImagePreset) -> Unit = {},
 ) {
     var tracksOpen by menus.tracks
     var optionsOpen by menus.options
@@ -1906,6 +1963,16 @@ private fun PlayerControls(
                     onClick = {
                         optionsOpen = false
                         onVideoSharpening(!videoSharpening)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Image preset: ${imagePreset.name}") },
+                    onClick = {
+                        optionsOpen = false
+                        val next = ImagePreset.entries[
+                            (imagePreset.ordinal + 1) % ImagePreset.entries.size
+                        ]
+                        onImagePreset(next)
                     },
                 )
             }
@@ -2553,13 +2620,15 @@ internal fun ZapOsd(
 }
 
 /**
- * Feedback for a drag gesture: the seek target inside the buffer, or the new
- * volume. It disappears as soon as the finger lifts.
+ * Feedback for a drag gesture: the seek target inside the buffer, the new
+ * volume, or the new screen brightness. It disappears as soon as the finger
+ * lifts.
  */
 @Composable
 private fun GestureHud(
     seekPreview: Long?,
     volumePreview: Float?,
+    brightnessPreview: Float?,
     bufferedPosition: Long,
     modifier: Modifier = Modifier,
 ) {
@@ -2574,6 +2643,8 @@ private fun GestureHud(
                 R.string.player_volume_percent,
                 (volumePreview * 100).roundToInt(),
             )
+            brightnessPreview != null ->
+                "${stringResource(R.string.settings_brightness)} ${(brightnessPreview * 100).roundToInt()}%"
             else -> ""
         }
         Text(

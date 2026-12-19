@@ -369,6 +369,12 @@
     <string name="settings_tunneled_summary">Hands the stream to the TV hardware pipeline: smoother on TV boxes and often the only way to deinterlace. Takes effect on the next playback.</string>
     <string name="settings_sharpening">Enhanced upscaling</string>
     <string name="settings_sharpening_summary">Lanczos resampling to the screen size. Helps SD/HD sources on a 4K panel, at a GPU cost.</string>
+    <string name="settings_image_preset">Image preset</string>
+    <string name="settings_image_preset_summary">Colour character of the picture. Standard leaves it untouched.</string>
+    <string name="settings_image_preset_standard">Standard</string>
+    <string name="settings_image_preset_sports">Sports</string>
+    <string name="settings_image_preset_vivid">Vivid</string>
+    <string name="settings_image_preset_soft">Soft</string>
     <string name="settings_live_offset">Live latency</string>
     <string name="settings_live_offset_summary">How far behind the live edge to play. Smaller is closer to live but rebuffers more easily.</string>
     <string name="settings_live_offset_auto">Automatic</string>
