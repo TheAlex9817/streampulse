@@ -1,5 +1,6 @@
 package com.iptvplayer.feature.live
 
+import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -16,11 +17,14 @@ import com.iptvplayer.testsupport.TestStack
 import com.iptvplayer.testsupport.awaitCondition
 import com.iptvplayer.testsupport.callOnClearedForTest
 import com.iptvplayer.testsupport.concealCategoriesForTest
+import java.time.Duration
 import java.util.Collections
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -32,6 +36,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -210,6 +215,35 @@ class LiveHomeTest {
             limit = 1,
         )
         assertEquals(listOf("Beta next"), capped.map { it.program.title })
+    }
+
+    @Test
+    fun `upcoming excludes programmes starting exactly at now or exactly at the window end`() {
+        val now = 1_000_000L
+        val window = 8_000L
+        val alpha = channel(1, "Alpha")
+        val programs = mapOf(
+            alpha.id to listOf(
+                programme(key = "ch1", title = "Started exactly now", start = now, end = now + 60_000L),
+                programme(key = "ch1", title = "Finished exactly now", start = now - 60_000L, end = now),
+                programme(key = "ch1", title = "Starts exactly at the window end", start = now + window),
+                programme(key = "ch1", title = "Just after now", start = now + 1L),
+                programme(key = "ch1", title = "Just inside the window", start = now + window - 1L),
+            ),
+        )
+
+        val upcoming = LiveHomePolicy.upcoming(
+            channels = listOf(alpha),
+            programs = programs,
+            nowUtc = now,
+            windowMs = window,
+        )
+
+        // The start must be strictly after now and strictly before the window end.
+        assertEquals(
+            listOf("Just after now", "Just inside the window"),
+            upcoming.map { it.program.title },
+        )
     }
 
     @Test
@@ -611,5 +645,358 @@ class LiveHomeTest {
         }
         compose.waitForIdle()
         assertTrue(compose.onNodeWithText("Live home").let { runCatching { it.fetchSemanticsNode() }.isFailure })
+    }
+
+    // --- Home refresh characterisation (EPG tick vs base reload) ------------
+
+    private var tick = 0
+
+    /** One guide change that does not touch profile, filters, favourites or locks. */
+    private fun triggerEpgTick(playlistId: Long) {
+        tick += 1
+        val now = System.currentTimeMillis()
+        runBlocking {
+            stack.db.epgDao().insertPrograms(
+                listOf(
+                    EpgProgram(
+                        playlistId = playlistId,
+                        xmltvChannelId = "unrelated-$tick",
+                        title = "Unrelated $tick",
+                        startUtc = now - 60_000L,
+                        endUtc = now + 60 * 60_000L,
+                    ),
+                ),
+            )
+        }
+    }
+
+    private fun seedPlaylist(count: Int): Pair<Long, List<Stream>> = runBlocking {
+        val playlistId = stack.db.playlistDao().insert(
+            Playlist(name = "p", type = PlaylistType.M3U, url = "http://host/list.m3u"),
+        )
+        stack.db.catalogDao().insertStreams(
+            (1..count).map {
+                channel(0L, "Channel $it", playlistId = playlistId, epgKey = "ch$it", uid = "live:$it")
+            },
+        )
+        val streams = stack.db.catalogDao().streamsOfPlaylist(playlistId, StreamKind.LIVE)
+        streams.forEach {
+            stack.db.favouriteDao().insert(
+                Favourite(playlistId = playlistId, uid = it.uid, kind = StreamKind.LIVE),
+            )
+        }
+        playlistId to streams
+    }
+
+    @Test
+    fun `removing a favourite refreshes the home row`() = runBlocking {
+        val (playlistId, streams) = seedPlaylist(2)
+        val viewModel = viewModel()
+        try {
+            collectHome(viewModel)
+            assertTrue(awaitCondition { viewModel.home.value.favourites.size == 2 })
+            stack.db.favouriteDao().delete(playlistId, streams.first().uid, StreamKind.LIVE)
+            assertTrue(
+                "home kept a removed favourite",
+                awaitCondition { viewModel.home.value.favourites.none { it.id == streams.first().id } },
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
+    fun `a removed playlist drops its channels from the home row`() = runBlocking {
+        val (removed, _) = seedPlaylist(2)
+        seedPlaylist(1)
+        val viewModel = viewModel()
+        try {
+            collectHome(viewModel)
+            assertTrue(awaitCondition { viewModel.home.value.favourites.size == 3 })
+            stack.db.playlistDao().deleteById(removed)
+            assertTrue(
+                "home kept channels of a removed playlist",
+                awaitCondition { viewModel.home.value.favourites.size == 1 },
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
+    fun `an external hide refreshes the home row`() = runBlocking {
+        seedPlaylist(2)
+        val viewModel = viewModel()
+        try {
+            collectHome(viewModel)
+            assertTrue(awaitCondition { viewModel.home.value.favourites.size == 2 })
+            val target = viewModel.home.value.favourites.first()
+            // Outside the view model, straight through the real DAO: no
+            // favourite key changes, so only the streams table invalidates.
+            stack.db.catalogDao().updateStreamPreferences(
+                id = target.id,
+                hidden = true,
+                customName = target.customName,
+                manualNumber = target.manualNumber,
+                tag = target.tag,
+                epgOffsetMinutes = target.epgOffsetMinutes,
+                audioLanguage = target.audioLanguage,
+                subtitleLanguage = target.subtitleLanguage,
+                showOnTvHome = target.showOnTvHome,
+                forceSoftwareDecoder = target.forceSoftwareDecoder,
+                subtitleUri = target.subtitleUri,
+            )
+            assertTrue(
+                "home kept an externally hidden channel",
+                awaitCondition { viewModel.home.value.favourites.none { it.id == target.id } },
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
+    fun `an external rename refreshes the home row`() = runBlocking {
+        seedPlaylist(1)
+        val viewModel = viewModel()
+        try {
+            collectHome(viewModel)
+            assertTrue(awaitCondition { viewModel.home.value.favourites.size == 1 })
+            val target = viewModel.home.value.favourites.first()
+            stack.db.catalogDao().updateStreamPreferences(
+                id = target.id,
+                hidden = target.hidden,
+                customName = "External Name",
+                manualNumber = target.manualNumber,
+                tag = target.tag,
+                epgOffsetMinutes = target.epgOffsetMinutes,
+                audioLanguage = target.audioLanguage,
+                subtitleLanguage = target.subtitleLanguage,
+                showOnTvHome = target.showOnTvHome,
+                forceSoftwareDecoder = target.forceSoftwareDecoder,
+                subtitleUri = target.subtitleUri,
+            )
+            assertTrue(
+                "home kept the old name after an external rename",
+                awaitCondition { viewModel.home.value.favourites.any { it.id == target.id && it.displayName == "External Name" } },
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
+    fun `an external removal of the resume channel clears it`() = runBlocking {
+        val (playlistId, streams) = seedPlaylist(2)
+        val resume = streams.first()
+        stack.settings.setResumeLastChannel(true)
+        stack.settings.setLastChannel(resume.id)
+        val viewModel = viewModel()
+        try {
+            collectHome(viewModel)
+            assertTrue(awaitCondition { viewModel.home.value.resume?.id == resume.id })
+            // The favourite row stays: only the channel row is removed.
+            stack.db.catalogDao().deleteStreamsByUid(playlistId, StreamKind.LIVE, listOf(resume.uid))
+            assertTrue(
+                "home kept an externally removed resume channel",
+                awaitCondition { viewModel.home.value.resume == null },
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
+    fun `hiding a favourite channel drops it from the next home update`() = runBlocking {
+        val (playlistId, _) = seedPlaylist(2)
+        val viewModel = viewModel()
+        try {
+            collectHome(viewModel)
+            assertTrue(awaitCondition { viewModel.home.value.favourites.size == 2 })
+            val target = viewModel.home.value.favourites.first()
+            viewModel.hideChannel(target)
+            assertTrue(
+                awaitCondition { runBlocking { stack.db.catalogDao().streamById(target.id)?.hidden == true } },
+            )
+            triggerEpgTick(playlistId)
+            assertTrue(
+                "hidden channel stayed in home",
+                awaitCondition { viewModel.home.value.favourites.none { it.id == target.id } },
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
+    fun `renaming a favourite channel shows on the next home update`() = runBlocking {
+        val (playlistId, _) = seedPlaylist(1)
+        val viewModel = viewModel()
+        try {
+            collectHome(viewModel)
+            assertTrue(awaitCondition { viewModel.home.value.favourites.size == 1 })
+            val target = viewModel.home.value.favourites.first()
+            viewModel.saveChannelPreferences(
+                target,
+                ChannelEdit(
+                    name = "Renamed",
+                    number = null,
+                    tag = "",
+                    offsetMinutes = 0,
+                    audioLanguage = "",
+                    subtitleLanguage = "",
+                    showOnTvHome = false,
+                    forceSoftwareDecoder = false,
+                ),
+            )
+            assertTrue(
+                awaitCondition {
+                    runBlocking { stack.db.catalogDao().streamById(target.id)?.customName } == "Renamed"
+                },
+            )
+            triggerEpgTick(playlistId)
+            assertTrue(
+                "home kept the old channel name",
+                awaitCondition {
+                    viewModel.home.value.favourites.any { it.id == target.id && it.displayName == "Renamed" }
+                },
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
+    fun `a programme that already started leaves the upcoming list on the next tick`() = runBlocking {
+        val (playlistId, _) = seedPlaylist(1)
+        val viewModel = viewModel()
+        try {
+            collectHome(viewModel)
+            assertTrue(awaitCondition { viewModel.home.value.favourites.isNotEmpty() })
+            val soonStart = System.currentTimeMillis() + 2_500L
+            stack.db.epgDao().insertPrograms(
+                listOf(programme(playlistId, "ch1", "Soon Show", soonStart, soonStart + 30 * 60_000L)),
+            )
+            triggerEpgTick(playlistId)
+            assertTrue(
+                "future programme did not reach upcoming",
+                awaitCondition { viewModel.home.value.upcoming.any { it.program.title == "Soon Show" } },
+            )
+            Thread.sleep(2_800L)
+            triggerEpgTick(playlistId)
+            assertTrue(
+                "started programme stayed in upcoming",
+                awaitCondition { viewModel.home.value.upcoming.none { it.program.title == "Soon Show" } },
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
+    fun `profile switch clears the previous home while the next load is suspended`() = runBlocking {
+        val (_, streams) = seedPlaylist(2)
+        stack.settings.setResumeLastChannel(true)
+        stack.settings.setLastChannel(streams.first().id)
+        val viewModel = viewModel()
+        try {
+            collectHome(viewModel)
+            assertTrue(
+                awaitCondition {
+                    val home = viewModel.home.value
+                    home.favourites.size == 2 && home.resume?.id == streams.first().id
+                },
+            )
+            stack.loadGate.close()
+            stack.settings.setActiveProfile(43L)
+            assertTrue(
+                "previous profile home must clear before the suspended load finishes",
+                awaitCondition {
+                    val home = viewModel.home.value
+                    home.profileId == 43L && home.favourites.isEmpty() && home.resume == null
+                },
+            )
+            stack.loadGate.open()
+            assertTrue(awaitCondition { viewModel.home.value.favourites.size == 2 })
+        } finally {
+            stack.loadGate.open()
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
+    fun `no home cache survives the subscription timeout`() = runBlocking {
+        val (_, streams) = seedPlaylist(1)
+        val viewModel = viewModel()
+        val first = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scopes += first
+        try {
+            val job: Job = first.launch { viewModel.home.collect {} }
+            assertTrue(awaitCondition { viewModel.home.value.favourites.isNotEmpty() })
+            job.cancelAndJoin()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(6_000))
+            // Written while nothing is subscribed: it can only show up if the
+            // pipeline is rebuilt instead of served from a surviving cache.
+            val target = streams.first()
+            stack.db.catalogDao().updateStreamPreferences(
+                id = target.id,
+                hidden = true,
+                customName = target.customName,
+                manualNumber = target.manualNumber,
+                tag = target.tag,
+                epgOffsetMinutes = target.epgOffsetMinutes,
+                audioLanguage = target.audioLanguage,
+                subtitleLanguage = target.subtitleLanguage,
+                showOnTvHome = target.showOnTvHome,
+                forceSoftwareDecoder = target.forceSoftwareDecoder,
+                subtitleUri = target.subtitleUri,
+            )
+            val second = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            scopes += second
+            second.launch { viewModel.home.collect {} }
+            assertTrue(
+                "a cached home survived unsubscribing: the channel hidden while unsubscribed is still shown",
+                awaitCondition { viewModel.home.value.favourites.none { it.id == target.id } },
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
+    fun `profile switch while unsubscribed replaces the home on resubscribe`() = runBlocking {
+        val (playlistId, streams) = seedPlaylist(2)
+        stack.settings.setActiveProfile(42L)
+        val viewModel = viewModel()
+        val first = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scopes += first
+        try {
+            val job: Job = first.launch { viewModel.home.collect {} }
+            assertTrue(
+                awaitCondition {
+                    val home = viewModel.home.value
+                    home.profileId == 42L && home.favourites.size == 2
+                },
+            )
+            job.cancelAndJoin()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(6_000))
+            // Both inputs change while nothing is subscribed: resubscribing
+            // must rebuild the home for the new profile instead of replaying
+            // the cached one.
+            stack.settings.setActiveProfile(43L)
+            stack.db.favouriteDao().delete(playlistId, streams.first().uid, StreamKind.LIVE)
+            val second = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            scopes += second
+            second.launch { viewModel.home.collect {} }
+            assertTrue(
+                "the cached home of the previous profile survived resubscribing",
+                awaitCondition {
+                    val home = viewModel.home.value
+                    home.profileId == 43L && home.favourites.map { it.id } == listOf(streams.last().id)
+                },
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
     }
 }

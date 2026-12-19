@@ -42,6 +42,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlinx.coroutines.CoroutineScope
@@ -151,13 +152,59 @@ internal class GatedExecutor : Executor {
     }
 }
 
+/**
+ * SQL the Live home issues, classified so an experiment can tell a base reload
+ * (resume lookup, favourite paging) from an EPG-only tick (upcoming queries).
+ * Counted test-side through Room's query callback; no production code changes.
+ */
+internal class LiveQueryCounts {
+    val favouritePages = AtomicInteger()
+    val resumeLookups = AtomicInteger()
+    val upcomingQueries = AtomicInteger()
+
+    fun reset() {
+        favouritePages.set(0)
+        resumeLookups.set(0)
+        upcomingQueries.set(0)
+    }
+
+    fun onQuery(sql: String) {
+        when {
+            // pagingSourceFavourites: the Live home favourite page.
+            sql.contains("FROM favourites f") -> favouritePages.incrementAndGet()
+            // CatalogRepository.channel: the resume target lookup.
+            sql.contains("FROM streams WHERE id = ") -> resumeLookups.incrementAndGet()
+            // EpgRepository.upcoming: per channel programme window.
+            sql.contains("FROM epg_programs p") && sql.contains("xmltvChannelId = ") ->
+                upcomingQueries.incrementAndGet()
+        }
+    }
+
+    fun summary(): String =
+        "favouritePages=${favouritePages.get()} " +
+            "resumeLookups=${resumeLookups.get()} upcomingQueries=${upcomingQueries.get()}"
+}
+
 /** Real dependencies over an in-memory Room database, for ViewModel tests. */
-internal class TestStack {
+internal class TestStack(countQueries: Boolean = false) {
     val context: Context = RuntimeEnvironment.getApplication()
     val queryExecutor = GatedExecutor()
+    /** SQL counters; the callback is only installed when a test opts in. */
+    val queryCounts = LiveQueryCounts()
     val db: AppDatabase = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
         .allowMainThreadQueries()
         .setQueryExecutor(queryExecutor)
+        .apply {
+            if (countQueries) {
+                setQueryCallback(
+                    object : androidx.room.RoomDatabase.QueryCallback {
+                        override fun onQuery(sqlQuery: String, bindArgs: List<Any?>) =
+                            queryCounts.onQuery(sqlQuery)
+                    },
+                    Executor { it.run() },
+                )
+            }
+        }
         .build()
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dir: File = Files.createTempDirectory("test-stack").toFile()

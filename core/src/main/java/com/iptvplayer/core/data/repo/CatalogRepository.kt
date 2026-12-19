@@ -105,6 +105,18 @@ class CatalogRepository @Inject constructor(
 
     fun observeTags(): Flow<List<String>> = db.catalogDao().observeTags()
 
+    /**
+     * Emits whenever the catalogue rows the Live home reads change: channel
+     * edits (hide, rename, guide mapping), channel removals and playlist
+     * changes, whoever wrote them.
+     *
+     * A table invalidation, not a query: no scan runs per emission, and writes
+     * to the guide tables stay out of it, so an EPG tick does not reload the
+     * home's channels.
+     */
+    fun catalogueChanges(): Flow<Unit> =
+        db.invalidationTracker.createFlow("streams", "playlists").map { }
+
     /** User-owned channel fields: hidden, rename, manual number and tag. */
     suspend fun setStreamPreferences(
         stream: Stream,

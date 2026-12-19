@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -273,20 +274,31 @@ class LiveTvViewModel @Inject constructor(
 
     private var lastHomeTrigger: LiveHomeScope? = null
 
+    /** Channels the home shows, without their time-dependent upcoming EPG. */
+    private data class LiveHomeBase(
+        val trigger: LiveHomeScope,
+        val resume: Stream?,
+        val favourites: List<Stream>,
+    )
+
     /**
-     * Personalised entry of the Live tab: continue channel, permitted favourites
-     * and the upcoming EPG of those channels only.
+     * Personalised entry of the Live tab: continue channel and permitted
+     * favourites.
      *
      * Every input is re-evaluated for the active profile and parental state. A
      * profile or playlist switch clears the old state before the next load, so
      * another profile's home can never flash through.
+     *
+     * The guide is deliberately not an input: [nowPlaying] only recomputes the
+     * upcoming programmes of this base, so an EPG tick keeps its timing
+     * trigger without repeating the resume lookup or the favourite paging.
      */
-    val home: StateFlow<LiveHomeState> = combine(
+    private val homeBase: Flow<LiveHomeBase> = combine(
         homeProfile,
         homeFilters,
         allLockedCategoryIds,
         favourites.observeAllKeys(StreamKind.LIVE),
-        nowPlaying,
+        catalog.catalogueChanges(),
     ) { profile, filter, locked, _, _ ->
         LiveHomeScope(
             profileId = profile.first,
@@ -306,14 +318,17 @@ class LiveTvViewModel @Inject constructor(
                 // immediately instead of staying on screen.
                 if (trigger != lastHomeTrigger) {
                     lastHomeTrigger = trigger
-                    emit(LiveHomeState(profileId = trigger.profileId))
+                    emit(LiveHomeBase(trigger, resume = null, favourites = emptyList()))
                 }
-                emit(loadHome(trigger))
+                emit(loadHomeBase(trigger))
             }
         }
+
+    val home: StateFlow<LiveHomeState> = combine(homeBase, nowPlaying) { base, _ -> base }
+        .mapLatest { base -> loadUpcoming(base) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), LiveHomeState())
 
-    private suspend fun loadHome(trigger: LiveHomeScope): LiveHomeState {
+    private suspend fun loadHomeBase(trigger: LiveHomeScope): LiveHomeBase {
         fun allowed(streams: List<Stream>): List<Stream> = LiveHomePolicy.permitted(
             streams,
             trigger.lockedCategoryIds,
@@ -329,19 +344,25 @@ class LiveTvViewModel @Inject constructor(
         } else {
             null
         }
-        val favourites = allowed(loadFavouriteChannels(trigger))
-        val relevantChannels = (listOfNotNull(resume) + favourites)
+        return LiveHomeBase(
+            trigger = trigger,
+            resume = resume,
+            favourites = allowed(loadFavouriteChannels(trigger)),
+        )
+    }
+
+    private suspend fun loadUpcoming(base: LiveHomeBase): LiveHomeState {
+        val relevantChannels = (listOfNotNull(base.resume) + base.favourites)
             .distinctBy { it.id }
             .take(LiveHomePolicy.MAX_UPCOMING_CHANNELS)
-        val nowUtc = System.currentTimeMillis()
         val programmes = relevantChannels.associate { stream ->
             stream.id to epg.upcoming(stream, limit = 3)
         }
         return LiveHomeState(
-            profileId = trigger.profileId,
-            resume = resume,
-            favourites = favourites,
-            upcoming = LiveHomePolicy.upcoming(relevantChannels, programmes, nowUtc),
+            profileId = base.trigger.profileId,
+            resume = base.resume,
+            favourites = base.favourites,
+            upcoming = LiveHomePolicy.upcoming(relevantChannels, programmes, System.currentTimeMillis()),
         )
     }
 
