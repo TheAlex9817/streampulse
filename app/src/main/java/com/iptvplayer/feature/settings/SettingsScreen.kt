@@ -19,8 +19,6 @@ import com.iptvplayer.core.ui.theme.MinimumTouchTarget
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -29,11 +27,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -47,6 +43,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
@@ -61,6 +58,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -77,20 +76,19 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
+import java.text.Normalizer
 import kotlin.math.roundToInt
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import kotlinx.coroutines.launch
@@ -114,8 +112,6 @@ import com.iptvplayer.core.ui.passwordMask
 import com.iptvplayer.core.ui.QrImage
 import com.iptvplayer.core.ui.modifier.readableWidth
 import com.iptvplayer.core.ui.modifier.focusHighlight
-import com.iptvplayer.core.ui.modifier.minTouchTarget
-import com.iptvplayer.core.ui.modifier.tvFocusable
 import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
 
@@ -220,56 +216,47 @@ fun SettingsScreen(
     // centring have to live on two different nodes.
     val wide = LocalWindowWidth.current.isExpanded
     val scroll = rememberScrollState()
-    // The rail needs to know where each section landed. The sections report
-    // themselves while they lay out, so the list stays correct when one of them
-    // expands or a device-only section appears.
-    val sectionOffsets = remember { mutableStateMapOf<String, Int>() }
-    val sectionTitles =
-        listOf(
-            R.string.settings_profiles,
-            R.string.settings_parental_pin,
-            R.string.settings_appearance,
-            R.string.settings_artwork,
-            R.string.settings_playback,
-            R.string.settings_sync,
-            R.string.settings_reminders,
-            R.string.settings_network,
-            AppR.string.remote_buttons_title,
-            R.string.settings_recordings,
-            R.string.settings_channels,
-            R.string.settings_backup,
-            R.string.settings_vpn,
-            R.string.settings_maintenance,
-            R.string.settings_about,
-        ).map { stringResource(it) }
 
-    CompositionLocalProvider(LocalSectionOffsets provides sectionOffsets) {
-        Row(modifier = modifier.fillMaxSize()) {
-            if (wide) {
-                SettingsRail(
-                    titles = sectionTitles,
-                    onPick = { title ->
-                        sectionOffsets[title]?.let { y ->
-                            scope.launch { scroll.animateScrollTo(y) }
-                        }
-                    },
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .verticalScroll(scroll)
-                    .padding(16.dp),
-                contentAlignment = Alignment.TopCenter,
+    // The search filters sections by their title and by the rows they hold. A
+    // match opens its section while the query is there; clearing the field
+    // hands the screen back to the viewer's own expansions.
+    var query by rememberSaveable { mutableStateOf("") }
+    val searching = query.isNotBlank()
+    val matchedSections = if (searching) {
+        settingsSearchIndex.map { (titleRes, termRes) ->
+            stringResource(titleRes) to termRes.map { stringResource(it) }
+        }.filter { (title, terms) ->
+            matchesSettingsQuery(query, title, terms)
+        }.map { it.first }.toSet()
+    } else {
+        emptySet()
+    }
+
+    CompositionLocalProvider(
+        LocalSettingsSearch provides SettingsSearchState(searching, matchedSections),
+    ) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .verticalScroll(scroll)
+                .padding(16.dp),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            // The form has a fixed measure on a television and fills the
+            // screen on a phone.
+            Column(
+                modifier = if (wide) Modifier.width(680.dp) else Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.Md),
             ) {
-                // The form has a fixed measure on a television and fills the
-                // screen on a phone.
-                Column(
-                    modifier = if (wide) Modifier.width(680.dp) else Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(AppSpacing.Md),
-                ) {
+                SettingsSearchField(query = query, onQueryChange = { query = it })
+                if (searching && matchedSections.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.search_no_results, query),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
         SettingsSection(stringResource(R.string.settings_profiles)) {
             TextButton(modifier = Modifier.controlFocus(), onClick = onOpenProfiles) {
                 Text(stringResource(R.string.settings_profiles_open))
@@ -477,7 +464,7 @@ fun SettingsScreen(
                     text = stringResource(AppR.string.live_audio_note),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(vertical = SettingsRowVerticalPadding),
                 )
             }
             SwitchRow(
@@ -516,6 +503,18 @@ fun SettingsScreen(
                 summary = stringResource(R.string.settings_sharpening_summary),
                 checked = settings.videoSharpening,
                 onCheckedChange = viewModel::setVideoSharpening,
+            )
+            OptionRow(
+                title = stringResource(R.string.settings_image_preset),
+                summary = stringResource(R.string.settings_image_preset_summary),
+                options = listOf(
+                    com.iptvplayer.core.data.prefs.ImagePreset.Standard to stringResource(R.string.settings_image_preset_standard),
+                    com.iptvplayer.core.data.prefs.ImagePreset.Sports to stringResource(R.string.settings_image_preset_sports),
+                    com.iptvplayer.core.data.prefs.ImagePreset.Vivid to stringResource(R.string.settings_image_preset_vivid),
+                    com.iptvplayer.core.data.prefs.ImagePreset.Soft to stringResource(R.string.settings_image_preset_soft),
+                ),
+                selected = settings.imagePreset,
+                onSelect = viewModel::setImagePreset,
             )
             OptionRow(
                 title = stringResource(R.string.settings_live_offset),
@@ -1064,8 +1063,7 @@ fun SettingsScreen(
             )
         }
 
-        Spacer(Modifier.height(8.dp))
-                }
+                Spacer(Modifier.height(8.dp))
             }
         }
     }
@@ -1119,6 +1117,128 @@ internal fun pinSaveAction(edited: String?): PinSave = when {
     edited.length == 4 -> PinSave.Set(edited)
     else -> PinSave.NoChange
 }
+
+/** Combining marks left after an NFD decomposition, i.e. the accents. */
+private val CombiningMarks = Regex("\\p{Mn}+")
+
+/**
+ * Lowercase without diacritics, so "subtitulos" finds "Subtítulos". The
+ * catalogue search has no shared helper to reuse, so Settings keeps its own.
+ */
+internal fun normalizeSettingsText(value: String): String =
+    Normalizer.normalize(value.lowercase(), Normalizer.Form.NFD).replace(CombiningMarks, "")
+
+/** Case- and accent-insensitive match of a query against a title and its rows. */
+internal fun matchesSettingsQuery(query: String, title: String, terms: List<String>): Boolean {
+    val needle = normalizeSettingsText(query)
+    if (needle.isEmpty()) return true
+    return (listOf(title) + terms).any { normalizeSettingsText(it).contains(needle) }
+}
+
+/**
+ * What Settings search can match: each section's title and the labels of the
+ * rows and actions it holds. It mirrors the form above; when a row is added,
+ * add its label here so search still finds it.
+ */
+private val settingsSearchIndex: List<Pair<Int, List<Int>>> = listOf(
+    R.string.settings_profiles to listOf(
+        R.string.settings_profiles_open,
+    ),
+    R.string.settings_parental_pin to listOf(
+        R.string.settings_parental_pin_value,
+        R.string.action_save,
+        R.string.settings_lock_settings,
+    ),
+    R.string.settings_appearance to listOf(
+        R.string.settings_theme,
+        R.string.settings_primary_color,
+        R.string.settings_secondary_color,
+        R.string.settings_night_mode,
+        R.string.settings_guide_text,
+        R.string.settings_brightness,
+    ),
+    R.string.settings_artwork to listOf(
+        R.string.settings_tmdb_key,
+    ),
+    R.string.settings_playback to listOf(
+        R.string.settings_hardware_decoding,
+        R.string.settings_tunneled,
+        R.string.settings_low_latency,
+        R.string.settings_floating_sd,
+        R.string.settings_match_frame_rate,
+        R.string.settings_force_display_mode,
+        R.string.settings_subtitle_size,
+        R.string.settings_subtitles,
+        R.string.settings_subtitle_color,
+        R.string.settings_subtitle_edge,
+        R.string.settings_audio_delay,
+        AppR.string.live_audio_volume_leveling,
+        AppR.string.live_audio_dialogue,
+        R.string.settings_resume_last_channel,
+        R.string.settings_background_audio,
+        R.string.settings_arrow_action,
+        R.string.settings_playback_engine,
+        R.string.settings_sharpening,
+        R.string.settings_image_preset,
+        R.string.settings_live_offset,
+        R.string.settings_recording_storage,
+        R.string.settings_buffer,
+        R.string.settings_timeshift,
+        R.string.settings_timeshift_storage,
+        R.string.settings_timeshift_size,
+        R.string.settings_live_rewind,
+        R.string.settings_audio_language,
+        R.string.settings_output_format,
+    ),
+    R.string.settings_sync to listOf(
+        R.string.settings_auto_refresh,
+        R.string.settings_sync_wifi_only,
+        R.string.settings_refresh_interval,
+        R.string.settings_epg_sync,
+        R.string.settings_epg_days,
+        R.string.settings_epg_history,
+    ),
+    R.string.settings_reminders to listOf(
+        R.string.settings_reminders_empty,
+        R.string.reminder_cancel,
+    ),
+    R.string.settings_network to listOf(
+        R.string.settings_user_agent,
+        R.string.settings_trust_certs,
+    ),
+    R.string.settings_remote to listOf(
+        R.string.settings_remote_enable,
+        R.string.settings_remote_new_pin,
+    ),
+    AppR.string.remote_buttons_title to listOf(
+        AppR.string.remote_buttons_key,
+        AppR.string.remote_buttons_reset,
+    ),
+    R.string.settings_recordings to listOf(
+        R.string.settings_scheduled_recordings,
+        R.string.settings_recordings_empty,
+    ),
+    R.string.settings_channels to listOf(
+        R.string.settings_channel_editor,
+        R.string.settings_fold_sd_hd,
+        R.string.settings_logo_pack,
+    ),
+    R.string.settings_backup to listOf(
+        R.string.settings_backup_password,
+        R.string.settings_backup_export,
+        R.string.settings_backup_import,
+        R.string.settings_sync_send,
+        R.string.settings_sync_receive,
+    ),
+    R.string.settings_vpn to emptyList(),
+    R.string.settings_maintenance to listOf(
+        R.string.settings_refresh_now,
+        R.string.settings_sync_guide_now,
+    ),
+    R.string.settings_about to listOf(
+        R.string.settings_version,
+    ),
+)
 
 /**
  * A settings field that stays the size of a field.
@@ -1203,51 +1323,93 @@ private fun SettingFieldBody(
     )
 }
 
-/** Where each section starts, so the rail can jump to it. */
-private val LocalSectionOffsets = compositionLocalOf<MutableMap<String, Int>?> { null }
+/** The running Settings search: whether it is on, and which titles match. */
+private data class SettingsSearchState(val searching: Boolean, val matched: Set<String>)
+
+private val LocalSettingsSearch = compositionLocalOf { SettingsSearchState(false, emptySet()) }
 
 /**
- * The left index of the design: one row per section. Picking one scrolls the
- * form to it; the section itself still opens with the D-pad, so the rail is a
- * shortcut and never a second navigation model.
+ * The compact search of Settings. On a television OK opens the keyboard first,
+ * like every other text field on the screen.
  */
 @Composable
-private fun SettingsRail(titles: List<String>, onPick: (String) -> Unit) {
-    Column(
-        modifier = Modifier
-            .width(260.dp)
-            .fillMaxHeight()
-            .padding(vertical = AppSpacing.Md, horizontal = AppSpacing.Sm),
-    ) {
-        Text(
-            text = stringResource(R.string.nav_settings),
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
-        )
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            contentPadding = PaddingValues(bottom = AppSpacing.Lg),
-        ) {
-            items(titles, key = { it }) { title ->
-                val shape = RoundedCornerShape(AppRadius.Md)
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+private fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit) {
+    val isTv = LocalIsTv.current
+    var editing by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val clearLabel = stringResource(R.string.action_close)
+    LaunchedEffect(editing) { if (editing) keyboard?.show() else keyboard?.hide() }
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        readOnly = isTv && !editing,
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
+        trailingIcon = if (query.isEmpty()) {
+            null
+        } else {
+            {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .minTouchTarget()
-                        .clip(shape)
-                        .tvFocusable(shape, scale = 1f, borderColor = MaterialTheme.colorScheme.primary)
-                        .clickable { onPick(title) }
-                        .padding(horizontal = AppSpacing.Md, vertical = 10.dp),
-                )
+                        .size(MinimumTouchTarget)
+                        .clip(AppRadius.PillShape)
+                        .semantics { contentDescription = clearLabel }
+                        .clickable { onQueryChange("") },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-        }
-    }
+        },
+        placeholder = {
+            Text(
+                text = "Search settings",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        textStyle = MaterialTheme.typography.bodyMedium,
+        shape = AppRadius.PillShape,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_search")
+            .onFocusChanged { state ->
+                if (!state.isFocused) editing = false else if (!editing) keyboard?.hide()
+            }
+            .then(
+                if (!isTv) {
+                    Modifier
+                } else {
+                    Modifier.onPreviewKeyEvent { event ->
+                        val confirm = event.type == KeyEventType.KeyUp &&
+                            (event.key == Key.Enter || event.key == Key.DirectionCenter ||
+                                event.key == Key.NumPadEnter)
+                        if (confirm && !editing) {
+                            editing = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                },
+            ),
+    )
 }
 
 @Composable
@@ -1260,15 +1422,14 @@ private fun SettingsSection(
     // the controls behind it, so the screen reads as an index instead of one
     // long wall of unrelated switches.
     var expanded by rememberSaveable { mutableStateOf(false) }
+    // While a search runs only matching sections exist, already open: the
+    // query is the viewer's intent, not a toggle. The saved expansion stays
+    // untouched so clearing the field restores it.
+    val search = LocalSettingsSearch.current
+    if (search.searching && title !in search.matched) return
+    val isExpanded = expanded || search.searching
     val shape = RoundedCornerShape(AppRadius.Xxl)
-    val sectionOffsets = LocalSectionOffsets.current
-    Column(
-        modifier = Modifier
-            .readableWidth()
-            .onGloballyPositioned { coordinates ->
-                sectionOffsets?.put(title, coordinates.positionInParent().y.roundToInt())
-            },
-    ) {
+    Column(modifier = Modifier.readableWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1282,12 +1443,12 @@ private fun SettingsSection(
                     .fillMaxWidth()
                     .focusHighlight(shape = shape)
                     .then(if (headerFocus == null) Modifier else Modifier.focusRequester(headerFocus))
-                    .clickable { expanded = !expanded }
+                    .clickable { if (!search.searching) expanded = !expanded }
                     .padding(horizontal = AppSpacing.Md, vertical = 12.dp),
             ) {
                 Text(
                     text = title,
-                    style = if (expanded) {
+                    style = if (isExpanded) {
                         MaterialTheme.typography.headlineSmall
                     } else {
                         MaterialTheme.typography.titleMedium
@@ -1296,16 +1457,16 @@ private fun SettingsSection(
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     contentDescription = null,
-                    tint = if (expanded) {
+                    tint = if (isExpanded) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
             }
-            AnimatedVisibility(visible = expanded) {
+            AnimatedVisibility(visible = isExpanded) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1317,6 +1478,13 @@ private fun SettingsSection(
         }
     }
 }
+
+/**
+ * One rhythm for every Settings row: the section already insets its content, so
+ * a row adds no horizontal inset of its own and every label starts on the same
+ * line.
+ */
+private val SettingsRowVerticalPadding = 4.dp
 
 @Composable
 private fun SwitchRow(
@@ -1331,7 +1499,7 @@ private fun SwitchRow(
             .fillMaxWidth()
             // Lights the whole row while any control inside has D-pad focus.
             .focusHighlight()
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(vertical = SettingsRowVerticalPadding),
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1364,18 +1532,21 @@ private fun <T> OptionRow(
         // control does not chase the label down the scroll.
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(top = 8.dp).focusHighlight(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusHighlight()
+                .padding(vertical = SettingsRowVerticalPadding),
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 summary?.let {
                     Text(
                         text = it,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1389,7 +1560,12 @@ private fun <T> OptionRow(
         }
     } else {
         // A phone is too narrow for label and chips side by side.
-        Column(modifier = Modifier.padding(top = 8.dp).focusHighlight()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusHighlight()
+                .padding(vertical = SettingsRowVerticalPadding),
+        ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
@@ -1440,11 +1616,15 @@ private fun SliderRow(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
-    Column(modifier = Modifier.padding(top = 8.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = SettingsRowVerticalPadding),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
@@ -1456,7 +1636,7 @@ private fun SliderRow(
         }
         Text(
             text = summary,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         val sliderState = remember {
@@ -1535,11 +1715,15 @@ internal fun AccentRow(
     dark: Boolean,
     onSelect: (com.iptvplayer.core.data.prefs.AccentColor) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = SettingsRowVerticalPadding),
+    ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(bottom = 8.dp),
         )
         FlowRow(
