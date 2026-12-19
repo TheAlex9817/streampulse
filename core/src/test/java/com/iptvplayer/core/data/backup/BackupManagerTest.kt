@@ -10,6 +10,7 @@ import com.iptvplayer.core.data.prefs.ThemeMode
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -74,6 +75,8 @@ class BackupManagerTest {
         assertEquals("White", backup.settings?.subtitleColor)
         assertEquals("Zap", backup.settings?.arrowAction)
         assertEquals("INTERNAL", backup.settings?.recordingStorage)
+        // Timeshift is opt-in: a file that predates the field restores it off.
+        assertEquals(false, backup.settings?.timeshiftEnabled)
     }
 
     @Test
@@ -221,6 +224,34 @@ class BackupManagerTest {
 
         assertEquals(false, backup.settings?.liveVolumeLeveling)
         assertEquals(false, backup.settings?.liveDialogueEnhancement)
+    }
+
+    @Test
+    fun `an explicit timeshift on survives a backup round trip`() {
+        val settings = BackupSettings(
+            themeMode = "Dark",
+            useHardwareDecoding = true,
+            bufferSizeMs = 1500,
+            lowLatencyMode = false,
+            userAgent = "",
+            outputFormat = "TS",
+            autoRefreshEnabled = true,
+            refreshIntervalHours = 6,
+            epgSyncEnabled = true,
+            epgDaysToKeep = 3,
+            keepEpgHistoryHours = 12,
+            preferredAudioLanguage = "",
+            parentalPin = null,
+            timeshiftEnabled = true,
+        )
+
+        // Defaults are not written: an explicit true must still be, now that
+        // the field defaults to false.
+        val written = Json.encodeToString(Backup(settings = settings))
+        assertTrue("explicit true was dropped as a default: $written", written.contains("timeshiftEnabled"))
+        val restored = json.decodeFromString<Backup>(written).settings
+
+        assertEquals(true, restored?.timeshiftEnabled)
     }
 
     @Test

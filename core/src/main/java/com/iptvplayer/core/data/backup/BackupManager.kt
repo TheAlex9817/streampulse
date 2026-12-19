@@ -114,7 +114,8 @@ data class BackupSettings(
     val tmdbApiKey: String = "",
     val primaryAccent: String = "Emerald",
     val secondaryAccent: String = "Amber",
-    val timeshiftEnabled: Boolean = true,
+    // Matches the app default: timeshift is opt-in.
+    val timeshiftEnabled: Boolean = false,
     val timeshiftStorage: String = "Disk",
     val timeshiftMb: Int = 256,
     val syncOnWifiOnly: Boolean = false,

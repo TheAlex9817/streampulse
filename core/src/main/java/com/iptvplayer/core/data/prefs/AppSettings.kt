@@ -63,9 +63,12 @@ data class AppSettings(
      * so the megabytes are the knob the viewer chose. 0 disables rewinding.
      */
     val liveRewindMb: Int = 64,
-    /** Client-side timeshift: keep what has been received so a live channel can be rewound. */
-    /** On by default: it is what makes a live channel rewindable at all. */
-    val timeshiftEnabled: Boolean = true,
+    /**
+     * Client-side timeshift: keep what has been received so a live channel can
+     * be rewound. Off by default because the local ring caused playback failures
+     * on some devices; it stays available as an opt-in from Settings > Playback.
+     */
+    val timeshiftEnabled: Boolean = false,
     /** Disk survives a channel change; RAM is faster and disappears with it. */
     val timeshiftStorage: TimeshiftStorage = TimeshiftStorage.Disk,
     /** Budget of the ring, in megabytes. */

@@ -38,8 +38,8 @@ class SettingsRepository @Inject constructor(
             trustUnknownCertificates = prefs[KEY_TRUST_CERTS] ?: false,
             bufferSizeMs = (prefs[KEY_BUFFER_SIZE] ?: DEFAULT_BUFFER_MS).coerceIn(500, 10_000),
             liveRewindMb = (prefs[KEY_LIVE_REWIND_MB] ?: DEFAULT_LIVE_REWIND_MB).coerceIn(0, 512),
-            // Same default as AppSettings: the proxy is on unless turned off.
-            timeshiftEnabled = prefs[KEY_TIMESHIFT] ?: true,
+            // Same default as AppSettings: the proxy is off unless turned on.
+            timeshiftEnabled = prefs[KEY_TIMESHIFT] ?: false,
             timeshiftStorage = prefs[KEY_TIMESHIFT_STORAGE].toTimeshiftStorage(),
             timeshiftMb = (prefs[KEY_TIMESHIFT_MB] ?: DEFAULT_TIMESHIFT_MB).coerceIn(32, 4_096),
             userAgent = prefs[KEY_USER_AGENT].orEmpty(),
