@@ -65,6 +65,42 @@ class PlayerErrorMessageTest {
     }
 
     @Test
+    fun `an unsupported decode format points at software decoding`() {
+        val message = playbackErrorMessage(
+            errorCode = PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            message = null,
+            cause = null,
+        )
+
+        assertEquals("The device could not decode this stream. Try software decoding in Settings.", message)
+    }
+
+    @Test
+    fun `a provider connection limit is named instead of a generic failure`() {
+        val message = playbackErrorMessage(
+            errorCode = PlaybackException.ERROR_CODE_CONCURRENT_STREAM_LIMIT,
+            message = null,
+            cause = null,
+        )
+
+        assertEquals(
+            "The provider's connection limit was reached. Close another player or try later.",
+            message,
+        )
+    }
+
+    @Test
+    fun `an untranslated failure keeps its numeric code`() {
+        val message = playbackErrorMessage(
+            errorCode = PlaybackException.ERROR_CODE_UNSPECIFIED,
+            message = null,
+            cause = null,
+        )
+
+        assertEquals("Playback failed (code ${PlaybackException.ERROR_CODE_UNSPECIFIED}).", message)
+    }
+
+    @Test
     fun `http refusals become actionable sentences`() {
         assertEquals(
             "The provider blocks this country or network (HTTP 456).",

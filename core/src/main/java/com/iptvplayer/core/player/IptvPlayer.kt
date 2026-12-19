@@ -1403,8 +1403,25 @@ internal fun playbackErrorMessage(
         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
         PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
         PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
         -> "The device could not decode this stream. Try software decoding in Settings."
 
-        else -> message?.takeIf { it.isNotBlank() } ?: "Playback failed."
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+        -> "The device could not play this stream's audio. Try software decoding in Settings."
+
+        PlaybackException.ERROR_CODE_CONCURRENT_STREAM_LIMIT ->
+            "The provider's connection limit was reached. Close another player or try later."
+
+        PlaybackException.ERROR_CODE_TIMEOUT ->
+            "The stream took too long to answer. Check the connection or the provider."
+
+        PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ->
+            "The stream fell behind the live window and had to restart."
+
+        // The generic sentence keeps the numeric code so a report can be
+        // diagnosed without a logcat.
+        else -> message?.takeIf { it.isNotBlank() } ?: "Playback failed (code $errorCode)."
     }
 }
