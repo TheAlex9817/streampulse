@@ -275,15 +275,17 @@ data class TimeshiftSource(
     val hasSegments: Boolean,
 ) {
     /**
-     * A failed proxy that never published a segment has nothing to serve: the
-     * player opens the direct upstream (and marks it non-seekable) and the
-     * ladder can then try the real alternative URLs. A failed proxy that already
-     * had segments stays on the loopback window so the viewer can drain it.
+     * While the window can still grow (connecting or live) the proxy is the
+     * source: the loopback playlist is the one upstream connection. A closed
+     * window (ended or failed) is only worth opening while it still holds
+     * segments to drain; with none, no segment can ever arrive, so the player
+     * opens the real upstream attempt and the ladder can try the real
+     * alternative URLs.
      */
     val servesProxy: Boolean
         get() = when (state) {
-            LiveWindow.Connecting, LiveWindow.Live, LiveWindow.Ended -> true
-            LiveWindow.Failed -> hasSegments
+            LiveWindow.Connecting, LiveWindow.Live -> true
+            LiveWindow.Ended, LiveWindow.Failed -> hasSegments
             LiveWindow.Stopped -> false
         }
 }

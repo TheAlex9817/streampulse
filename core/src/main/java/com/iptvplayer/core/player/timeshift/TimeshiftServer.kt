@@ -100,11 +100,13 @@ class TimeshiftServer(
             Thread.sleep(50)
         }
         if (ring.size == 0) {
-            // Nothing to serve: hand the player the real stream rather than a
-            // broken window. One connection either way. The player also listens
-            // to window state and falls back to the direct upstream itself, so
-            // this redirect is a safety net for requests already in flight.
-            if (window.state == LiveWindow.Failed) {
+            // Nothing to serve. A closed window can never grow: hand the player
+            // the real stream rather than a 503, which it retries with backoff
+            // before answering with the whole attempt ladder. While the window
+            // is still connecting a segment may yet arrive, so the request
+            // keeps the slow-start answer: redirecting now would open a second
+            // provider connection behind the proxy's back.
+            if (window.isClosed) {
                 out.write(
                     ("HTTP/1.1 302 Found\r\nLocation: $upstreamUrl\r\n" +
                         "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray(),

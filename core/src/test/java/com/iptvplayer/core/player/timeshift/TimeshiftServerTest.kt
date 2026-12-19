@@ -57,6 +57,19 @@ class TimeshiftServerTest {
         }
     }
 
+    /** Status without following a redirect, for claims about what is not answered. */
+    private fun getNoRedirect(url: String): Pair<Int, String?> {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 2_000
+        connection.readTimeout = 2_000
+        return try {
+            connection.responseCode to connection.getHeaderField("Location")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     @Test
     fun `the playlist is served as soon as one segment exists`() {
         val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
@@ -134,6 +147,77 @@ class TimeshiftServerTest {
             val (code, body) = get(server.playlistUrl())
             assertEquals(200, code)
             assertTrue(body.contains("#EXT-X-ENDLIST"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `an ended upstream with nothing in the ring redirects instead of answering 503`() {
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
+        val server = TimeshiftServer(
+            ring,
+            MemorySegmentStore(),
+            "http://upstream/live.ts",
+            firstSegmentWaitMs = 100,
+        )
+        server.start()
+        try {
+            // The provider closed before publishing anything: no segment can
+            // ever arrive. Media3 retries a 503 with backoff and the player
+            // then walks the attempt ladder, so this dead window would cost
+            // every source instead of one direct attempt.
+            server.window.onUpstreamClosed()
+            val connection = URL(server.playlistUrl()).openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 2_000
+            connection.readTimeout = 2_000
+            try {
+                assertEquals(302, connection.responseCode)
+                assertEquals("http://upstream/live.ts", connection.getHeaderField("Location"))
+            } finally {
+                connection.disconnect()
+            }
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `a connecting window keeps the slow start answer instead of redirecting`() {
+        val ring = TimeshiftRing(budgetBytes = 10_000_000, segmentSeconds = 1.0)
+        val server = TimeshiftServer(
+            ring,
+            MemorySegmentStore(),
+            "http://upstream/live.ts",
+            firstSegmentWaitMs = 100,
+        )
+        server.start()
+        try {
+            // No segment yet, but the window can still grow: the request waits
+            // and then reports "not ready" instead of opening a second
+            // upstream connection the provider may not allow.
+            assertEquals(503, getNoRedirect(server.playlistUrl()).first)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `a segment evicted from ring and store is a 404 after its grace`() {
+        val ring = TimeshiftRing(budgetBytes = 3_000L, segmentSeconds = 1.0)
+        val store = MemorySegmentStore()
+        val server = TimeshiftServer(ring, store, "http://upstream/live.ts", firstSegmentWaitMs = 100)
+        server.start()
+        try {
+            repeat(4) { n ->
+                ring.add(segment(n.toLong()))
+                store.put("seg_$n.ts", ByteArray(16))
+            }
+            // The tight budget evicted seg_0, and its 10 s grace is over: the
+            // file is gone while a playlist a slow client still holds names it.
+            store.remove("seg_0.ts")
+            assertEquals(404, getBytes("http://127.0.0.1:${portOf(server)}/seg_0.ts").first)
         } finally {
             server.stop()
         }

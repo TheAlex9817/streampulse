@@ -1,6 +1,9 @@
 package com.iptvplayer.core.player.timeshift
 
+import androidx.media3.common.MimeTypes
 import com.iptvplayer.core.data.prefs.TimeshiftStorage
+import com.iptvplayer.core.player.PlaybackAttempt
+import com.iptvplayer.core.player.playbackSource
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -197,6 +200,44 @@ class TimeshiftSessionTest {
             second.close()
             assertTrue(waitUntil { !second.directory.exists() })
         }
+    }
+
+    @Test
+    fun `an ended window with an empty ring is not opened through the proxy`() {
+        val ended = TimeshiftSource(
+            playlistUrl = "http://127.0.0.1:9000/index.m3u8",
+            upstreamUrl = "http://panel/live/1.ts",
+            state = LiveWindow.Ended,
+            hasSegments = false,
+        )
+        // The provider closed before publishing anything: the loopback window
+        // can never serve a segment, so the player must open the real upstream
+        // and the ladder must be free to try the real alternative URLs.
+        assertFalse(ended.servesProxy)
+        val chosen = playbackSource(
+            ended,
+            PlaybackAttempt("http://panel/live/1.ts", MimeTypes.VIDEO_MP2T),
+            fallbackUrl = "http://panel/live/1.ts",
+        )
+        assertEquals("http://panel/live/1.ts", chosen.url)
+
+        // An ended window that still holds segments keeps draining on loopback.
+        assertTrue(ended.copy(hasSegments = true).servesProxy)
+    }
+
+    @Test
+    fun `connecting, live and failed windows keep their proxy choice`() {
+        val base = TimeshiftSource(
+            playlistUrl = "http://127.0.0.1:9000/index.m3u8",
+            upstreamUrl = "http://panel/live/1.ts",
+            state = LiveWindow.Connecting,
+            hasSegments = false,
+        )
+        assertTrue("a slow start still waits on the proxy", base.servesProxy)
+        assertTrue(base.copy(state = LiveWindow.Live).servesProxy)
+        assertTrue(base.copy(state = LiveWindow.Failed, hasSegments = true).servesProxy)
+        assertFalse(base.copy(state = LiveWindow.Failed).servesProxy)
+        assertFalse(base.copy(state = LiveWindow.Stopped).servesProxy)
     }
 
     @Test

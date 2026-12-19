@@ -128,12 +128,21 @@ class IptvPlayer(
                     // new connection instead of leaving the viewer at the last
                     // frame, once per cooldown.
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (current?.kind == StreamKind.LIVE && !isCasting.value &&
-                        StallDetector.canRecover(now, lastStallRecoveryMs)
-                    ) {
-                        lastStallRecoveryMs = now
-                        reportLiveSource(SourceEvent.INTERRUPTED)
-                        reconnectLive()
+                    if (current?.kind == StreamKind.LIVE && !isCasting.value) {
+                        mainHandler.removeCallbacks(reopenEnded)
+                        if (StallDetector.canRecover(now, lastStallRecoveryMs)) {
+                            lastStallRecoveryMs = now
+                            reportLiveSource(SourceEvent.INTERRUPTED)
+                            reconnectLive()
+                        } else {
+                            // The watchdog ignores an ended player, so nothing
+                            // else would ever reopen this window: retry when the
+                            // cooldown expires instead of staying dead.
+                            mainHandler.postDelayed(
+                                reopenEnded,
+                                endedRetryDelayMs(now, lastStallRecoveryMs),
+                            )
+                        }
                     }
                 }
                 else -> Unit
@@ -490,6 +499,45 @@ class IptvPlayer(
     private var lastStallRecoveryMs = 0L
 
     /**
+     * Re-opens an ended live window once the recovery cooldown expires.
+     *
+     * STATE_ENDED reconnects immediately when the cooldown allows it, but the
+     * watchdog ignores an ended player: it is not playing, not buffering and
+     * its position does not move. Without this retry an end inside the cooldown
+     * would be final until the viewer zapped, which is the dead picture.
+     */
+    private val reopenEnded = object : Runnable {
+        override fun run() {
+            if (released) return
+            // A new source, a pause or a zap may have moved on since it was posted.
+            if (_state.value.status != PlaybackStatus.Ended) return
+            if (current?.kind != StreamKind.LIVE || isCasting.value) return
+            val now = android.os.SystemClock.elapsedRealtime()
+            val delay = endedRetryDelayMs(now, lastStallRecoveryMs)
+            if (delay > 0L) {
+                // Another recovery restarted the cooldown: wait the remainder
+                // instead of spinning, one pending retry at most.
+                mainHandler.postDelayed(this, delay)
+                return
+            }
+            if (!recoveryBudget.canRecover()) {
+                // A provider that ends after every reopen must not retry
+                // forever: the same exhausted-budget answer as the watchdog.
+                failForGood()
+                return
+            }
+            // A retry rebuilds the window; it must not resume what the viewer
+            // paused while waiting for it.
+            val paused = !exoPlayer.playWhenReady
+            lastStallRecoveryMs = now
+            reportLiveSource(SourceEvent.INTERRUPTED)
+            recoveryBudget.recordRecovery()
+            reconnectLive()
+            if (paused) exoPlayer.pause()
+        }
+    }
+
+    /**
      * Looks for the frozen-picture failure every couple of seconds.
      *
      * The recovery is the same re-prepare a manual retry does: it is silent,
@@ -539,12 +587,7 @@ class IptvPlayer(
                 } else {
                     // Out of attempts: an error the viewer can act on beats a
                     // spinner that never ends.
-                    if (_state.value.status !is PlaybackStatus.Failed) {
-                        reportLiveSource(SourceEvent.FAILED)
-                        _state.update {
-                            it.copy(status = PlaybackStatus.Failed(STREAM_STOPPED_MESSAGE), error = null)
-                        }
-                    }
+                    failForGood()
                 }
             }
             mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
@@ -722,12 +765,14 @@ class IptvPlayer(
      * the proxy closed the playlist instead of serving a frozen edge. Rebuild
      * the window, which opens a new connection, and replay the source.
      *
-     * Rate-limited by the caller, so a provider that is really gone cannot spin.
+     * Rate-limited and budgeted by the caller, so a provider that is really
+     * gone cannot spin: this must not refill the budget through [retry], which
+     * is the viewer's manual path.
      */
     private fun reconnectLive() {
         val playable = current ?: return
         if (playable.kind != StreamKind.LIVE || timeshift == null || directLiveFallback) {
-            retry()
+            prepare(attempts.getOrNull(attemptIndex))
             return
         }
         startTimeshift(playable.url, playable.kind)
@@ -947,6 +992,7 @@ class IptvPlayer(
         timeshift = null
         directLiveFallback = false
         mainHandler.removeCallbacks(reconnect)
+        mainHandler.removeCallbacks(reopenEnded)
         mainHandler.removeCallbacks(stallWatchdog)
         exoPlayer.removeListener(playerListener)
         exoPlayer.stop()
@@ -982,6 +1028,15 @@ class IptvPlayer(
     private fun reportMeasuredQuality() {
         if (current?.kind != StreamKind.LIVE || !attemptPlayed) return
         reportLiveSource(SourceEvent.QUALITY)
+    }
+
+    /** Out of automatic recoveries: surface the error the viewer can act on. */
+    private fun failForGood() {
+        if (_state.value.status is PlaybackStatus.Failed) return
+        reportLiveSource(SourceEvent.FAILED)
+        _state.update {
+            it.copy(status = PlaybackStatus.Failed(STREAM_STOPPED_MESSAGE), error = null)
+        }
     }
 
     private fun prepare(attempt: PlaybackAttempt?) {
@@ -1026,6 +1081,8 @@ class IptvPlayer(
         startPositionMs = 0L
         player.prepare()
         player.playWhenReady = true
+        // Every prepare supersedes a retry posted for the previous window.
+        mainHandler.removeCallbacks(reopenEnded)
         mainHandler.removeCallbacks(stallWatchdog)
         mainHandler.postDelayed(stallWatchdog, WATCHDOG_INTERVAL_MS)
     }
@@ -1233,6 +1290,21 @@ internal fun nextAttemptIndex(ladderSize: Int, currentIndex: Int): Int = when {
     currentIndex < ladderSize - 1 -> currentIndex + 1
     else -> 0
 }
+
+/**
+ * How long an ended live window waits before its next automatic reopen.
+ *
+ * Zero means the recovery cooldown already expired and the retry may run now;
+ * otherwise it is the exact remainder, so the retry never fires early and never
+ * spins. It shares [StallDetector.RECOVERY_COOLDOWN_MS] with the watchdog: one
+ * automatic recovery per cooldown, whichever path notices first.
+ */
+internal fun endedRetryDelayMs(nowMs: Long, lastRecoveryMs: Long): Long =
+    if (StallDetector.canRecover(nowMs, lastRecoveryMs)) {
+        0L
+    } else {
+        StallDetector.RECOVERY_COOLDOWN_MS - (nowMs - lastRecoveryMs)
+    }
 
 /**
  * What an HTTP refusal means for an IPTV provider: 401/403 is the connection
