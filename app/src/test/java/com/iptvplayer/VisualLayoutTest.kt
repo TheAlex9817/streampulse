@@ -96,6 +96,13 @@ class VisualLayoutTest {
     @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi")
     fun `tv live reveals the second channel row with both actions intact`() {
         composeRule.waitForIdle()
+        // waitForIdle only settles Compose: the channel page still arrives from
+        // Room on a background executor, and the featured card renders nothing
+        // without it. Wait for the first seeded channel, an independent signal,
+        // instead of assuming the data is already there.
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText("Canal Norte").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithText("Watch live").assertIsDisplayed()
         composeRule.onNodeWithText("Add to Multiview").assertIsDisplayed()
         val density = composeRule.activity.resources.displayMetrics.density
