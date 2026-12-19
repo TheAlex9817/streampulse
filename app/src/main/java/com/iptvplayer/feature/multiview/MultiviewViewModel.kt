@@ -99,6 +99,19 @@ class MultiviewViewModel @Inject constructor(
     private val _slots = MutableStateFlow<List<MultiviewSlot?>>(emptyList())
     val slots: StateFlow<List<MultiviewSlot?>> = _slots.asStateFlow()
 
+    /**
+     * Bumped every time the mosaic is replaced. A restore opens players across
+     * suspensions; when the viewer changed the mosaic meanwhile, the late
+     * restore must discard its own players instead of overwriting theirs.
+     */
+    private var slotsEpoch = 0L
+
+    /** The only writer of [_slots]: every replacement is one atomic step. */
+    private fun publishSlots(next: List<MultiviewSlot?>) {
+        slotsEpoch++
+        _slots.value = next
+    }
+
     private val _active = MutableStateFlow(0)
     val active: StateFlow<Int> = _active.asStateFlow()
 
@@ -149,6 +162,7 @@ class MultiviewViewModel @Inject constructor(
      * picking and opening must win.
      */
     private suspend fun restore() {
+        val epoch = slotsEpoch
         _selectionDropped.value = 0
         val hasPin = parentalGate.hasPin()
         val unlocked = parentalGate.categoriesUnlocked.value
@@ -172,7 +186,7 @@ class MultiviewViewModel @Inject constructor(
 
         val routeIds = decodeMultiviewStreamIds(route?.streamIds)
         if (routeIds.isNotEmpty()) {
-            restoreSelection(routeIds, ::permits)
+            restoreSelection(routeIds, epoch, ::permits)
             return
         }
 
@@ -230,12 +244,9 @@ class MultiviewViewModel @Inject constructor(
             fillIndex++
         }
 
-        val built = ArrayList<MultiviewSlot?>(safeLayout.tileCount)
-        picked.forEachIndexed { index, stream ->
-            built += stream?.let { createSlot(it, muted = index != 0) }
-        }
+        val opened = openPanes(picked.toList(), epoch) ?: return
         _layout.value = safeLayout
-        _slots.value = built
+        publishSlots(opened)
         _active.value = 0
         observeActive()
     }
@@ -249,7 +260,11 @@ class MultiviewViewModel @Inject constructor(
      * Capacity is sized from the playlists the selection really uses, and one
      * playlist never carries more panes than its own connection allowance.
      */
-    private suspend fun restoreSelection(ids: List<Long>, permits: suspend (Stream) -> Boolean) {
+    private suspend fun restoreSelection(
+        ids: List<Long>,
+        epoch: Long,
+        permits: suspend (Stream) -> Boolean,
+    ) {
         val limits = playlists.playlists().associate { it.id to it.accountMaxConnections }
         val candidates = ids.mapNotNull { catalog.channel(it) }
             .filter { it.kind == StreamKind.LIVE }
@@ -266,10 +281,9 @@ class MultiviewViewModel @Inject constructor(
 
         val layout = MultiviewLayout.entries.firstOrNull { it.tileCount >= admitted.size }
             ?: MultiviewLayout.entries.maxBy { it.tileCount }
+        val opened = openPanes(List(layout.tileCount) { admitted.getOrNull(it) }, epoch) ?: return
         _layout.value = layout
-        _slots.value = List(layout.tileCount) { index ->
-            admitted.getOrNull(index)?.let { createSlot(it, muted = index != 0) }
-        }
+        publishSlots(opened)
         _active.value = 0
         observeActive()
         persist()
@@ -322,9 +336,9 @@ class MultiviewViewModel @Inject constructor(
         reportLimited(requested.tileCount)
         if (newLayout == _layout.value) return
         val current = _slots.value
-        current.drop(newLayout.tileCount).forEach { it?.player?.release() }
+        current.drop(newLayout.tileCount).forEach { releasePane(it?.player) }
         _layout.value = newLayout
-        _slots.value = List(newLayout.tileCount) { index -> current.getOrNull(index) }
+        publishSlots(List(newLayout.tileCount) { index -> current.getOrNull(index) })
         if (_audioPin.value?.let { it >= newLayout.tileCount } == true) _audioPin.value = null
         _timingOffsets.update { offsets -> offsets.filterKeys { it < newLayout.tileCount } }
         val preferred = _active.value.coerceIn(0, newLayout.tileCount - 1)
@@ -406,12 +420,13 @@ class MultiviewViewModel @Inject constructor(
         }
         viewModelScope.launch {
             val current = _slots.value.toMutableList()
-            current[target]?.player?.release()
+            releasePane(current[target]?.player)
             current[target] = createSlot(
                 stream,
                 muted = target != (_audioPin.value ?: _active.value),
             )
-            _slots.value = current
+            publishSlots(current)
+            holdWhileStopped(current[target])
             _timingOffsets.update { it - target }
             if (target == _active.value || current.getOrNull(_active.value) == null) {
                 setActive(target)
@@ -425,9 +440,9 @@ class MultiviewViewModel @Inject constructor(
     fun remove(index: Int) {
         if (index !in _slots.value.indices) return
         val current = _slots.value.toMutableList()
-        current[index]?.player?.release()
+        releasePane(current[index]?.player)
         current[index] = null
-        _slots.value = current
+        publishSlots(current)
         if (_audioPin.value == index) _audioPin.value = null
         _timingOffsets.update { it - index }
         val next = current.indexOfFirst { it != null }
@@ -448,7 +463,7 @@ class MultiviewViewModel @Inject constructor(
         val tmp = mutable[first]
         mutable[first] = mutable[second]
         mutable[second] = tmp
-        _slots.value = mutable
+        publishSlots(mutable)
         // The delay lives in the player, so its label moves with the player.
         _timingOffsets.update { offsets ->
             val firstOffset = offsets[first]
@@ -473,10 +488,12 @@ class MultiviewViewModel @Inject constructor(
         _slots.value.forEachIndexed { i, other ->
             if (i != index && other != null) other.player.release()
         }
-        _slots.value = List(_slots.value.size) { null }
+        publishSlots(List(_slots.value.size) { null })
         _active.value = 0
         _audioPin.value = null
         _timingOffsets.value = emptyMap()
+        pausedForPip.clear()
+        pausedForBackground.clear()
         stateJob?.cancel()
         stateJob = null
         handedOff = true
@@ -496,25 +513,95 @@ class MultiviewViewModel @Inject constructor(
         }
     }
 
+    /** Players paused for the PiP window, resumed only when it closes. */
+    private val pausedForPip = LinkedHashSet<IptvPlayer>()
+
+    /** Players paused for background or navigation, resumed only when back. */
+    private val pausedForBackground = LinkedHashSet<IptvPlayer>()
+
+    /** True between [pauseAll] and [resumeAll]: the screen is not visible. */
+    private var stopped = false
+
     fun setPipMode(inPip: Boolean) {
+        if (!inPip) {
+            if (stopped) {
+                // The PiP window is gone and the screen is stopped: nothing may
+                // play. Hand the panes over so resumeAll brings them back once.
+                pausedForBackground += pausedForPip
+                pausedForPip.clear()
+            } else {
+                resumePaused(pausedForPip)
+            }
+            return
+        }
         // PiP is a single window: a pinned pane would be paused and silent, so
         // the pin does not survive it.
-        if (inPip && _audioPin.value != null) {
+        if (_audioPin.value != null) {
             _audioPin.value = null
             applyAudio()
         }
         _slots.value.forEachIndexed { i, slot ->
             if (i == _active.value || slot == null) return@forEachIndexed
-            if (inPip) slot.player.activePlayer.pause() else slot.player.activePlayer.play()
+            val player = slot.player.activePlayer
+            // Only the panes this window really pauses come back with it: a
+            // viewer's own pause is not undone when PiP ends.
+            if (player.playWhenReady) {
+                pausedForPip += slot.player
+                player.pause()
+            }
         }
     }
 
+    /**
+     * Pauses the mosaic for the background or for leaving the screen. Panes
+     * already paused (by the viewer or by PiP) are not remembered, so
+     * [resumeAll] never restarts them behind the viewer's back.
+     */
     fun pauseAll() {
-        _slots.value.forEach { it?.player?.activePlayer?.pause() }
+        stopped = true
+        _slots.value.forEach { slot ->
+            val player = slot?.player ?: return@forEach
+            if (player.activePlayer.playWhenReady) {
+                pausedForBackground += player
+                player.activePlayer.pause()
+            }
+        }
     }
 
+    /** Resumes exactly the panes [pauseAll] paused, if they still exist. */
     fun resumeAll() {
-        _slots.value.forEach { it?.player?.activePlayer?.play() }
+        stopped = false
+        resumePaused(pausedForBackground)
+    }
+
+    private fun resumePaused(paused: MutableSet<IptvPlayer>) {
+        if (paused.isEmpty()) return
+        val wanted = paused.toList()
+        paused.clear()
+        val present = _slots.value.mapNotNull { it?.player }.toSet()
+        wanted.forEach { player ->
+            if (player in present) player.activePlayer.play()
+        }
+    }
+
+    /**
+     * A pane opened while the screen is stopped (backgrounded or left) must not
+     * start decoding hidden: it is paused and remembered for [resumeAll].
+     */
+    private fun holdWhileStopped(slot: MultiviewSlot?) {
+        if (!stopped) return
+        val player = slot?.player ?: return
+        if (!player.activePlayer.playWhenReady) return
+        pausedForBackground += player
+        player.activePlayer.pause()
+    }
+
+    /** Releases a pane player and forgets it as a resume target. */
+    private fun releasePane(player: IptvPlayer?) {
+        if (player == null) return
+        pausedForPip.remove(player)
+        pausedForBackground.remove(player)
+        player.release()
     }
 
     fun setQuery(value: String) {
@@ -555,6 +642,31 @@ class MultiviewViewModel @Inject constructor(
         return MultiviewSlot(stream, player)
     }
 
+    /**
+     * Opens one player per stream (null keeps an empty pane) and returns them,
+     * or null when the mosaic changed while they opened: the viewer's mosaic
+     * wins and these players are released instead of leaking. A cancellation
+     * on the way out releases the players opened so far.
+     */
+    private suspend fun openPanes(
+        streams: List<Stream?>,
+        epoch: Long,
+    ): List<MultiviewSlot?>? {
+        val opened = ArrayList<MultiviewSlot?>(streams.size)
+        var kept = false
+        try {
+            streams.forEachIndexed { index, stream ->
+                opened += stream?.let { createSlot(it, muted = index != 0) }
+            }
+            if (epoch != slotsEpoch) return null
+            opened.forEach { holdWhileStopped(it) }
+            kept = true
+            return opened
+        } finally {
+            if (!kept) opened.forEach { it?.player?.release() }
+        }
+    }
+
     private fun persist() {
         viewModelScope.launch {
             settings.setMultiviewLayout(_layout.value.id)
@@ -567,9 +679,11 @@ class MultiviewViewModel @Inject constructor(
     override fun onCleared() {
         pipController.clearPlayback()
         _slots.value.forEach { it?.player?.release() }
-        _slots.value = emptyList()
+        publishSlots(emptyList())
         _audioPin.value = null
         _timingOffsets.value = emptyMap()
+        pausedForPip.clear()
+        pausedForBackground.clear()
     }
 
     private companion object {

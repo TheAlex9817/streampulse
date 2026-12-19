@@ -1,15 +1,23 @@
 package com.iptvplayer.feature.multiview
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
+import com.iptvplayer.core.pip.LocalIsInPip
 import com.iptvplayer.core.player.IptvPlayer
 import com.iptvplayer.core.player.PlaybackStatus
 import com.iptvplayer.core.player.PlayerState
 import com.iptvplayer.core.ui.navigation.encodeMultiviewStreamIds
+import com.iptvplayer.core.ui.theme.IptvTheme
 import com.iptvplayer.testsupport.TestStack
 import com.iptvplayer.testsupport.awaitCondition
 import com.iptvplayer.testsupport.callOnClearedForTest
@@ -22,6 +30,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -34,6 +43,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MultiviewViewModelObserverTest {
+
+    @get:Rule
+    val compose = createComposeRule()
 
     private lateinit var stack: TestStack
     private var playlistId: Long = 0L
@@ -593,6 +605,149 @@ class MultiviewViewModelObserverTest {
                 viewModel.slots.value.filterNotNull().map { it.stream.id },
             )
             assertTrue("provider cutoff must be reported", viewModel.providerLimited.value)
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    private class TestLifecycleOwner : LifecycleOwner {
+        val registry = LifecycleRegistry(this)
+        override val lifecycle: Lifecycle get() = registry
+    }
+
+    /**
+     * Leaving PiP is not "play everything again": the panes PiP paused come
+     * back, a pane the viewer had paused stays paused.
+     */
+    @Test
+    fun `leaving pip resumes only the panes pip paused`() = runBlocking {
+        stack.settings.setMultiviewLayout("1+2")
+        stack.settings.setMultiviewChannels("${first.id},${second.id},${third.id}")
+        val viewModel = viewModel()
+        try {
+            assertTrue(
+                "three-pane mosaic did not restore",
+                awaitCondition { viewModel.slots.value.size == 3 && viewModel.slots.value.all { it != null } },
+            )
+            val activePlayer = viewModel.slots.value[0]!!.player
+            val pinnedPlayer = viewModel.slots.value[1]!!.player
+            val pausedPlayer = viewModel.slots.value[2]!!.player
+            // The viewer paused one pane and pinned the audio on another.
+            pausedPlayer.activePlayer.pause()
+            viewModel.toggleAudioPin(1)
+            assertEquals(1, viewModel.audioPin.value)
+
+            viewModel.setPipMode(true)
+            assertNull("the audio pin cannot survive PiP", viewModel.audioPin.value)
+            assertTrue(
+                "the pane shown in PiP must keep playing",
+                activePlayer.activePlayer.playWhenReady,
+            )
+            assertFalse(
+                "PiP must pause the other panes",
+                pinnedPlayer.activePlayer.playWhenReady,
+            )
+
+            viewModel.setPipMode(false)
+            assertTrue(
+                "PiP must give back the pane it paused",
+                pinnedPlayer.activePlayer.playWhenReady,
+            )
+            assertFalse(
+                "a pane the viewer paused must not resume when PiP ends",
+                pausedPlayer.activePlayer.playWhenReady,
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    /** Resuming the mosaic restores what was playing, not what the viewer paused. */
+    @Test
+    fun `resuming the mosaic does not restart a pane the viewer paused`() = runBlocking {
+        stack.settings.setMultiviewLayout("1x2")
+        stack.settings.setMultiviewChannels("${first.id},${second.id}")
+        val viewModel = viewModel()
+        try {
+            assertTrue(
+                "two-pane mosaic did not restore",
+                awaitCondition { viewModel.slots.value.size == 2 && viewModel.slots.value.all { it != null } },
+            )
+            val firstPlayer = viewModel.slots.value[0]!!.player
+            val secondPlayer = viewModel.slots.value[1]!!.player
+            secondPlayer.activePlayer.pause()
+
+            viewModel.pauseAll()
+            viewModel.resumeAll()
+
+            assertTrue(firstPlayer.activePlayer.playWhenReady)
+            assertFalse(
+                "a pane the viewer paused must stay paused after a resume",
+                secondPlayer.activePlayer.playWhenReady,
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    /**
+     * ON_STOP used to reach no multiview code at all: the mosaic kept decoding
+     * in the background. Stopping the screen must pause it and returning must
+     * resume only the panes that were playing.
+     */
+    @Test
+    fun `stopping the screen pauses the mosaic and starting resumes only playing panes`() {
+        lateinit var viewModel: MultiviewViewModel
+        lateinit var firstPlayer: IptvPlayer
+        lateinit var secondPlayer: IptvPlayer
+        try {
+            runBlocking {
+                stack.settings.setMultiviewLayout("1x2")
+                stack.settings.setMultiviewChannels("${first.id},${second.id}")
+                viewModel = viewModel()
+                assertTrue(
+                    "two-pane mosaic did not restore",
+                    awaitCondition {
+                        viewModel.slots.value.size == 2 && viewModel.slots.value.all { it != null }
+                    },
+                )
+                firstPlayer = viewModel.slots.value[0]!!.player
+                secondPlayer = viewModel.slots.value[1]!!.player
+            }
+            val owner = TestLifecycleOwner()
+
+            compose.setContent {
+                CompositionLocalProvider(
+                    LocalLifecycleOwner provides owner,
+                    LocalIsInPip provides false,
+                ) {
+                    IptvTheme {
+                        MultiviewScreen(onFullscreen = {}, onBack = {}, viewModel = viewModel)
+                    }
+                }
+            }
+            compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+            compose.waitForIdle()
+            // The viewer pauses one pane while the screen is visible.
+            compose.runOnUiThread { secondPlayer.activePlayer.pause() }
+
+            compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.CREATED }
+            compose.waitForIdle()
+            assertFalse(
+                "ON_STOP must pause the mosaic instead of leaving it running",
+                firstPlayer.activePlayer.playWhenReady,
+            )
+
+            compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+            compose.waitForIdle()
+            assertTrue(
+                "ON_START must resume the pane that was playing",
+                firstPlayer.activePlayer.playWhenReady,
+            )
+            assertFalse(
+                "ON_START must respect a viewer pause",
+                secondPlayer.activePlayer.playWhenReady,
+            )
         } finally {
             viewModel.callOnClearedForTest()
         }
