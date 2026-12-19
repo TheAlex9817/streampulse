@@ -194,6 +194,19 @@ class PlayerViewModel @Inject constructor(
     private val _floating = MutableStateFlow<List<FloatingSlot>>(emptyList())
     val floating: StateFlow<List<FloatingSlot>> = _floating.asStateFlow()
 
+    // Secondary windows only decode while their picture can be seen: not
+    // while the app is backgrounded (ON_STOP) and not while the player is in
+    // PiP, where only the main picture is shown.
+    private var inPip = false
+    private var backgrounded = false
+    private var floatingSuspended = false
+
+    /** Windows that were playing when they were suspended: resumed when visible. */
+    private val floatingResume = mutableSetOf<IptvPlayer>()
+
+    /** Windows requested while suspended: started when visible. */
+    private val floatingPending = mutableSetOf<IptvPlayer>()
+
     private val _replay = MutableStateFlow<InstantReplaySlot?>(null)
     val replay: StateFlow<InstantReplaySlot?> = _replay.asStateFlow()
 
@@ -299,10 +312,16 @@ class PlayerViewModel @Inject constructor(
     fun onBackground() {
         // The secondary window never survives the player leaving the screen.
         closeReplay()
+        backgrounded = true
+        syncFloatingPlayback()
         session.onBackground()
     }
 
-    fun onForeground() = session.onForeground()
+    fun onForeground() {
+        backgrounded = false
+        syncFloatingPlayback()
+        session.onForeground()
+    }
 
     /** Explicit user action: leaves playback and releases the session's player. */
     fun stop() {
@@ -389,8 +408,11 @@ class PlayerViewModel @Inject constructor(
             val sdCap = settings.settings.first().floatingSdCap
             val player = playerFactory.create(enableCast = false)
             if (sdCap) player.setMaxVideoSize(854, 480)
-            player.play(stream)
             player.setVolume(0f)
+            // Requested while hidden (PiP, ON_STOP, or a race with either):
+            // the window is listed and starts when the picture is back,
+            // instead of opening a stream nobody can see.
+            if (floatingSuspended) floatingPending += player else player.play(stream)
             _floating.value = _floating.value + floatingSlot(stream, player)
         }
     }
@@ -405,7 +427,9 @@ class PlayerViewModel @Inject constructor(
     fun removeFloating(index: Int) {
         val current = _floating.value.toMutableList()
         if (index !in current.indices) return
-        current.removeAt(index).player.release()
+        val removed = current.removeAt(index)
+        forgetFloating(removed.player)
+        removed.player.release()
         _floating.value = current
     }
 
@@ -423,7 +447,9 @@ class PlayerViewModel @Inject constructor(
         if (oldPlayer == null) {
             // No main player yet: fall back to the reloading path.
             val current = _floating.value.toMutableList()
-            current.removeAt(index).player.release()
+            val removed = current.removeAt(index)
+            forgetFloating(removed.player)
+            removed.player.release()
             _floating.value = current
             viewModelScope.launch {
                 session.zapTo(slot.stream)
@@ -434,6 +460,7 @@ class PlayerViewModel @Inject constructor(
         val mainVolume = oldPlayer.activePlayer.volume
         val current = _floating.value.toMutableList()
         current.removeAt(index)
+        forgetFloating(slot.player)
 
         // Reuse the floating player as the main one.
         recording.stop()
@@ -443,6 +470,9 @@ class PlayerViewModel @Inject constructor(
             slot.player.setVolume(mainVolume)
             oldPlayer.setVolume(0f)
             _floating.value = _floating.value + floatingSlot(oldMain, oldPlayer)
+            // The demoted channel is a secondary window now: if the screen is
+            // already hidden it must not keep decoding.
+            syncFloatingPlayback()
         } else {
             oldPlayer.release()
             session.adopt(slot.stream, slot.player, releasePrevious = false)
@@ -465,10 +495,49 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    /** The picture went to PiP or came back: hidden windows follow it. */
     fun setFloatingPaused(paused: Boolean) {
+        inPip = paused
+        syncFloatingPlayback()
+    }
+
+    private fun syncFloatingPlayback() {
+        if (backgrounded || inPip) suspendFloating() else resumeFloating()
+    }
+
+    /**
+     * Pauses every floating window, remembering which ones were playing: only
+     * those come back. Repeated calls keep the first record, so a PiP detour
+     * inside a background detour cannot lose it.
+     */
+    private fun suspendFloating() {
+        floatingSuspended = true
         _floating.value.forEach { slot ->
-            if (paused) slot.player.activePlayer.pause() else slot.player.activePlayer.play()
+            if (slot.player.activePlayer.playWhenReady) floatingResume += slot.player
+            slot.player.activePlayer.pause()
         }
+    }
+
+    private fun resumeFloating() {
+        if (!floatingSuspended) return
+        floatingSuspended = false
+        val resume = floatingResume.toSet()
+        val pending = floatingPending.toSet()
+        floatingResume.clear()
+        floatingPending.clear()
+        _floating.value.forEach { slot ->
+            when {
+                // Requested while hidden: it never started, so start it now.
+                slot.player in pending -> slot.player.play(slot.stream)
+                slot.player in resume -> slot.player.activePlayer.play()
+            }
+        }
+    }
+
+    /** A player that left the floating list must never be resumed later. */
+    private fun forgetFloating(player: IptvPlayer) {
+        floatingResume -= player
+        floatingPending -= player
     }
 
     private fun updateFloating(index: Int, transform: (FloatingSlot) -> FloatingSlot) {
@@ -481,6 +550,8 @@ class PlayerViewModel @Inject constructor(
     private fun releaseFloating() {
         _floating.value.forEach { it.player.release() }
         _floating.value = emptyList()
+        floatingResume.clear()
+        floatingPending.clear()
     }
 
     // ---------------------------------------------------- instant replay
