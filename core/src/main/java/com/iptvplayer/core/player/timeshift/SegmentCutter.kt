@@ -1,9 +1,21 @@
 package com.iptvplayer.core.player.timeshift
 
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 
 /** One emitted chunk: the bytes and how much transport time they cover. */
 internal data class CutSegment(val bytes: ByteArray, val seconds: Double)
+
+/**
+ * The aggregate segment+pending buffer would exceed the cutter's budget.
+ *
+ * It is an [IOException] on purpose: the caller already treats a failed
+ * upstream read as a failed window, and this is the same situation with a
+ * local cause. Nothing partial is published.
+ */
+internal class SegmentBudgetExceeded(val maxBytes: Int) : IOException(
+    "SegmentCutter buffer exceeded its $maxBytes-byte budget",
+)
 
 /**
  * Cuts a live MPEG-TS stream on random-access boundaries.
@@ -23,10 +35,25 @@ internal data class CutSegment(val bytes: ByteArray, val seconds: Double)
 internal class SegmentCutter(
     private val targetSeconds: Double = DEFAULT_TARGET_SECONDS,
     private val fallbackBytes: Int = DEFAULT_FALLBACK_BYTES,
+    /**
+     * Hard ceiling for the media payload the cutter retains: the segment
+     * being assembled, the PES held for keyframe detection and the copied
+     * PAT/PMT. It is checked before a packet is retained.
+     *
+     * It does not cover the fixed scratch every instance keeps: the 512 KiB
+     * fallback buffer, the probe (at most 752 B reserved), the 188-byte packet
+     * assembly array, continuity counters and up to one 64 KiB chunk of
+     * rounding per buffer plus the idle pending chunk. Total steady retention
+     * therefore stays below maxBufferedBytes + 1 MiB. A cut or a pending move
+     * transiently duplicates what it emits or moves, so the transient peak
+     * stays below 2 * maxBufferedBytes + 1 MiB.
+     */
+    private val maxBufferedBytes: Int = MAX_SEGMENT_BYTES,
 ) {
     init {
         require(targetSeconds > 0) { "A segment target needs a positive duration" }
         require(fallbackBytes > 0) { "A fallback segment needs a positive size" }
+        require(maxBufferedBytes > TS_PACKET_BYTES) { "A segment budget needs room for one TS packet" }
     }
 
     private enum class Mode { Undecided, Ts, Fallback }
@@ -53,23 +80,67 @@ internal class SegmentCutter(
     private val patCc = intArrayOf(0)
     private val pmtCc = intArrayOf(0)
 
-    // The segment being assembled.
-    private val segment = ByteArrayOutputStream(INITIAL_SEGMENT_BUFFER)
+    // The segment being assembled. Chunked so a cut releases the memory
+    // instead of pinning a power-of-two buffer several times the logical size.
+    private var segment = ChunkedBuffer()
     private var segmentStarted = false
     private var segmentStartPts: Long? = null
     private var lastVideoPts: Long? = null
 
     // A video PES is held until its first slice NAL says whether it is a
     // keyframe: its PES start is the cut point, but the IDR header may only
-    // arrive a few packets later.
+    // arrive a few packets later. One byte buffer, not one object per packet.
     private class PendingPes(val nal: NalScanner) {
-        val packets = ArrayList<ByteArray>()
         var pts: Long? = null
         var resolved = false
         var keyframe = false
     }
 
     private var pending: PendingPes? = null
+
+    // Shared by every PendingPes: a resolved PES leaves one chunk behind and
+    // the next PES reuses it, so the common early-resolving PES allocates no
+    // 64 KiB chunk at all. resetReusable drops the rest, so a large PES never
+    // pins its peak.
+    private val pendingStore = ChunkedBuffer()
+
+    /**
+     * Logical bytes the cutter retains right now: the active segment, the
+     * pending PES and the copied program tables.
+     */
+    internal fun bufferedBytes(): Long =
+        segment.size + pendingStore.size + (patPacket?.size ?: 0) + (pmtPacket?.size ?: 0)
+
+    /**
+     * Backing capacity for the active data. The pending store's idle reuse
+     * chunk is fixed scratch, not growth from the current stream, so it is
+     * counted only while a PES is pending.
+     */
+    internal fun retainedCapacityBytes(): Long =
+        segment.capacityBytes() + (if (pending != null) pendingStore.capacityBytes() else 0L) +
+            (patPacket?.size ?: 0) + (pmtPacket?.size ?: 0)
+
+    internal fun segmentBytes(): Long = segment.size
+
+    internal fun pendingBytes(): Long = pendingStore.size
+
+    /**
+     * True steady-state retention: the media buffers plus the fixed scratch
+     * every instance keeps, with chunk rounding included. It stays below
+     * maxBufferedBytes + 1 MiB; see the constructor parameter.
+     */
+    internal fun totalRetainedCapacityBytes(): Long =
+        segment.capacityBytes() + pendingStore.capacityBytes() +
+            fallbackBuffer.size + PROBE_RESERVED_BYTES + packet.size +
+            (patPacket?.size ?: 0) + (pmtPacket?.size ?: 0) +
+            (patCc.size + pmtCc.size) * Int.SIZE_BYTES
+
+    /** Checked before retaining [extra] bytes, never after growing a buffer. */
+    private fun requireRoom(extra: Long) {
+        val retained = segment.size + pendingStore.size +
+            (patPacket?.size ?: 0) + (pmtPacket?.size ?: 0)
+        if (retained + extra > maxBufferedBytes) throw SegmentBudgetExceeded(maxBufferedBytes)
+    }
 
     /**
      * Feeds [length] bytes of [chunk], emitting segments as cuts are reached.
@@ -92,8 +163,7 @@ internal class SegmentCutter(
                     packetFill += take
                     offset += take
                     if (packetFill == TS_PACKET_BYTES) {
-                        processingPacket(packet, onSegment)
-                        packetFill = 0
+                        processAssembledPacket(onSegment)
                     }
                 }
                 Mode.Fallback -> {
@@ -126,7 +196,7 @@ internal class SegmentCutter(
             }
             Mode.Ts -> {
                 flushPendingAsNonKeyframe()
-                if (segmentStarted && segment.size() > 0) {
+                if (segmentStarted && segment.size > 0) {
                     val bytes = segment.toByteArray()
                     val delta = deltaSeconds(segmentStartPts, lastVideoPts)
                     val seconds = if (delta != null && delta > MIN_DURATION_SECONDS) delta else estimateSeconds(bytes.size)
@@ -152,8 +222,7 @@ internal class SegmentCutter(
                 packetFill += take
                 offset += take
                 if (packetFill == TS_PACKET_BYTES) {
-                    processingPacket(packet, onSegment)
-                    packetFill = 0
+                    processAssembledPacket(onSegment)
                 }
             }
         } else {
@@ -190,6 +259,18 @@ internal class SegmentCutter(
         return -1
     }
 
+    /**
+     * A throw while dispatching a packet must not leave the assembly buffer
+     * full: the next feed would otherwise reprocess the same stale packet.
+     */
+    private fun processAssembledPacket(onSegment: (CutSegment) -> Unit) {
+        try {
+            processingPacket(packet, onSegment)
+        } finally {
+            packetFill = 0
+        }
+    }
+
     private fun processingPacket(packet: ByteArray, onSegment: (CutSegment) -> Unit) {
         if (packet[0] != TS_SYNC_BYTE) return
         val pusi = (packet[1].toInt() and 0x40) != 0
@@ -204,10 +285,13 @@ internal class SegmentCutter(
 
         if (pid == videoPid && videoPid > 0) {
             if (pusi) {
+                // Check before moving the old pending PES into the segment: an
+                // overflow must leave the cutter untouched.
+                requireRoom(TS_PACKET_BYTES.toLong())
                 flushPendingAsNonKeyframe()
                 val scanner = NalScanner(videoCodec)
                 val next = PendingPes(scanner)
-                next.packets.add(packet.copyOf())
+                pendingStore.write(packet, 0, TS_PACKET_BYTES)
                 val esStart = parsePes(packet, payloadStart, next)
                 scanNal(next, packet, esStart)
                 pending = next
@@ -215,19 +299,24 @@ internal class SegmentCutter(
             } else {
                 val current = pending
                 if (current != null) {
-                    current.packets.add(packet.copyOf())
+                    requireRoom(TS_PACKET_BYTES.toLong())
+                    pendingStore.write(packet, 0, TS_PACKET_BYTES)
                     if (!current.resolved) {
                         scanNal(current, packet, payloadStart)
                         if (current.resolved) resolvePending(current, onSegment)
                     }
                 } else if (segmentStarted) {
-                    segment.write(packet)
+                    writeSegment(packet)
                 }
             }
         } else {
             val current = pending
-            if (current != null) current.packets.add(packet.copyOf())
-            else if (segmentStarted) segment.write(packet)
+            if (current != null) {
+                requireRoom(TS_PACKET_BYTES.toLong())
+                pendingStore.write(packet, 0, TS_PACKET_BYTES)
+            } else if (segmentStarted) {
+                writeSegment(packet)
+            }
         }
     }
 
@@ -241,53 +330,88 @@ internal class SegmentCutter(
     }
 
     private fun resolvePending(resolved: PendingPes, onSegment: (CutSegment) -> Unit) {
-        if (pending === resolved) pending = null
+        val pendingBytes = pendingStore.size
         val pts = resolved.pts
         if (resolved.keyframe) {
-            val hasActive = segmentStarted && segment.size() > 0
+            val hasActive = segmentStarted && segment.size > 0
             if (hasActive) {
                 val delta = deltaSeconds(segmentStartPts, pts)
                 val largeEnough = delta != null && delta >= targetSeconds - DURATION_EPSILON
                 val discontinuity = delta == null
-                if (largeEnough || discontinuity || segment.size() >= MAX_SEGMENT_BYTES) {
+                // A keyframe cut here is normal for a long enough PTS delta or a
+                // discontinuity. The byte-size term is only an absolute backstop
+                // for a caller that raises maxBufferedBytes above
+                // MAX_SEGMENT_BYTES: with the default budget the ingress check
+                // throws before the segment reaches it.
+                if (largeEnough || discontinuity || segment.size >= MAX_SEGMENT_BYTES) {
+                    // The new segment must fit before the old one is emitted:
+                    // an overflow is non-mutating and publishes nothing.
+                    requireStartRoom(pendingBytes)
+                    if (pending === resolved) pending = null
                     val bytes = segment.toByteArray()
                     val seconds = if (delta != null && delta > MIN_DURATION_SECONDS) delta else estimateSeconds(bytes.size)
                     onSegment(CutSegment(bytes, seconds))
                     startNewSegment()
-                    appendPending(resolved)
+                    appendPending()
                     segmentStartPts = pts
                 } else {
-                    appendPending(resolved)
+                    if (pending === resolved) pending = null
+                    appendPending()
                 }
             } else {
+                requireStartRoom(pendingBytes)
+                if (pending === resolved) pending = null
                 resetSegment()
                 startNewSegment()
-                appendPending(resolved)
+                appendPending()
                 segmentStartPts = pts
             }
             lastVideoPts = pts
         } else {
-            if (segmentStarted) appendPending(resolved)
+            if (pending === resolved) pending = null
+            if (segmentStarted) appendPending()
             pts?.let { lastVideoPts = it }
         }
+        pendingStore.resetReusable()
     }
 
     private fun flushPendingAsNonKeyframe() {
         val current = pending ?: return
         pending = null
-        if (segmentStarted) appendPending(current)
+        if (segmentStarted) appendPending()
         current.pts?.let { lastVideoPts = it }
+        pendingStore.resetReusable()
     }
 
-    private fun appendPending(segmentPending: PendingPes) {
-        segmentPending.packets.forEach { segment.write(it) }
+    private fun appendPending() {
+        pendingStore.writeTo(segment)
+    }
+
+    private fun writeSegment(packet: ByteArray) {
+        requireRoom(TS_PACKET_BYTES.toLong())
+        segment.write(packet)
+    }
+
+    /**
+     * Room for a new segment's PAT/PMT prefix plus the pending PES it will
+     * move. Checked before the old segment is emitted or any state changes,
+     * so an overflow publishes nothing.
+     */
+    private fun requireStartRoom(appendBytes: Long) {
+        val pat = patPacket ?: return
+        val pmt = pmtPacket ?: return
+        if (videoPid <= 0) return
+        // The tables are retained once and written again as the prefix.
+        if ((pat.size + pmt.size) * 2L + appendBytes > maxBufferedBytes) {
+            throw SegmentBudgetExceeded(maxBufferedBytes)
+        }
     }
 
     private fun startNewSegment() {
-        resetSegment()
-        segmentStarted = true
         val pat = patPacket
         val pmt = pmtPacket
+        resetSegment()
+        segmentStarted = true
         if (pat != null && pmt != null && videoPid > 0) {
             segment.write(withContinuity(pat, patCc))
             segment.write(withContinuity(pmt, pmtCc))
@@ -295,7 +419,7 @@ internal class SegmentCutter(
     }
 
     private fun resetSegment() {
-        segment.reset()
+        segment.resetReusable()
         segmentStarted = false
         segmentStartPts = null
     }
@@ -342,6 +466,7 @@ internal class SegmentCutter(
             offset += 4
         }
         if (found > 0) {
+            requireRoom(if (patPacket == null) TS_PACKET_BYTES.toLong() else 0L)
             pmtPid = found
             patPacket = packet.copyOf()
             patCc[0] = packet[3].toInt() and 0x0F
@@ -383,6 +508,7 @@ internal class SegmentCutter(
             offset += 5 + esInfoLength
         }
         if (foundPid > 0) {
+            requireRoom(if (pmtPacket == null) TS_PACKET_BYTES.toLong() else 0L)
             videoPid = foundPid
             videoCodec = foundCodec
             pmtPacket = packet.copyOf()
@@ -490,6 +616,71 @@ internal class SegmentCutter(
         }
     }
 
+    /**
+     * Append-only byte store in fixed chunks.
+     *
+     * Unlike [ByteArrayOutputStream] it never pins a power-of-two buffer (up to
+     * twice the logical size), and unlike a packet list it does not allocate
+     * one object per 188-byte TS packet. [reset] drops every chunk, so a cut
+     * returns the memory instead of keeping the largest segment forever.
+     */
+    private class ChunkedBuffer(private val chunkBytes: Int = 64 * 1024) {
+        private val chunks = ArrayList<ByteArray>()
+        private var lastChunkUsed = 0
+
+        var size: Long = 0L
+            private set
+
+        fun write(source: ByteArray, offset: Int = 0, length: Int = source.size) {
+            var read = offset
+            var remaining = length
+            while (remaining > 0) {
+                if (chunks.isEmpty() || lastChunkUsed == chunkBytes) {
+                    chunks.add(ByteArray(chunkBytes))
+                    lastChunkUsed = 0
+                }
+                val chunk = chunks[chunks.size - 1]
+                val take = minOf(remaining, chunkBytes - lastChunkUsed)
+                System.arraycopy(source, read, chunk, lastChunkUsed, take)
+                lastChunkUsed += take
+                read += take
+                remaining -= take
+                size += take
+            }
+        }
+
+        fun writeTo(destination: ChunkedBuffer) {
+            for (index in chunks.indices) {
+                val length = if (index == chunks.size - 1) lastChunkUsed else chunkBytes
+                destination.write(chunks[index], 0, length)
+            }
+        }
+
+        fun toByteArray(): ByteArray {
+            val out = ByteArray(size.toInt())
+            var written = 0
+            for (index in chunks.indices) {
+                val length = minOf(chunkBytes, out.size - written)
+                System.arraycopy(chunks[index], 0, out, written, length)
+                written += length
+            }
+            return out
+        }
+
+        fun capacityBytes(): Long = chunks.size.toLong() * chunkBytes
+
+        /**
+         * Clears the content but keeps at most one chunk for the next use.
+         * A cut or a resolved PES then costs no allocation, while a large PES
+         * still drops every extra chunk instead of pinning its peak.
+         */
+        fun resetReusable() {
+            while (chunks.size > 1) chunks.removeAt(chunks.size - 1)
+            lastChunkUsed = 0
+            size = 0
+        }
+    }
+
     companion object {
         const val TS_PACKET_BYTES = 188
         private const val TS_SYNC_BYTE: Byte = 0x47
@@ -497,11 +688,12 @@ internal class SegmentCutter(
         private const val STREAM_TYPE_H264 = 0x1B
         private const val STREAM_TYPE_HEVC = 0x24
         private const val TS_PROBE_BYTES = TS_PACKET_BYTES * 2
+        // ByteArrayOutputStream doubles: holding 376 B reserves at most 752 B.
+        private const val PROBE_RESERVED_BYTES = TS_PROBE_BYTES * 2
 
         const val DEFAULT_TARGET_SECONDS = 2.0
         const val DEFAULT_FALLBACK_BYTES = 512 * 1024
 
-        private const val INITIAL_SEGMENT_BUFFER = 256 * 1024
         private const val MAX_SEGMENT_BYTES = 32 * 1024 * 1024
         private const val PTS_HZ = 90_000.0
         private const val PTS_MASK = 0x1FFFFFFFFL
