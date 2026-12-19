@@ -15,6 +15,7 @@ import com.iptvplayer.testsupport.awaitCondition
 import java.io.File
 import java.util.concurrent.Executor
 import kotlin.concurrent.thread
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -596,6 +597,108 @@ class PlaybackSessionControllerTest {
     }
 
     @Test
+    fun `failed tune to another category keeps next working after a profile refresh`() {
+        val playlistId = channels[0].playlistId
+        val categoryA = runBlocking {
+            stack.db.catalogDao().insertCategory(
+                Category(playlistId = playlistId, name = "A", kind = StreamKind.LIVE),
+            )
+        }
+        val categoryB = runBlocking {
+            stack.db.catalogDao().insertCategory(
+                Category(playlistId = playlistId, name = "B", kind = StreamKind.LIVE),
+            )
+        }
+        runBlocking {
+            stack.db.catalogDao().updateStreams(
+                listOf(
+                    channels[0].copy(categoryId = categoryA),
+                    channels[1].copy(categoryId = categoryA),
+                    channels[2].copy(categoryId = categoryB),
+                ),
+            )
+        }
+        // Per-profile source history: play counts 1, 2 and 3 are independent
+        // signals that the constraints observer processed a change, without
+        // reading the channel list.
+        val directory = File(stack.context.filesDir, "source_stability")
+        val direct = Executor { it.run() }
+        runBlocking {
+            for (profile in 1L..3L) {
+                val history = SourceHistory.open(
+                    File(directory, "profile_${profile}_playlist_$playlistId.json"),
+                    executor = direct,
+                )
+                repeat(profile.toInt()) { sample ->
+                    history.record(
+                        channels[0].id,
+                        SourceObservation(channels[0].streamUrl, SourceEvent.PLAYED),
+                        nowMs = profile * 10 + sample,
+                    )
+                }
+            }
+        }
+
+        val session = stack.playbackSession
+        session.startStream(channels[0].id, categoryId = categoryA)
+        assertTrue(
+            awaitCondition {
+                session.stream.value?.id == channels[0].id &&
+                    session.channelList.value.map { it.id } ==
+                    listOf(channels[0].id, channels[1].id)
+            },
+        )
+        // Prime the constraints observer while its database is still available.
+        runBlocking { stack.settings.setActiveProfile(1L) }
+        assertTrue(
+            "priming publication not observed",
+            awaitCondition { session.sourceHistory.value.any { it.stats?.plays == 1 } },
+        )
+
+        stack.queryExecutor.close()
+        try {
+            // A tune to a channel that does not exist, chosen from category B.
+            // Its lookup is held, so the session is still on the category A
+            // channel when the profile refresh republishes the list.
+            session.startStream(Long.MAX_VALUE / 2, categoryId = categoryB)
+            runBlocking { stack.settings.setActiveProfile(2L) }
+            assertTrue(
+                "second publication not observed",
+                awaitCondition { session.sourceHistory.value.any { it.stats?.plays == 2 } },
+            )
+            // The third change proves the second publication finished.
+            runBlocking { stack.settings.setActiveProfile(3L) }
+            assertTrue(
+                "third publication not observed",
+                awaitCondition { session.sourceHistory.value.any { it.stats?.plays == 3 } },
+            )
+        } finally {
+            stack.queryExecutor.open()
+        }
+
+        // The held lookup resolves to nothing: the tune fails and the playing
+        // channel stays on screen.
+        assertTrue(
+            "the missing channel tune did not fail",
+            awaitCondition { session.transport.value.hasError },
+        )
+        val idsAfterFailure = session.channelList.value.map { it.id }
+        session.next()
+        val advanced = awaitCondition { session.stream.value?.id == channels[1].id }
+        assertEquals(
+            "after the failed tune: list=$idsAfterFailure next=${session.stream.value?.id}",
+            channels[1].id,
+            session.stream.value?.id,
+        )
+        assertTrue("next did not advance: list=$idsAfterFailure", advanced)
+        assertEquals(
+            "channel list after the failed tune",
+            listOf(channels[0].id, channels[1].id),
+            idsAfterFailure,
+        )
+    }
+
+    @Test
     fun `same channel catch-up windows and live are distinct targets`() {
         val session = stack.playbackSession
         val start = 1_700_000_000_000L
@@ -929,6 +1032,91 @@ class PlaybackSessionControllerTest {
                 session.stream.value?.id == channel.id &&
                     session.sourceHistory.value.none { it.stats != null }
             },
+        )
+    }
+
+    @Test
+    fun `reload of the playing channel while a newer tune is pending keeps the newer tune`() {
+        startFirst()
+        val session = stack.playbackSession
+        val second = channels[1]
+        val third = channels[2]
+
+        stack.queryExecutor.close()
+        try {
+            // The newer tune is held in its channel lookup: requested, not switched.
+            session.startStream(second.id)
+            // A decoding setting that truly needs a rebuild triggers reloadPlayer.
+            session.setAudioDelay(120)
+            // The reload released the player and parked on a gated query inside
+            // its switch of the old channel, still holding the switch lock.
+            assertTrue(
+                "reload did not release the player for its rebuild",
+                awaitCondition { session.player.value == null },
+            )
+        } finally {
+            stack.queryExecutor.open()
+        }
+
+        // Settlement: the newer tune must be the one on screen.
+        assertTrue(
+            "newer tune lost: on screen ${session.stream.value?.id}, expected ${second.id}",
+            awaitCondition { session.stream.value?.id == second.id },
+        )
+        assertTrue(awaitCondition { session.player.value != null })
+        assertTrue(awaitCondition { session.channelList.value.size == 3 })
+
+        // pendingTuneId must agree with the channel on screen: next advances from it.
+        session.next()
+        assertTrue(
+            "next from ${second.id} landed on ${session.stream.value?.id}, expected ${third.id}",
+            awaitCondition { session.stream.value?.id == third.id },
+        )
+        assertEquals(third.id, session.stream.value?.id)
+    }
+
+    @Test
+    fun `a reload queued behind a newer tune does not replay the old channel`() {
+        startFirst()
+        val session = stack.playbackSession
+        val second = channels[1]
+        val third = channels[2]
+
+        stack.queryExecutor.close()
+        try {
+            // First reload: releases the player and parks on a gated query
+            // inside its switch, holding the switch lock for the old channel.
+            session.setAudioDelay(100)
+            assertTrue(awaitCondition { session.player.value == null })
+            // The newer tune queues behind that reload; it has no lookup.
+            session.zapTo(second)
+            // Second reload: reads the still-published old channel and queues
+            // behind the newer tune.
+            session.setAudioDelay(200)
+            // Let the second reload's settings write finish so its switch is
+            // queued before the gate opens.
+            assertTrue(
+                awaitCondition {
+                    runBlocking { stack.settings.settings.first().audioDelayMs } == 200
+                },
+            )
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            stack.queryExecutor.open()
+        }
+
+        assertTrue(
+            "the old channel replaced the newer tune: ${session.stream.value?.id}",
+            awaitCondition { session.stream.value?.id == second.id },
+        )
+        assertTrue(
+            "the skipped reload paused the newer tune",
+            awaitCondition { session.player.value?.activePlayer?.playWhenReady == true },
+        )
+        session.next()
+        assertTrue(
+            "next did not advance from the newer tune",
+            awaitCondition { session.stream.value?.id == third.id },
         )
     }
 

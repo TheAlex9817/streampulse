@@ -213,9 +213,8 @@ class PlaybackSessionController @Inject constructor(
     // generation and names its target; slower work from an older tune is
     // dropped, and stop retires everything still in flight. pendingTuneId is
     // the target the viewer last asked for, even before its lookup finishes,
-    // so next/previous advance from it instead of replaying the same channel,
-    // and a publication for an older channel cannot clear the newer tune's
-    // category. Volatile because channel list publications run off-main too.
+    // so next/previous advance from it instead of replaying the same channel.
+    // Volatile because channel list publications run off-main too.
     private var tuneGeneration = 0L
     @Volatile private var pendingTuneId: Long? = null
     private var playbackJob: Job? = null
@@ -239,6 +238,10 @@ class PlaybackSessionController @Inject constructor(
         val store: SourceHistory,
     )
 
+    // Category of the channel on screen, accepted only when a tune really
+    // becomes the playing one. A tune's own category travels with it in the
+    // meantime, so a failed or superseded tune never re-filters the current
+    // channel's zapping list. Volatile because publications run off-main too.
     @Volatile private var selectedCategoryId: Long? = null
     @Volatile private var cachedChannelKey: Pair<Long, StreamKind>? = null
     @Volatile private var cachedChannels: List<Stream> = emptyList()
@@ -263,7 +266,7 @@ class PlaybackSessionController @Inject constructor(
         catchupEndUtc: Long? = null,
     ) {
         requireMainThread()
-        val generation = beginTune(streamId, categoryId, applyCategory = true)
+        val generation = beginTune(streamId)
         scope.launch {
             val start = catalog.channel(streamId)
             if (start == null) {
@@ -303,10 +306,13 @@ class PlaybackSessionController @Inject constructor(
                 _stream.value?.streamUrl == target.streamUrl &&
                 _episode.value == null
             ) {
+                // No switch follows: the channel is already the playing one,
+                // so its category is accepted now unless a newer tune won.
+                if (isCurrentTune(generation)) acceptCategory(categoryId)
                 return@launch
             }
             if (!isCurrentTune(generation)) return@launch
-            switchTo(target, generation = generation)
+            switchTo(target, generation = generation, categoryId = categoryId, applyCategory = true)
         }
     }
 
@@ -612,19 +618,23 @@ class PlaybackSessionController @Inject constructor(
     }
 
     /** Takes the next tune generation and remembers the target it is for. */
-    private fun beginTune(
-        targetId: Long,
-        categoryId: Long? = null,
-        applyCategory: Boolean = false,
-    ): Long = synchronized(channelStateLock) {
-        // The target and the category it was chosen for change together, so a
-        // concurrent publication never sees one without the other.
+    private fun beginTune(targetId: Long): Long = synchronized(channelStateLock) {
+        // The target and the generation change together, so a concurrent
+        // publication never sees one without the other.
         pendingTuneId = targetId
-        if (applyCategory) selectedCategoryId = categoryId
         ++tuneGeneration
     }
 
     private fun isCurrentTune(generation: Long): Boolean = generation == tuneGeneration
+
+    /**
+     * The tune reached the playing channel: its category replaces the accepted
+     * one. Until then it stays a pending intent, so a tune that fails or is
+     * superseded never changes the category of the channel on screen.
+     */
+    private fun acceptCategory(categoryId: Long?) {
+        synchronized(channelStateLock) { selectedCategoryId = categoryId }
+    }
 
     private fun ensureHandle() {
         if (handleOwner?.isActive == true) return
@@ -977,16 +987,25 @@ class PlaybackSessionController @Inject constructor(
         target: Stream,
         startOverride: Long? = null,
         generation: Long? = null,
-    ) = switchLock.withLock {
+        categoryId: Long? = null,
+        applyCategory: Boolean = false,
+        ifCurrent: Boolean = false,
+    ): Boolean = switchLock.withLock {
         // A newer tune, a handoff or a stop owns the session: this one is stale.
-        if (generation != null && !isCurrentTune(generation)) return@withLock
+        if (generation != null && !isCurrentTune(generation)) return@withLock false
+        // A rebuild planned for the channel that was playing must not restart
+        // it after a newer switch already replaced it.
+        if (ifCurrent && _stream.value != target) return@withLock false
+        // This tune owns the session now: only here does its category become
+        // the accepted one that filters the playing channel's list.
+        if (applyCategory) acceptCategory(categoryId)
         // The external engine is a hand-off: another app plays it.
         if (settings.settings.first().playbackEngine == PlaybackEngine.External) {
             ExternalPlayer.open(context, target.streamUrl, target.displayName)
             // The handoff finished this tune: do not leave its target pending
             // for a later next/previous, unless a newer tune replaced it.
             if (generation != null && isCurrentTune(generation)) pendingTuneId = null
-            return@withLock
+            return@withLock true
         }
 
         // Save the previous movie/episode before the key changes.
@@ -1045,6 +1064,7 @@ class PlaybackSessionController @Inject constructor(
         maybeStartBackgroundService(target)
         enforceBackgroundPlayback(wasPlaying)
         sampleQuality(target)
+        true
     }
 
     /** Bookkeeping shared by every way of starting a stream. */
@@ -1091,8 +1111,10 @@ class PlaybackSessionController @Inject constructor(
             val filtered = if (categoryId == null) channels else channels.filter {
                 it.categoryId == categoryId
             }
-            // The category belongs to the newest tune: a refresh of the channel
-            // still on screen must not clear it while that tune is in flight.
+            // The accepted category belongs to the channel on screen, so its
+            // refresh must not clear it while a newer tune is pending. A
+            // publication for the tune's own target may clear it: that target
+            // left the category and zapping continues over the full playlist.
             if (categoryId != null && filtered.none { it.id == target.id } &&
                 target.id == (pendingTuneId ?: current.id)
             ) {
@@ -1288,8 +1310,10 @@ class PlaybackSessionController @Inject constructor(
             _player.value = null
         }
         cancelPlayerJobs()
-        switchTo(target, startOverride = captured)
-        if (!wasPlaying) _player.value?.activePlayer?.pause()
+        // The session may have switched to a newer channel while the old
+        // player was rebuilt: restarting it then would replay over that tune.
+        val reloaded = switchTo(target, startOverride = captured, ifCurrent = true)
+        if (reloaded && !wasPlaying) _player.value?.activePlayer?.pause()
     }
 
     private suspend fun persistProgress() {
