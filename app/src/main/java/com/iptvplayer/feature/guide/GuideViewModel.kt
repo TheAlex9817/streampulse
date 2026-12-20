@@ -26,8 +26,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /** Which day of the guide is on screen, as an offset from today. */
@@ -305,20 +307,31 @@ class GuideViewModel @Inject constructor(
         // the query by the largest offset any channel asks for.
         val maxOffsetMs = (channels.maxOfOrNull { kotlin.math.abs(it.epgOffsetMinutes) } ?: 0) *
             com.iptvplayer.core.common.EpgOffset.MINUTE_MS
-        val byChannel = epg.programsInWindow(playlistId, windowStart - maxOffsetMs, windowEnd + maxOffsetMs)
-            .groupBy { it.xmltvChannelId }
+        val programs = epg.programsInWindow(playlistId, windowStart - maxOffsetMs, windowEnd + maxOffsetMs)
 
-        // Channels the provider publishes no data for are left out: an empty row
-        // is noise in a grid that already scrolls sideways.
-        val rows = channels.mapNotNull { channel ->
-            val programs = com.iptvplayer.core.common.EpgOffset.shift(
-                byChannel[channel.epgKey].orEmpty(),
-                channel.epgOffsetMinutes,
-            )
-            if (programs.isEmpty()) {
-                null
-            } else {
-                GuideRow(stream = channel, slots = guideSlots(programs, windowStart, windowEnd))
+        // Grouping the whole day, shifting every channel and building its cells
+        // is pure CPU: on a big guide it is a measurable slice of a frame, so it
+        // runs off the main thread. Cancellation (a newer load or a cleared
+        // scope) still propagates through withContext; the generation check
+        // below keeps a superseded result from being published.
+        val rows = withContext(Dispatchers.Default) {
+            val byChannel = programs.groupBy { it.xmltvChannelId }
+
+            // Channels the provider publishes no data for are left out: an empty row
+            // is noise in a grid that already scrolls sideways.
+            channels.mapNotNull { channel ->
+                val channelPrograms = com.iptvplayer.core.common.EpgOffset.shift(
+                    byChannel[channel.epgKey].orEmpty(),
+                    channel.epgOffsetMinutes,
+                )
+                if (channelPrograms.isEmpty()) {
+                    null
+                } else {
+                    GuideRow(
+                        stream = channel,
+                        slots = guideSlots(channelPrograms, windowStart, windowEnd),
+                    )
+                }
             }
         }
 
