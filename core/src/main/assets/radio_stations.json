@@ -1,0 +1,26 @@
+[
+  {
+    "id": "cope",
+    "name": "COPE",
+    "streamUrl": "https://net2-cope-flucast.flumotion.com/cope/net2.mp3.m3u",
+    "builtin": true
+  },
+  {
+    "id": "cadena-ser",
+    "name": "Cadena SER",
+    "streamUrl": "https://playerservices.streamtheworld.com/api/livestream-redirect/CADENASER_SC.mp3",
+    "builtin": true
+  },
+  {
+    "id": "radio-marca",
+    "name": "Radio Marca",
+    "streamUrl": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIOMARCA_NACIONAL.mp3",
+    "builtin": true
+  },
+  {
+    "id": "radio-sevilla",
+    "name": "Radio Sevilla",
+    "streamUrl": "https://playerservices.streamtheworld.com/api/livestream-redirect/SER_SEVILLA_SC.mp3",
+    "builtin": true
+  }
+]
