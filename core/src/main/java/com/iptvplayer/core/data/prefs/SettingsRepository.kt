@@ -13,7 +13,9 @@ import com.iptvplayer.core.common.RecordingStorage
 import com.iptvplayer.core.common.ScreenBrightness
 import com.iptvplayer.core.common.SubtitleColor
 import com.iptvplayer.core.common.SubtitleEdge
+import com.iptvplayer.core.player.radio.RadioDelayProcessor
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -169,6 +171,38 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setAudioDelay(ms: Int) = put(KEY_AUDIO_DELAY, ms.coerceIn(0, 2000))
 
+    /**
+     * The radio-sync delay saved for a live channel, in milliseconds.
+     *
+     * A channel keeps its own delay. A channel without an entry uses the last
+     * delay the viewer set on any channel, and a fresh install starts at 0.
+     * Values are clamped to the engine's 0..30 s range.
+     */
+    suspend fun radioDelayMs(channelId: Long?): Int {
+        val saved = decodeRadioDelays(dataStore.data.first()[KEY_RADIO_DELAYS])
+        return (saved.perChannel[channelId] ?: saved.fallbackMs)
+            .coerceIn(0, RadioDelayProcessor.MAX_DELAY_MS)
+    }
+
+    /**
+     * Remembers [delayMs] for [channelId], on the engine's half-second grid.
+     * It also becomes the fallback of the next channel without a saved one.
+     */
+    suspend fun setRadioDelayMs(channelId: Long?, delayMs: Int) {
+        val step = RadioDelayProcessor.DELAY_STEP_MS
+        val clamped = (delayMs.coerceIn(0, RadioDelayProcessor.MAX_DELAY_MS) + step / 2) /
+            step * step
+        dataStore.edit { prefs ->
+            val saved = decodeRadioDelays(prefs[KEY_RADIO_DELAYS])
+            val perChannel = if (channelId == null) {
+                saved.perChannel
+            } else {
+                saved.perChannel + (channelId to clamped)
+            }
+            prefs[KEY_RADIO_DELAYS] = encodeRadioDelays(SavedRadioDelays(perChannel, clamped))
+        }
+    }
+
     suspend fun setLiveVolumeLeveling(value: Boolean) = put(KEY_LIVE_VOLUME_LEVELING, value)
 
     suspend fun setLiveDialogueEnhancement(value: Boolean) =
@@ -212,6 +246,33 @@ class SettingsRepository @Inject constructor(
 
     private suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         dataStore.edit { it[key] = value }
+    }
+
+    /**
+     * Everything radio sync remembers, in one small value: the fallback delay
+     * and the per-channel entries that override it.
+     */
+    private data class SavedRadioDelays(
+        val perChannel: Map<Long, Int> = emptyMap(),
+        val fallbackMs: Int = 0,
+    )
+
+    /** One preference value: `fallback;id=ms,id=ms`, read and written as a whole. */
+    private fun encodeRadioDelays(delays: SavedRadioDelays): String = buildString {
+        append(delays.fallbackMs)
+        delays.perChannel.forEach { (id, ms) -> append(';').append(id).append('=').append(ms) }
+    }
+
+    private fun decodeRadioDelays(raw: String?): SavedRadioDelays {
+        if (raw.isNullOrBlank()) return SavedRadioDelays()
+        val parts = raw.split(';')
+        val fallback = parts.firstOrNull()?.toIntOrNull() ?: 0
+        val perChannel = parts.drop(1).mapNotNull { entry ->
+            val id = entry.substringBefore('=').toLongOrNull() ?: return@mapNotNull null
+            val ms = entry.substringAfter('=', "").toIntOrNull() ?: return@mapNotNull null
+            id to ms
+        }.toMap()
+        return SavedRadioDelays(perChannel, fallback)
     }
 
     private fun String?.toThemeMode(): ThemeMode = enumOrDefault(this, ThemeMode.Dark)
@@ -278,5 +339,6 @@ class SettingsRepository @Inject constructor(
         private val KEY_LIVE_VOLUME_LEVELING = booleanPreferencesKey("live_volume_leveling")
         private val KEY_LIVE_DIALOGUE_ENHANCEMENT =
             booleanPreferencesKey("live_dialogue_enhancement")
+        private val KEY_RADIO_DELAYS = stringPreferencesKey("radio_sync_delays")
     }
 }

@@ -11,6 +11,7 @@ import com.iptvplayer.core.common.CatchupTemplate
 import com.iptvplayer.core.common.RadioDetector
 import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.EpgProgram
+import com.iptvplayer.core.data.model.RadioStation
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.model.WatchHistory
@@ -39,6 +40,8 @@ import com.iptvplayer.core.player.SourceObservation
 import com.iptvplayer.core.player.SourceStats
 import com.iptvplayer.core.player.StreamInfo
 import com.iptvplayer.core.player.TrackChoice
+import com.iptvplayer.core.player.radio.RadioAudioEngine
+import com.iptvplayer.core.player.radio.RadioDelayProcessor
 import com.iptvplayer.core.work.RecordingManager
 import com.iptvplayer.feature.player.RecentChannels
 import com.iptvplayer.feature.player.SourceHistoryEntry
@@ -201,6 +204,40 @@ class PlaybackSessionController @Inject constructor(
     private val _nowPlaying = MutableStateFlow<NowPlaying?>(null)
     val nowPlaying: StateFlow<NowPlaying?> = _nowPlaying.asStateFlow()
 
+    // ------------------------------------------------------- radio sync state
+
+    /** The picture volume the radio muted, or null while the picture has its audio. */
+    private var radioSavedVolume: Float? = null
+
+    private val radioVideoAudio = object : RadioVideoAudio {
+        override fun mute() {
+            val player = _player.value ?: return
+            // Only the first mute remembers the volume: a player rebuilt under
+            // an active radio must not save its own 0 as the one to restore.
+            if (radioSavedVolume == null) radioSavedVolume = player.activePlayer.volume
+            player.setVolume(0f)
+        }
+
+        override fun restore() {
+            val volume = radioSavedVolume ?: return
+            radioSavedVolume = null
+            _player.value?.setVolume(volume)
+        }
+    }
+
+    private val radioController = RadioSyncController(
+        // The engine is audio-only and created only when radio sync starts: a
+        // viewer who never turns it on pays nothing for it.
+        engineFactory = { RadioEngineAdapter(RadioAudioEngine(context)) },
+        videoAudio = radioVideoAudio,
+        persistDelay = { channelId, delayMs ->
+            scope.launch { settings.setRadioDelayMs(channelId, delayMs) }
+        },
+    )
+
+    /** Radio sync for the overlay: off, or the station, its delay and its hold. */
+    val radioSync: StateFlow<RadioSyncState> = radioController.state
+
     /** True while there is a stream or episode loaded in the session. */
     val isActive: Boolean get() = _stream.value != null || _episode.value != null
 
@@ -350,6 +387,8 @@ class PlaybackSessionController @Inject constructor(
         scope.launch {
             switchLock.withLock {
                 if (_player.value === existing && _stream.value?.id == stream.id) return@withLock
+                // Adopting another channel's player ends radio sync on the old one.
+                radioController.onChannelChanged(stream.id)
                 persistProgress()
                 ensureHandle()
                 recording.stop()
@@ -537,6 +576,39 @@ class PlaybackSessionController @Inject constructor(
             settings.setAudioDelay(ms)
             reloadPlayer()
         }
+    }
+
+    // ------------------------------------------------------------ radio sync
+
+    /**
+     * Starts [station] as the radio of the live channel on screen, muting the
+     * picture. The delay saved for the channel is loaded first; asking again
+     * for the station that is already on is a no-op.
+     */
+    fun startRadio(station: RadioStation) {
+        requireMainThread()
+        val stream = _stream.value ?: return
+        if (stream.kind != StreamKind.LIVE) return
+        if (radioController.state.value.station?.id == station.id) return
+        scope.launch {
+            val delayMs = settings.radioDelayMs(stream.id)
+            // The viewer tuned away while the saved delay was loading.
+            if (_stream.value?.id != stream.id) return@launch
+            radioController.start(station, stream.id, delayMs)
+            radioController.onPicturePlaying(_playing.value)
+        }
+    }
+
+    /** Stops radio sync and gives the picture its audio back. */
+    fun stopRadio() {
+        requireMainThread()
+        radioController.stop()
+    }
+
+    /** Moves the radio delay on the engine's half-second grid, saving it. */
+    fun setRadioDelay(ms: Int) {
+        requireMainThread()
+        radioController.setDelayMs(ms)
     }
 
     /** Rebuilds the pipeline in place when hardware decoding changes. */
@@ -887,6 +959,9 @@ class PlaybackSessionController @Inject constructor(
             textTracks = state.textTracks,
         )
         _playing.value = state.isPlaying
+        // The radio follows the picture: it holds while the video pauses,
+        // rebuffers or loses its window, and comes back when it plays again.
+        radioController.onPicturePlaying(state.isPlaying)
         handleOwner?.setPlaying(state.isPlaying)
 
         pipController.updatePlayback(
@@ -918,6 +993,9 @@ class PlaybackSessionController @Inject constructor(
     }
 
     private fun stopInternal() {
+        // Before the player goes: the radio gives the picture its volume back
+        // and releases its own engine, so nothing is left holding audio.
+        radioController.release()
         stopSessionObserver()
         cancelContextJobs()
         cancelPlayerJobs()
@@ -1003,6 +1081,9 @@ class PlaybackSessionController @Inject constructor(
         // A rebuild planned for the channel that was playing must not restart
         // it after a newer switch already replaced it.
         if (ifCurrent && _stream.value != target) return@withLock false
+        // Radio sync belongs to one channel: a new target ends it first, while
+        // the old picture still has the player whose audio it muted.
+        radioController.onChannelChanged(target.id)
         // This tune owns the session now: only here does its category become
         // the accepted one that filters the playing channel's list.
         if (applyCategory) acceptCategory(categoryId)
@@ -1068,6 +1149,9 @@ class PlaybackSessionController @Inject constructor(
             alternatives = alternatives,
             sourceStats = stability,
         )
+        // The radio muted the previous pipeline; a rebuilt player starts at
+        // full volume, which would put the picture's audio over the commentary.
+        if (radioController.state.value.enabled) radioVideoAudio.mute()
         maybeStartBackgroundService(target)
         enforceBackgroundPlayback(wasPlaying)
         sampleQuality(target)
@@ -1266,6 +1350,8 @@ class PlaybackSessionController @Inject constructor(
     }
 
     private suspend fun switchToEpisode(target: Episode) = switchLock.withLock {
+        // An episode is not a channel: radio sync never follows it.
+        radioController.onChannelChanged(null)
         persistProgress()
         recording.stop()
         ensureHandle()
@@ -1416,4 +1502,163 @@ class PlaybackSessionController @Inject constructor(
         /** Local, profile/playlist-scoped source stability history directory. */
         const val SOURCE_HISTORY_DIR = "source_stability"
     }
+}
+
+/** What radio sync is doing: off while [station] is null. */
+data class RadioSyncState(
+    val station: RadioStation? = null,
+    val channelId: Long? = null,
+    val delayMs: Int = 0,
+    /** True while the picture is paused, buffering or reconnecting. */
+    val waitingForPicture: Boolean = false,
+) {
+    val enabled: Boolean get() = station != null
+}
+
+/** The audio-only engine radio sync drives, as the controller needs it. */
+interface RadioSyncEngine {
+    fun start(url: String)
+    fun setDelayMs(ms: Int)
+    fun pause()
+    fun resume()
+    fun stop()
+    fun release()
+}
+
+/** The picture's audio: muted while the radio plays and restored after. */
+interface RadioVideoAudio {
+    fun mute()
+    fun restore()
+}
+
+/**
+ * The radio-sync state machine of the live player.
+ *
+ * One radio engine at a time plays the commentary while the picture keeps
+ * playing with its audio muted. The radio mirrors the picture: it only runs
+ * while the video really plays, so a pause, a rebuffer or a lost live window
+ * holds it instead of letting it run ahead. The manual delay is the alignment
+ * knob, kept on the engine's half-second grid and handed to [persistDelay] so
+ * the next tune of the channel starts where the viewer left it.
+ *
+ * It owns no Android object, only ports: the state machine is tested with a
+ * fake engine and the production wiring lives in the session.
+ */
+class RadioSyncController(
+    private val engineFactory: () -> RadioSyncEngine,
+    private val videoAudio: RadioVideoAudio,
+    private val persistDelay: (channelId: Long?, delayMs: Int) -> Unit = { _, _ -> },
+) {
+
+    private val _state = MutableStateFlow(RadioSyncState())
+    val state: StateFlow<RadioSyncState> = _state.asStateFlow()
+
+    private var engine: RadioSyncEngine? = null
+    private var picturePlaying = true
+    private var radioPaused = false
+
+    /**
+     * Starts [station] on [channelId] with [initialDelayMs], or switches to it.
+     * Asking again for the station already on is a no-op: the engine is never
+     * started twice.
+     */
+    fun start(station: RadioStation, channelId: Long?, initialDelayMs: Int) {
+        if (engine != null && _state.value.station?.id == station.id) return
+        stop()
+        val delayMs = clampDelay(initialDelayMs)
+        val created = engineFactory()
+        engine = created
+        try {
+            created.setDelayMs(delayMs)
+            created.start(station.streamUrl)
+        } catch (failure: Throwable) {
+            // A station that could not open must not keep the picture muted.
+            stop()
+            throw failure
+        }
+        videoAudio.mute()
+        radioPaused = false
+        _state.value = RadioSyncState(
+            station = station,
+            channelId = channelId,
+            delayMs = delayMs,
+            waitingForPicture = !picturePlaying,
+        )
+        if (!picturePlaying) {
+            created.pause()
+            radioPaused = true
+        }
+    }
+
+    /** Stops the radio, releases its engine and gives the picture its audio back. */
+    fun stop() {
+        val created = engine ?: return
+        engine = null
+        created.stop()
+        created.release()
+        videoAudio.restore()
+        radioPaused = false
+        _state.value = RadioSyncState()
+    }
+
+    /** Leaving the player: the mode ends with everything it holds. */
+    fun release() = stop()
+
+    /** A tune moves to another channel: the mode ends on the old one. */
+    fun onChannelChanged(streamId: Long?) {
+        if (engine != null && streamId != _state.value.channelId) stop()
+    }
+
+    /**
+     * Mirrors the picture: the radio runs while the video really plays and is
+     * held while it pauses, buffers or reconnects. Repeated reports of the same
+     * state never pause or resume twice.
+     */
+    fun onPicturePlaying(playing: Boolean) {
+        picturePlaying = playing
+        val created = engine ?: return
+        if (playing) {
+            if (radioPaused) {
+                created.resume()
+                radioPaused = false
+            }
+        } else if (!radioPaused) {
+            created.pause()
+            radioPaused = true
+        }
+        _state.value = _state.value.copy(waitingForPicture = !playing)
+    }
+
+    /** Moves the delay in half-second steps, clamped to 0..30 s, and saves it. */
+    fun setDelayMs(ms: Int) {
+        val created = engine ?: return
+        val delayMs = clampDelay(ms)
+        if (delayMs == _state.value.delayMs) return
+        created.setDelayMs(delayMs)
+        _state.value = _state.value.copy(delayMs = delayMs)
+        persistDelay(_state.value.channelId, delayMs)
+    }
+
+    /** One press of a +/- control: a whole number of half-second steps. */
+    fun stepDelay(steps: Int) {
+        setDelayMs(_state.value.delayMs + steps * RadioDelayProcessor.DELAY_STEP_MS)
+    }
+
+    companion object {
+        /** [ms] on the engine's 500 ms grid, inside 0..30 s. */
+        fun clampDelay(ms: Int): Int {
+            val step = RadioDelayProcessor.DELAY_STEP_MS
+            return (ms.coerceIn(0, RadioDelayProcessor.MAX_DELAY_MS) + step / 2) / step * step
+        }
+    }
+}
+
+/** The real radio engine behind the controller's port. */
+private class RadioEngineAdapter(private val engine: RadioAudioEngine) : RadioSyncEngine {
+    override fun start(url: String) = engine.start(url)
+    override fun setDelayMs(ms: Int) = engine.setDelayMs(ms)
+    override fun pause() = engine.pause()
+    override fun resume() = engine.resume()
+    override fun stop() = engine.stop()
+    override fun release() = engine.release()
 }

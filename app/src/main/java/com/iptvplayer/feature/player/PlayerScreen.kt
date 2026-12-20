@@ -41,14 +41,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Warning
@@ -125,6 +128,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -141,6 +145,7 @@ import com.iptvplayer.core.common.TimeFormat
 import com.iptvplayer.core.common.findActivity
 import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.EpgProgram
+import com.iptvplayer.core.data.model.RadioStation
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.ImagePreset
@@ -151,6 +156,7 @@ import com.iptvplayer.core.cast.DlnaDiscovery
 import com.iptvplayer.core.pip.LocalIsInPip
 import com.iptvplayer.core.player.ExternalPlayer
 import com.iptvplayer.core.player.ChannelNumberInput
+import com.iptvplayer.core.player.radio.RadioDelayProcessor
 import com.iptvplayer.core.player.timeshift.InstantReplay
 import kotlin.math.roundToInt
 import com.iptvplayer.core.player.StreamInfo
@@ -166,6 +172,7 @@ import com.iptvplayer.core.ui.theme.AppRadius
 import com.iptvplayer.core.ui.theme.AppSpacing
 import com.iptvplayer.core.ui.theme.LocalExtraColors
 import com.iptvplayer.core.ui.theme.LocalIsTv
+import com.iptvplayer.core.ui.theme.MinimumTouchTarget
 import com.iptvplayer.feature.live.ChannelLogo
 import com.iptvplayer.feature.guide.SpoilerMode
 import com.iptvplayer.feature.guide.SpoilerModeNotice
@@ -250,6 +257,7 @@ fun PlayerScreen(
     val imagePreset by viewModel.imagePreset.collectAsStateWithLifecycle()
     val persistedBrightness by viewModel.screenBrightness.collectAsStateWithLifecycle()
     val forceDisplayMode by viewModel.forceDisplayMode.collectAsStateWithLifecycle()
+    val radioSync by viewModel.radioSync.collectAsStateWithLifecycle()
     val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
     // Position and buffered position are leaf state: read on demand by gestures
     // and collected only inside the timeline composable, never at the root.
@@ -297,6 +305,9 @@ fun PlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var channelListOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
+    // The radio panel is a layer of its own, like the channel list: it owns the
+    // D-pad while it is open and Back closes it before anything else.
+    var radioOpen by remember { mutableStateOf(false) }
     // Brief channel banner after a zap, like a television OSD.
     var zapOsd by remember { mutableStateOf(false) }
     // Digits typed on the remote, before they resolve to a channel.
@@ -359,7 +370,7 @@ fun PlayerScreen(
     // television gets a longer window because it is read from further away.
     val overlayVisible = !inPip && !failed && (controlsVisible || !playing) && !channelListOpen
     val menus = remember(overlayVisible) { PlayerMenus() }
-    if (overlayVisible && playing && !channelListOpen && !infoOpen && !floatingPickerOpen) {
+    if (overlayVisible && playing && !channelListOpen && !infoOpen && !floatingPickerOpen && !radioOpen) {
         ControlsTimeout(menus, interaction) { controlsVisible = false }
     }
 
@@ -377,8 +388,8 @@ fun PlayerScreen(
     // it back on the transport control so the D-pad keeps working. A phone has
     // no D-pad, and a focused control there grows and draws a ring nobody asked
     // for.
-    LaunchedEffect(channelListOpen, infoOpen) {
-        if (isTv && !channelListOpen && !infoOpen && overlayVisible) {
+    LaunchedEffect(channelListOpen, infoOpen, radioOpen) {
+        if (isTv && !channelListOpen && !infoOpen && !radioOpen && overlayVisible) {
             withFrameNanos { }
             bestEffort { mainControlFocus.requestFocus() }
         }
@@ -451,6 +462,7 @@ fun PlayerScreen(
         when {
             // The replay window is the newest layer: Back dismisses it first.
             replay != null -> viewModel.closeReplay()
+            radioOpen -> radioOpen = false
             infoOpen -> infoOpen = false
             channelListOpen -> channelListOpen = false
             controlsVisible -> controlsVisible = false
@@ -538,8 +550,8 @@ fun PlayerScreen(
     }
     // A menu (or a failed playback) takes the keys over: drop anything still
     // pending so no action lands late, behind the new screen.
-    LaunchedEffect(channelListOpen, infoOpen, failed) {
-        if (channelListOpen || infoOpen || failed) remoteScheduler.reset()
+    LaunchedEffect(channelListOpen, infoOpen, radioOpen, failed) {
+        if (channelListOpen || infoOpen || radioOpen || failed) remoteScheduler.reset()
     }
     DisposableEffect(Unit) { onDispose { remoteScheduler.reset() } }
 
@@ -551,7 +563,7 @@ fun PlayerScreen(
             val button = remoteButtonOf(event.key) ?: return@handler false
             // A menu owns the keys now: drop the pending press instead of
             // letting it resolve behind the new screen.
-            if (channelListOpen || infoOpen) {
+            if (channelListOpen || infoOpen || radioOpen) {
                 remoteScheduler.reset()
                 return@handler false
             }
@@ -563,7 +575,7 @@ fun PlayerScreen(
         if (failed && !inPip && event.key != Key.Back) return@handler false
         keepAlive()
         // Digits feed the channel-number OSD unless a dialog owns the input.
-        if (!channelListOpen && !infoOpen) {
+        if (!channelListOpen && !infoOpen && !radioOpen) {
             digitOf(event)?.let { digit ->
                 channelDigits = ChannelNumberInput.append(channelDigits, digit)
                 return@handler true
@@ -573,7 +585,7 @@ fun PlayerScreen(
         // keeps the D-pad, and Back, digits and the system keys never get here.
         if (liveKeys) {
             val button = remoteButtonOf(event.key)
-            if (button != null && remoteMappingApplies(button, controlsVisible, channelListOpen || infoOpen)) {
+            if (button != null && remoteMappingApplies(button, controlsVisible, channelListOpen || infoOpen || radioOpen)) {
                 if (remoteScheduler.onKeyDown(button)) return@handler true
             }
         }
@@ -597,7 +609,7 @@ fun PlayerScreen(
             .focusRequester(playerFocus)
             // An open picker or info panel owns the D-pad: the surface behind
             // it must not be reachable, or focus escapes to an invisible layer.
-            .focusProperties { canFocus = !channelListOpen && !infoOpen }
+            .focusProperties { canFocus = !channelListOpen && !infoOpen && !radioOpen }
             // The video surface holds the focus while the overlay is hidden, so
             // that OK brings the controls back. It is not focused while they
             // are on screen: the overlay asks for the focus itself.
@@ -753,6 +765,20 @@ fun PlayerScreen(
             )
         }
 
+        // The radio badge stays while the controls fade: the viewer must always
+        // see that the commentary is on and how far it is delayed.
+        if (radioSync.enabled && !inPip) {
+            RadioSyncHud(
+                station = radioSync.station,
+                delayMs = radioSync.delayMs,
+                waitingForPicture = radioSync.waitingForPicture,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = 24.dp, top = 80.dp),
+            )
+        }
+
         AnimatedVisibility(
             visible = overlayVisible,
             enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(180)) +
@@ -833,6 +859,17 @@ fun PlayerScreen(
                     (context as? com.iptvplayer.MainActivity)?.enterPip()
                 },
                 onAddFloating = { floatingPickerOpen = true },
+                radioSummary = radioSync.station?.let { station ->
+                    stringResource(
+                        R.string.player_radio_summary,
+                        station.name,
+                        radioDelayLabel(radioSync.delayMs),
+                    )
+                },
+                onRadio = {
+                    keepAlive()
+                    radioOpen = true
+                },
                 replayWindow = replayWindow,
                 casting = stats.isCasting,
                 onReplay = viewModel::replay,
@@ -1003,6 +1040,23 @@ fun PlayerScreen(
             )
         }
 
+        if (radioOpen && !inPip) {
+            // The catalog is only read while the picker is open: the player
+            // itself never needs it.
+            val radioStationsViewModel: PlayerRadioStationsViewModel = hiltViewModel()
+            val radioStations by radioStationsViewModel.stations.collectAsStateWithLifecycle()
+            RadioSyncDialog(
+                stations = radioStations,
+                activeStation = radioSync.station,
+                delayMs = radioSync.delayMs,
+                waitingForPicture = radioSync.waitingForPicture,
+                onStart = viewModel::startRadio,
+                onStop = viewModel::stopRadio,
+                onDelay = viewModel::setRadioDelay,
+                onDismiss = { radioOpen = false },
+            )
+        }
+
         if (seekPreview != null || volumePreview != null || brightnessPreview != null) {
             GestureHud(
                 seekPreview = seekPreview,
@@ -1087,6 +1141,9 @@ internal fun PlayerOverlay(
     replayNotice: String?,
     imagePreset: ImagePreset = ImagePreset.Standard,
     onImagePreset: (ImagePreset) -> Unit = {},
+    /** "Cope · 1.5 s" while radio sync is on, null when it is off. */
+    radioSummary: String? = null,
+    onRadio: () -> Unit = {},
 ) {
     // The overlay asks for focus itself: a request from the parent can land
     // before the button is attached, and it would be dropped silently. The focus
@@ -1400,6 +1457,9 @@ internal fun PlayerOverlay(
                 onVideoSharpening = onVideoSharpening,
                 imagePreset = imagePreset,
                 onImagePreset = onImagePreset,
+                radioSummary = radioSummary,
+                onRadio = onRadio,
+                showRadio = stream?.kind == StreamKind.LIVE && episode == null,
                 onPrevious = onPrevious,
                 onPlayPause = onPlayPause,
                 onNext = onNext,
@@ -1678,6 +1738,10 @@ private fun PlayerControls(
     compact: Boolean = false,
     imagePreset: ImagePreset = ImagePreset.Standard,
     onImagePreset: (ImagePreset) -> Unit = {},
+    /** "Cope · 1.5 s" while radio sync is on, null when it is off. */
+    radioSummary: String? = null,
+    onRadio: () -> Unit = {},
+    showRadio: Boolean = false,
 ) {
     var tracksOpen by menus.tracks
     var optionsOpen by menus.options
@@ -1861,6 +1925,25 @@ private fun PlayerControls(
                 )
             }
             DropdownMenu(expanded = optionsOpen, onDismissRequest = { optionsOpen = false }) {
+                // First: the menu is longer than a television screen, and radio
+                // is the control a sports viewer reaches for.
+                if (showRadio) {
+                    Text(
+                        text = stringResource(R.string.player_radio),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(radioSummary ?: stringResource(R.string.player_radio_sync))
+                        },
+                        onClick = {
+                            optionsOpen = false
+                            onRadio()
+                        },
+                    )
+                }
                 Text(
                     text = stringResource(R.string.player_speed),
                     style = MaterialTheme.typography.labelMedium,
@@ -2840,6 +2923,287 @@ private fun ReplayPill(label: String, enabled: Boolean, onClick: () -> Unit) {
         onClick = onClick,
         modifier = Modifier.heightIn(min = 48.dp),
     )
+}
+
+/** "1.5 s": the radio delay as the viewer reads it, always one decimal. */
+internal fun radioDelayLabel(ms: Int): String =
+    "%.1f s".format(java.util.Locale.US, ms / 1000f)
+
+/**
+ * The radio badge over the video: on, which station, how delayed.
+ *
+ * It stays while the controls fade, so the viewer always knows the commentary
+ * is the audio they hear and how far behind the picture it is.
+ */
+@Composable
+internal fun RadioSyncHud(
+    station: RadioStation?,
+    delayMs: Int,
+    waitingForPicture: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (station == null) return
+    Surface(
+        color = OVERLAY_PANEL_COLOR,
+        shape = OVERLAY_PANEL_SHAPE,
+        modifier = modifier.border(1.dp, OVERLAY_PANEL_BORDER, OVERLAY_PANEL_SHAPE),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Radio,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(AppSpacing.Sm))
+            Text(
+                text = station.name,
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(AppSpacing.Sm))
+            MonoLabel(text = radioDelayLabel(delayMs), color = MaterialTheme.colorScheme.primary)
+            if (waitingForPicture) {
+                Spacer(Modifier.width(AppSpacing.Sm))
+                MonoLabel(
+                    text = stringResource(R.string.player_radio_paused),
+                    color = Color.White.copy(alpha = 0.62f),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Radio sync over the video: the station catalog and the manual delay.
+ *
+ * It follows the player picker: a side panel on a television, full screen on a
+ * phone. Every row and control is a 48 dp target, and the list takes the focus
+ * first so a remote lands on a station instead of hunting for it.
+ */
+@Composable
+internal fun RadioSyncDialog(
+    stations: List<RadioStation>,
+    activeStation: RadioStation?,
+    delayMs: Int,
+    waitingForPicture: Boolean,
+    onStart: (RadioStation) -> Unit,
+    onStop: () -> Unit,
+    onDelay: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isTv = LocalIsTv.current
+    val listState = rememberLazyListState()
+    // Captured once per catalog: starting a station updates the active one,
+    // and the list must not jump back to it on every click.
+    val initialIndex = remember(stations) {
+        stations.indexOfFirst { it.id == activeStation?.id }.coerceAtLeast(0)
+    }
+    val initialFocus = remember { FocusRequester() }
+
+    LaunchedEffect(stations) {
+        if (stations.isEmpty()) return@LaunchedEffect
+        listState.scrollToItem(initialIndex)
+        withFrameNanos { }
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.index == initialIndex } }
+            .first { it }
+        bestEffort { initialFocus.requestFocus() }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.6f))
+            .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
+            modifier = Modifier
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .align(if (isTv) Alignment.CenterEnd else Alignment.Center)
+                .then(
+                    if (isTv) {
+                        Modifier.fillMaxHeight().width(420.dp)
+                    } else {
+                        Modifier.fillMaxSize()
+                    },
+                ),
+        ) {
+            Column(modifier = Modifier.fillMaxHeight().padding(vertical = 12.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.player_radio_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.action_close))
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.player_radio_stations),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+                if (stations.isEmpty()) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.player_radio_empty),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.player_radio_empty_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = AppSpacing.Xs),
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        itemsIndexed(items = stations, key = { _, station -> station.id }) { index, station ->
+                            RadioStationRow(
+                                station = station,
+                                selected = station.id == activeStation?.id,
+                                onClick = { onStart(station) },
+                                focusRequester = if (index == initialIndex) initialFocus else null,
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.player_radio_delay),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (waitingForPicture) {
+                        Spacer(Modifier.width(AppSpacing.Sm))
+                        MonoLabel(
+                            text = stringResource(R.string.player_radio_paused),
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(
+                        onClick = { onDelay(delayMs - RadioDelayProcessor.DELAY_STEP_MS) },
+                        enabled = activeStation != null && delayMs > 0,
+                        modifier = Modifier.size(MinimumTouchTarget),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Remove,
+                            contentDescription = stringResource(R.string.player_radio_decrease),
+                        )
+                    }
+                    Text(
+                        text = radioDelayLabel(delayMs),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.widthIn(min = 64.dp),
+                    )
+                    IconButton(
+                        onClick = { onDelay(delayMs + RadioDelayProcessor.DELAY_STEP_MS) },
+                        enabled = activeStation != null && delayMs < RadioDelayProcessor.MAX_DELAY_MS,
+                        modifier = Modifier.size(MinimumTouchTarget),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = stringResource(R.string.player_radio_increase),
+                        )
+                    }
+                }
+                if (activeStation != null) {
+                    TextButton(
+                        onClick = onStop,
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp)
+                            .heightIn(min = MinimumTouchTarget),
+                    ) {
+                        Text(stringResource(R.string.player_radio_stop))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One station of the radio picker: a 48 dp focusable row, active one marked. */
+@Composable
+private fun RadioStationRow(
+    station: RadioStation,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .tvFocusable(shape = shape, borderColor = MaterialTheme.colorScheme.primary)
+            // After tvFocusable: a requester placed before a `composed` modifier
+            // cannot find its focus target.
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
+            .clip(shape)
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+            )
+            .clickable(onClick = onClick)
+            .heightIn(min = MinimumTouchTarget)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = station.name,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Text(
+                text = stringResource(R.string.player_radio_now),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
 }
 
 /** A row of the player picker: a channel or an episode, already formatted. */

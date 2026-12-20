@@ -8,6 +8,7 @@ import androidx.navigation.toRoute
 import com.iptvplayer.core.common.bestEffort
 import com.iptvplayer.core.data.model.Episode
 import com.iptvplayer.core.data.model.EpgProgram
+import com.iptvplayer.core.data.model.RadioStation
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.data.model.StreamKind
 import com.iptvplayer.core.data.prefs.FloatingPrefs
@@ -15,6 +16,7 @@ import com.iptvplayer.core.data.prefs.ImagePreset
 import com.iptvplayer.core.data.prefs.SettingsRepository
 import com.iptvplayer.core.common.ScreenBrightness
 import com.iptvplayer.core.data.repo.CatalogRepository
+import com.iptvplayer.core.data.repo.RadioStationRepository
 import com.iptvplayer.core.player.AspectRatioMode
 import com.iptvplayer.core.player.IptvPlayer
 import com.iptvplayer.core.player.IptvPlayerFactory
@@ -25,6 +27,7 @@ import com.iptvplayer.core.player.timeshift.InstantReplayTracker
 import com.iptvplayer.core.playback.MediaStats
 import com.iptvplayer.core.playback.NowPlaying
 import com.iptvplayer.core.playback.PlaybackSessionController
+import com.iptvplayer.core.playback.RadioSyncState
 import com.iptvplayer.core.playback.TrackState
 import com.iptvplayer.core.playback.TransportState
 import com.iptvplayer.core.reminders.ReminderSwitcher
@@ -147,6 +150,9 @@ class PlayerViewModel @Inject constructor(
     val speed: StateFlow<Float> = session.speed
     val playing: StateFlow<Boolean> = session.playing
     val nowPlaying: StateFlow<NowPlaying?> = session.nowPlaying
+
+    /** Radio sync of the live player: off, or the station, its delay and its hold. */
+    val radioSync: StateFlow<RadioSyncState> = session.radioSync
 
     // ---------------------------------------------------- screen-local state
 
@@ -319,6 +325,12 @@ class PlayerViewModel @Inject constructor(
     fun setImagePreset(value: ImagePreset) = session.setImagePreset(value)
 
     fun setAudioDelay(ms: Int) = session.setAudioDelay(ms)
+
+    fun startRadio(station: RadioStation) = session.startRadio(station)
+
+    fun stopRadio() = session.stopRadio()
+
+    fun setRadioDelay(ms: Int) = session.setRadioDelay(ms)
 
     fun setHardwareDecoding(value: Boolean) = session.setHardwareDecoding(value)
 
@@ -683,4 +695,20 @@ class PlayerViewModel @Inject constructor(
         /** How often the replay window checks whether it caught up. */
         const val REPLAY_POLL_MS = 250L
     }
+}
+
+/**
+ * The station catalog for the player's radio picker.
+ *
+ * A view model of its own because the player never needs the catalog, only the
+ * picker does: it is created when the picker opens, and the catalog's DataStore
+ * is read only while the picker is subscribed.
+ */
+@HiltViewModel
+class PlayerRadioStationsViewModel @Inject constructor(
+    radioStations: RadioStationRepository,
+) : ViewModel() {
+
+    val stations: StateFlow<List<RadioStation>> = radioStations.stations
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 }
