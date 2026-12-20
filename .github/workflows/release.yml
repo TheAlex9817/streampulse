@@ -88,7 +88,11 @@ jobs:
         # Un solo proceso de Gradle para tests y APK: una configuración, un
         # daemon y la caché de build compartida. Los tests siguen en la
         # variante debug, que es la que corre más rápido.
-        run: ./gradlew testDebugUnitTest assembleRelease
+        # Los tests se ejecutan en serie: con dos JVM de Robolectric a la vez
+        # en un runner de cuatro núcleos, las pruebas que dependen de hilos
+        # reales fallan por temporización aunque pasen siempre en serie. Es
+        # el mismo entorno con el que se valida la suite en desarrollo.
+        run: ./gradlew testDebugUnitTest assembleRelease --max-workers=1
 
       - name: Renombrar el APK con la versión
         id: apk
