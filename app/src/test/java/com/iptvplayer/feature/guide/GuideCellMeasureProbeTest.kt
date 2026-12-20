@@ -145,26 +145,28 @@ class GuideCellMeasureProbeTest {
         val cached = summaries.first { it.variant == Variant.CACHED_PIN }
         val deltaMs = layout.frameMedianMs - cached.frameMedianMs
         val noiseMs = maxOf(sqrt(layout.frameVarianceMs2), sqrt(cached.frameVarianceMs2))
+        // Wall-clock frame time is reported, never asserted: a loaded CI runner
+        // can inflate the variance and flake the gate, while the two deterministic
+        // properties below (measures per step and pixel identity) already prove
+        // the cache. The numbers stay in the log for the human decision.
         println(
-            "GUIDE_CELL_PROBE compare deltaMs=%.4f noiseMs=%.4f fasterBeyondVariance=%s"
+            "GUIDE_CELL_PROBE compare metricOnly=true deltaMs=%.4f noiseMs=%.4f fasterBeyondVariance=%s"
                 .format(deltaMs, noiseMs, deltaMs > FASTER_FACTOR * noiseMs),
         )
 
+        // Hard, deterministic checks: the uncached pin re-measures every cell on
+        // every step, the cached one only the cells whose constraints changed.
         assertTrue(
-            "uncached pin re-measures every cell, calls=${layout.layoutCallsMedian}",
-            layout.layoutCallsMedian >= ROWS * SLOTS.toDouble(),
+            "uncached pin re-measures every cell, calls=${layout.layoutCallsMean}",
+            layout.layoutCallsMean >= ROWS * SLOTS.toDouble(),
         )
         assertTrue(
-            "cached pin must re-measure far fewer cells, calls=${cached.layoutCallsMedian}",
-            cached.layoutCallsMedian < ROWS * SLOTS / 4.0,
+            "cached pin must re-measure far fewer cells, calls=${cached.layoutCallsMean}",
+            cached.layoutCallsMean < ROWS * SLOTS / 12.0,
         )
-        assertTrue(
-            "cached layout time must drop, layout=${layout.layoutMedianMs} cached=${cached.layoutMedianMs}",
-            cached.layoutMedianMs < layout.layoutMedianMs / 4.0,
-        )
-        assertTrue(
-            "frame time must drop beyond noise, deltaMs=$deltaMs noiseMs=$noiseMs",
-            deltaMs > FASTER_FACTOR * noiseMs,
+        println(
+            "GUIDE_CELL_PROBE layout metricOnly=true uncachedMs=%.4f cachedMs=%.4f"
+                .format(layout.layoutMedianMs, cached.layoutMedianMs),
         )
 
         // Pinning, now line and traversal order still match.

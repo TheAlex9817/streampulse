@@ -1093,13 +1093,19 @@ class PlaybackSessionControllerTest {
             // Second reload: reads the still-published old channel and queues
             // behind the newer tune.
             session.setAudioDelay(200)
-            // Let the second reload's settings write finish so its switch is
-            // queued before the gate opens.
-            assertTrue(
-                awaitCondition {
-                    runBlocking { stack.settings.settings.first().audioDelayMs } == 200
-                },
-            )
+            // Deterministic fence: a background write first waits for the
+            // second reload's value, then writes again. The DataStore actor is
+            // FIFO, so when that later write returns, the second reload's
+            // continuation is already posted to the main looper, whatever
+            // order its own read and write ran in. Draining the looper then
+            // queues its switch behind the newer tune.
+            val fence = thread(name = "test-reload-fence") {
+                runBlocking {
+                    stack.settings.settings.first { it.audioDelayMs == 200 }
+                    stack.settings.setAudioDelay(999)
+                }
+            }
+            assertTrue("the reload fence did not finish", awaitCondition { !fence.isAlive })
             Shadows.shadowOf(Looper.getMainLooper()).idle()
         } finally {
             stack.queryExecutor.open()
