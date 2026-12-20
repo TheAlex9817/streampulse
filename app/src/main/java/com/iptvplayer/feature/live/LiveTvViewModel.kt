@@ -160,19 +160,42 @@ class LiveTvViewModel @Inject constructor(
         }
         .cachedIn(viewModelScope)
 
+    /**
+     * The fields the channel count depends on. Sort order is deliberately
+     * excluded: it only reorders the list, so toggling it must not run COUNT(*).
+     */
+    private data class ChannelCountQuery(
+        val playlistId: Long?,
+        val categoryId: Long?,
+        val favouritesOnly: Boolean,
+        val tag: String?,
+        val radioOnly: Boolean,
+        val hideLocked: Boolean,
+    )
+
     /** Null while the first query is still running, so the UI can tell empty apart from loading. */
     val channelCount: StateFlow<Int?> = _filters
         .combine(parentalGate.categoriesUnlocked) { filters, unlocked -> filters to unlocked }
-        .combine(_hasPin) { (filters, unlocked), pin -> Triple(filters, unlocked, pin) }
-        .map { (it, unlocked, pin) ->
+        .combine(_hasPin) { (filters, unlocked), pin ->
+            ChannelCountQuery(
+                playlistId = filters.playlistId,
+                categoryId = filters.categoryId,
+                favouritesOnly = filters.favouritesOnly,
+                tag = filters.tag,
+                radioOnly = filters.radioOnly,
+                hideLocked = pin && !unlocked,
+            )
+        }
+        .distinctUntilChanged()
+        .map { query ->
             catalog.count(
                 StreamKind.LIVE,
-                it.playlistId,
-                it.categoryId,
-                favouritesOnly = it.favouritesOnly,
-                tag = it.tag,
-                radioOnly = it.radioOnly,
-                hideLocked = pin && !unlocked,
+                query.playlistId,
+                query.categoryId,
+                favouritesOnly = query.favouritesOnly,
+                tag = query.tag,
+                radioOnly = query.radioOnly,
+                hideLocked = query.hideLocked,
             )
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT), null)

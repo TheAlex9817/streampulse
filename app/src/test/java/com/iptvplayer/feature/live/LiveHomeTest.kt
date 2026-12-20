@@ -414,6 +414,52 @@ class LiveHomeTest {
     }
 
     @Test
+    fun `quality sort re-sorts the list without requerying the channel count`() = runBlocking {
+        // This probe needs SQL counters, which the shared stack does not install.
+        stack.close()
+        stack = TestStack(countQueries = true)
+        val playlistId = stack.db.playlistDao().insert(
+            Playlist(name = "p", type = PlaylistType.M3U, url = "http://host/list.m3u"),
+        )
+        val comedy = stack.db.catalogDao().insertCategory(
+            Category(playlistId = playlistId, name = "Comedy", kind = StreamKind.LIVE),
+        )
+        val drama = stack.db.catalogDao().insertCategory(
+            Category(playlistId = playlistId, name = "Drama", kind = StreamKind.LIVE),
+        )
+        stack.db.catalogDao().insertStreams(
+            listOf(
+                channel(1, "One", playlistId = playlistId, categoryId = comedy, uid = "one"),
+                channel(2, "Two", playlistId = playlistId, categoryId = comedy, uid = "two"),
+                channel(3, "Three", playlistId = playlistId, categoryId = drama, uid = "three"),
+            ),
+        )
+        // A PIN keeps the initial hideLocked state stable, so the baseline is one count.
+        stack.settings.setParentalPin("1234")
+        val viewModel = viewModel()
+        try {
+            collectChannelCount(viewModel)
+            assertTrue(awaitCondition { viewModel.channelCount.value == 3 })
+            val baseline = stack.queryCounts.channelCounts.get()
+
+            // Quality sort only reorders the list; it is not a count parameter.
+            viewModel.toggleQualitySort()
+            assertTrue(viewModel.filters.value.sortByQuality)
+
+            // A real count parameter still updates the count.
+            viewModel.selectCategory(comedy)
+            assertTrue(awaitCondition { viewModel.channelCount.value == 2 })
+            assertEquals(
+                "the quality sort must not run the count query; only the category change does",
+                baseline + 1,
+                stack.queryCounts.channelCounts.get(),
+            )
+        } finally {
+            viewModel.callOnClearedForTest()
+        }
+    }
+
+    @Test
     fun `preview guard wires main playback and provider caps without double counting the main connection`() {
         val playlistId = runBlocking {
             stack.db.playlistDao().insert(

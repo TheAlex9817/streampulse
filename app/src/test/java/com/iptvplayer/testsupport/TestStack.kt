@@ -162,13 +162,23 @@ internal class LiveQueryCounts {
     val resumeLookups = AtomicInteger()
     val upcomingQueries = AtomicInteger()
 
+    /** CatalogRepository.count: the Live home channel counter. */
+    val channelCounts = AtomicInteger()
+
+    /** pagingSource: the Live channel list page. */
+    val channelPages = AtomicInteger()
+
     fun reset() {
         favouritePages.set(0)
         resumeLookups.set(0)
         upcomingQueries.set(0)
+        channelCounts.set(0)
+        channelPages.set(0)
     }
 
     fun onQuery(sql: String) {
+        if (sql.contains("SELECT COUNT(*) FROM streams s")) channelCounts.incrementAndGet()
+        if (sql.contains("SELECT s.* FROM streams s")) channelPages.incrementAndGet()
         when {
             // pagingSourceFavourites: the Live home favourite page.
             sql.contains("FROM favourites f") -> favouritePages.incrementAndGet()
