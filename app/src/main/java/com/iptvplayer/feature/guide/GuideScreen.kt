@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,8 +54,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -614,20 +618,56 @@ private fun ProgramCell(
  * programme, and the title lives at the block's start: off-screen, so the block
  * read as an empty box. The scroll position is read in the layout phase, which
  * moves the text without recomposing the grid on every pixel.
+ *
+ * The measure is cached for the last child constraints: a scroll delta only
+ * changes the pin for the cell crossing the viewport edge, so every other cell
+ * reuses its placeable and only updates its placement. The cache lives in this
+ * modifier's closure, so a recomposition of the owner installs a fresh cache:
+ * changed content is never served from it. It is also keyed on the measurable
+ * identity, the full child constraints, the density, the font scale and the
+ * layout direction, so a structural, configuration or density change re-measures
+ * even without a recomposition.
  */
-private fun Modifier.pinToViewport(scroll: ScrollState, startOffset: Dp): Modifier =
-    this.layout { measurable, constraints ->
+internal fun Modifier.pinToViewport(scroll: ScrollState, startOffset: Dp): Modifier {
+    var cachedMeasurable: Measurable? = null
+    var cachedConstraints: Constraints? = null
+    var cachedDensity = Float.NaN
+    var cachedFontScale = Float.NaN
+    var cachedDirection: LayoutDirection? = null
+    var cachedPlaceable: Placeable? = null
+    return this.layout { measurable, constraints ->
         val shift = (scroll.value - startOffset.roundToPx()).coerceAtLeast(0)
         val cap = (constraints.maxWidth - TitleKeepVisible.roundToPx()).coerceAtLeast(0)
         val pinned = shift.coerceAtMost(cap)
-        val placeable = measurable.measure(
-            constraints.copy(maxWidth = (constraints.maxWidth - pinned).coerceAtLeast(0)),
+        val childConstraints = constraints.copy(
+            maxWidth = (constraints.maxWidth - pinned).coerceAtLeast(0),
         )
+        val cached = cachedPlaceable
+        val placeable = if (
+            cached != null &&
+            cachedMeasurable === measurable &&
+            cachedConstraints == childConstraints &&
+            cachedDensity == density &&
+            cachedFontScale == fontScale &&
+            cachedDirection == layoutDirection
+        ) {
+            cached
+        } else {
+            measurable.measure(childConstraints).also {
+                cachedMeasurable = measurable
+                cachedConstraints = childConstraints
+                cachedDensity = density
+                cachedFontScale = fontScale
+                cachedDirection = layoutDirection
+                cachedPlaceable = it
+            }
+        }
         layout(constraints.maxWidth, placeable.height) { placeable.place(pinned, 0) }
     }
+}
 
 /** How much of the title has to stay inside the block for the pin to make sense. */
-private val TitleKeepVisible = 56.dp
+internal val TitleKeepVisible = 56.dp
 
 /**
  * The inspector at the bottom of the screen: the programme the viewer selected,
