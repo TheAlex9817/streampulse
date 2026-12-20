@@ -12,6 +12,7 @@ import com.iptvplayer.core.data.local.AppDatabase
 import com.iptvplayer.core.data.local.EpgStaging
 import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.EpgProgram
+import com.iptvplayer.core.data.model.Favourite
 import com.iptvplayer.core.data.model.Playlist
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.data.model.Stream
@@ -98,6 +99,16 @@ class RoomBenchmarks {
             val channels = runBlocking { db.catalogDao().streamsOfPlaylist(playlistId, StreamKind.LIVE) }
             val middle = channels[10_000]
 
+            // Fixed favourites fixture: 20 of the 20k channels, spread across the list.
+            runBlocking {
+                seeded.filterIndexed { index, _ -> index % 1_000 == 0 }.forEach { stream ->
+                    db.favouriteDao().insert(
+                        Favourite(playlistId = stream.playlistId, uid = stream.uid, kind = stream.kind),
+                    )
+                }
+                assertEquals(20, db.favouriteDao().all().size)
+            }
+
             Bench.measure("catalog streamsOfPlaylist 20k") {
                 runBlocking { db.catalogDao().streamsOfPlaylist(playlistId, StreamKind.LIVE).size }
             }
@@ -117,6 +128,54 @@ class RoomBenchmarks {
                     val data = (page as PagingSource.LoadResult.Page).data.size
                     assertTrue(data > 0)
                     data
+                }
+            }
+
+            Bench.measure("catalog count 20k") {
+                runBlocking {
+                    db.catalogDao().countStreams(
+                        kind = StreamKind.LIVE,
+                        playlistId = playlistId,
+                        categoryId = null,
+                        tag = null,
+                        radioOnly = false,
+                        query = "",
+                        hideLocked = false,
+                    )
+                }
+            }
+
+            Bench.measure("catalog favourites paging first page 20k") {
+                runBlocking {
+                    val page = db.catalogDao().pagingSourceFavourites(
+                        kind = StreamKind.LIVE,
+                        playlistId = playlistId,
+                        categoryId = null,
+                        tag = null,
+                        radioOnly = false,
+                        query = "",
+                        qualitySort = false,
+                        hideLocked = false,
+                    ).load(PagingSource.LoadParams.Refresh(key = 0, loadSize = 60, placeholdersEnabled = false))
+                    val data = (page as PagingSource.LoadResult.Page).data.size
+                    assertEquals(20, data)
+                    data
+                }
+            }
+
+            Bench.measure("catalog favourites count 20k") {
+                runBlocking {
+                    val count = db.catalogDao().countStreamsFavourites(
+                        kind = StreamKind.LIVE,
+                        playlistId = playlistId,
+                        categoryId = null,
+                        tag = null,
+                        radioOnly = false,
+                        query = "",
+                        hideLocked = false,
+                    )
+                    assertEquals(20, count)
+                    count
                 }
             }
 

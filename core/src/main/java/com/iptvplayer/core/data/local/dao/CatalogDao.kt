@@ -115,10 +115,17 @@ interface CatalogDao {
     /**
      * The favourites-only view: here a favourite write must refresh the list.
      * Mirrors [pagingSource]'s quality rank.
+     *
+     * Favourites start the join; `CROSS JOIN` fixes that order so SQLite walks
+     * the few favourite rows and looks each stream up through the unique
+     * (playlistId, uid, kind) index, instead of scanning every stream and
+     * probing favourites once per row.
      */
     @Query(
         """
-        SELECT s.* FROM streams s
+        SELECT s.* FROM favourites f
+        CROSS JOIN streams s
+          ON f.playlistId = s.playlistId AND f.uid = s.uid AND f.kind = s.kind
         LEFT JOIN stream_stats st ON st.streamId = s.id
         WHERE s.kind = :kind
           AND s.hidden = 0
@@ -128,10 +135,6 @@ interface CatalogDao {
           AND (:tag IS NULL OR s.tag = :tag)
           AND (:hideLocked = 0 OR s.categoryId IS NULL OR s.categoryId NOT IN (SELECT id FROM categories WHERE locked = 1))
           AND (:query = '' OR s.name LIKE '%' || :query || '%')
-          AND EXISTS (
-                SELECT 1 FROM favourites f
-                WHERE f.playlistId = s.playlistId AND f.uid = s.uid AND f.kind = s.kind
-          )
         ORDER BY
           CASE WHEN :qualitySort = 0 THEN 0
                WHEN st.streamId IS NOT NULL THEN
@@ -191,9 +194,12 @@ interface CatalogDao {
         hideLocked: Boolean,
     ): Int
 
+    // Same CROSS JOIN as pagingSourceFavourites: favourites drive the count.
     @Query(
         """
-        SELECT COUNT(*) FROM streams s
+        SELECT COUNT(*) FROM favourites f
+        CROSS JOIN streams s
+          ON f.playlistId = s.playlistId AND f.uid = s.uid AND f.kind = s.kind
         WHERE s.kind = :kind
           AND s.hidden = 0
           AND (:radioOnly = 0 OR s.isRadio = 1)
@@ -202,10 +208,6 @@ interface CatalogDao {
           AND (:tag IS NULL OR s.tag = :tag)
           AND (:hideLocked = 0 OR s.categoryId IS NULL OR s.categoryId NOT IN (SELECT id FROM categories WHERE locked = 1))
           AND (:query = '' OR s.name LIKE '%' || :query || '%')
-          AND EXISTS (
-                SELECT 1 FROM favourites f
-                WHERE f.playlistId = s.playlistId AND f.uid = s.uid AND f.kind = s.kind
-          )
         """,
     )
     suspend fun countStreamsFavourites(
