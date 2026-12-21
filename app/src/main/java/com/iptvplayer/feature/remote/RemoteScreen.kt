@@ -10,7 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,6 +29,7 @@ import com.iptvplayer.core.ui.components.PillButton
 import com.iptvplayer.core.ui.components.PillTone
 import com.iptvplayer.core.ui.components.SectionHeader
 import com.iptvplayer.core.ui.theme.AppSpacing
+import com.iptvplayer.core.ui.TvTextField
 import com.iptvplayer.feature.live.ChannelPickerDialog
 
 /**
@@ -94,7 +94,7 @@ fun RemoteScreen(viewModel: RemoteViewModel = hiltViewModel()) {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             if (!connected) {
-                OutlinedTextField(
+                TvTextField(
                     value = pin,
                     onValueChange = viewModel::setPin,
                     singleLine = true,

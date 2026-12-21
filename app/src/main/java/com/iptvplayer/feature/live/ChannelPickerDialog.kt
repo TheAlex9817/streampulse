@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.ui.TvTextField
 import androidx.compose.foundation.shape.RoundedCornerShape
 
 /** The shared live-channel picker used by Multiview and the floating windows. */
@@ -49,7 +49,7 @@ internal fun ChannelPickerDialog(
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                OutlinedTextField(
+                TvTextField(
                     value = query,
                     onValueChange = onQueryChange,
                     singleLine = true,

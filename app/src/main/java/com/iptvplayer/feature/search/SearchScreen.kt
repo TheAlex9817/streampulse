@@ -23,11 +23,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -36,7 +31,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -65,6 +59,7 @@ import com.iptvplayer.core.data.model.EpgSearchResult
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.remote.LiveCompanion
 import com.iptvplayer.core.ui.LocalWindowWidth
+import com.iptvplayer.core.ui.TvTextField
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.LoadingBox
 import com.iptvplayer.core.ui.components.MonoLabel
@@ -268,8 +263,8 @@ fun SearchScreen(
 
 /**
  * The search field of the design: a pill of surface-container with an accent
- * icon, not a boxed Material field. It keeps the D-pad story intact; on a
- * television OK opens the keyboard, as it did before.
+ * icon, not a boxed Material field. [TvTextField] keeps the D-pad story intact:
+ * on a television OK opens the keyboard, a direction leaves the field again.
  */
 @Composable
 internal fun SearchField(
@@ -277,8 +272,7 @@ internal fun SearchField(
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
 ) {
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    OutlinedTextField(
+    TvTextField(
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
@@ -326,25 +320,7 @@ internal fun SearchField(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm)
-            // A text field eats the arrow keys for the caret, so on a television
-            // the viewer would be stuck between the tabs and the results: Up
-            // hands focus back to the shell, Down to the first result. Left and
-            // right stay with the caret, which is what they are for while typing.
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionUp -> {
-                        focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Up)
-                        true
-                    }
-                    Key.DirectionDown -> {
-                        focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
-                        true
-                    }
-                    else -> false
-                }
-            },
+            .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Sm),
     )
 }
 

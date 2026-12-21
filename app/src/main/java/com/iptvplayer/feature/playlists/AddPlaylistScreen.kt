@@ -23,7 +23,6 @@ import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -43,14 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import com.iptvplayer.core.ui.theme.LocalIsTv
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -65,6 +56,7 @@ import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.PlaylistType
 import com.iptvplayer.core.ui.components.PillButton
 import com.iptvplayer.core.ui.components.PillTone
+import com.iptvplayer.core.ui.TvTextField
 import com.iptvplayer.core.ui.noMask
 import com.iptvplayer.core.ui.passwordMask
 import com.iptvplayer.core.ui.theme.AppRadius
@@ -290,28 +282,7 @@ private fun MaskedTextField(
     modifier: Modifier,
     focusManager: FocusManager,
 ) {
-    val isTv = LocalIsTv.current
-    var editing by remember { mutableStateOf(false) }
-    val keyboard = LocalSoftwareKeyboardController.current
-    if (isTv && editing) {
-        LaunchedEffect(Unit) { keyboard?.show() }
-    }
-    val editGate = if (!isTv) Modifier else Modifier
-        .onFocusChanged {
-            if (!it.isFocused && editing) {
-                editing = false
-                keyboard?.hide()
-            }
-        }
-        .onPreviewKeyEvent { event ->
-            val confirm = event.key == Key.Enter || event.key == Key.DirectionCenter ||
-                event.key == Key.NumPadEnter
-            if (editing || !confirm) return@onPreviewKeyEvent false
-            if (event.type == KeyEventType.KeyUp) editing = true
-            true
-        }
-    OutlinedTextField(
-        readOnly = isTv && !editing,
+    TvTextField(
         value = value,
         onValueChange = onValueChange,
         singleLine = true,
@@ -330,7 +301,7 @@ private fun MaskedTextField(
             onDone = { focusManager.clearFocus() },
         ),
         visualTransformation = if (secure) passwordMask() else noMask(),
-        modifier = modifier.then(editGate),
+        modifier = modifier,
     )
 }
 

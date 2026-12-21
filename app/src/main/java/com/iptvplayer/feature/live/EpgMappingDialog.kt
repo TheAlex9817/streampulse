@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
+import com.iptvplayer.core.ui.TvTextField
 
 /**
  * Lets the user bind a channel to one of the XMLTV ids present in the imported
@@ -71,7 +71,7 @@ fun EpgMappingDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    OutlinedTextField(
+                    TvTextField(
                         value = filter,
                         onValueChange = { filter = it },
                         singleLine = true,

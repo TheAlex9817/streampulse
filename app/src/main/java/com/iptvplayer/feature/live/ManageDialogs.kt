@@ -21,31 +21,22 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Category
 import com.iptvplayer.core.data.model.Stream
-import com.iptvplayer.core.ui.theme.LocalIsTv
+import com.iptvplayer.core.ui.TvTextField
 import com.iptvplayer.core.ui.modifier.controlFocus
 import com.iptvplayer.core.ui.theme.AppRadius
 
@@ -101,21 +92,21 @@ fun ChannelManageDialog(
                     onValueChange = { name = it },
                     singleLine = true,
                     label = { Text(stringResource(R.string.manage_channel_name)) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
                 )
                 TvTextField(
                     value = number,
                     onValueChange = { text -> if (text.length <= 5 && text.all { it.isDigit() }) number = text },
                     singleLine = true,
                     label = { Text(stringResource(R.string.manage_channel_number)) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
                 )
                 TvTextField(
                     value = tag,
                     onValueChange = { tag = it },
                     singleLine = true,
                     label = { Text(stringResource(R.string.manage_channel_tag)) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
                 )
                 TvTextField(
                     value = offset,
@@ -124,21 +115,21 @@ fun ChannelManageDialog(
                     },
                     singleLine = true,
                     label = { Text(stringResource(R.string.manage_channel_epg_offset)) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
                 )
                 TvTextField(
                     value = audioLanguage,
                     onValueChange = { audioLanguage = it },
                     singleLine = true,
                     label = { Text(stringResource(R.string.manage_channel_audio_language)) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
                 )
                 TvTextField(
                     value = subtitleLanguage,
                     onValueChange = { subtitleLanguage = it },
                     singleLine = true,
                     label = { Text(stringResource(R.string.manage_channel_subtitle_language)) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -282,7 +273,7 @@ fun GroupManageDialog(
                     onValueChange = { text = it },
                     singleLine = true,
                     label = { Text(category.name) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
                 )
             },
             confirmButton = {
@@ -298,56 +289,4 @@ fun GroupManageDialog(
             },
         )
     }
-}
-
-/**
- * Text field that does not pop the keyboard just because the D-pad landed on
- * it: on a television the viewer confirms first (OK or a tap). Phones keep the
- * normal behaviour.
- */
-@Composable
-private fun TvTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: @Composable () -> Unit,
-    modifier: Modifier = Modifier,
-    singleLine: Boolean = true,
-) {
-    if (!LocalIsTv.current) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = singleLine,
-            label = label,
-            modifier = modifier,
-        )
-        return
-    }
-    var editing by remember { mutableStateOf(false) }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(editing) {
-        if (editing) keyboard?.show() else keyboard?.hide()
-    }
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = singleLine,
-        readOnly = !editing,
-        label = label,
-        modifier = modifier
-            .controlFocus(AppRadius.MdShape)
-            .onFocusChanged { state ->
-                if (!state.isFocused) editing = false
-            }
-            .onPreviewKeyEvent { event ->
-                val confirm = event.type == KeyEventType.KeyUp &&
-                    (event.key == Key.Enter || event.key == Key.DirectionCenter || event.key == Key.NumPadEnter)
-                if (confirm && !editing) {
-                    editing = true
-                    true
-                } else {
-                    false
-                }
-            },
-    )
 }

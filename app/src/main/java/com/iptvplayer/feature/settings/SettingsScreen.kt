@@ -42,7 +42,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
@@ -65,14 +64,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedVisibility
-import com.iptvplayer.core.ui.theme.LocalIsTv
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
@@ -107,6 +98,7 @@ import com.iptvplayer.core.ui.WindowWidth
 import com.iptvplayer.core.ui.components.PillButton
 import com.iptvplayer.core.ui.components.appChipColors
 import com.iptvplayer.core.ui.PinInputField
+import com.iptvplayer.core.ui.TvTextField
 import com.iptvplayer.core.ui.noMask
 import com.iptvplayer.core.ui.passwordMask
 import com.iptvplayer.core.ui.QrImage
@@ -1256,62 +1248,10 @@ private fun SettingTextField(
     supportingText: String? = null,
     secure: Boolean = false,
 ) {
-    // A television should not pop the keyboard just because the D-pad landed
-    // on a field: the viewer confirms first (OK). Phones keep the normal flow.
-    val isTv = LocalIsTv.current
-    var editing by remember { mutableStateOf(false) }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(editing) { if (editing) keyboard?.show() else keyboard?.hide() }
-    SettingFieldBody(
-        value = value,
-        onValueChange = onValueChange,
-        label = label,
-        secure = secure,
-        supportingText = supportingText,
-        isTv = isTv,
-        editing = editing,
-        modifier = modifier
-            .height(if (supportingText == null) 64.dp else 88.dp)
-            .controlFocus(AppRadius.MdShape)
-            .onFocusChanged { state ->
-                if (!state.isFocused) editing = false else if (!editing) keyboard?.hide()
-            }
-            .then(
-                if (!isTv) {
-                    Modifier
-                } else {
-                    Modifier.onPreviewKeyEvent { event ->
-                        val confirm = event.type == KeyEventType.KeyUp &&
-                            (event.key == Key.Enter || event.key == Key.DirectionCenter ||
-                                event.key == Key.NumPadEnter)
-                        if (confirm && !editing) {
-                            editing = true
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                },
-            ),
-    )
-}
-
-@Composable
-private fun SettingFieldBody(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    secure: Boolean,
-    supportingText: String?,
-    isTv: Boolean,
-    editing: Boolean,
-    modifier: Modifier,
-) {
-    OutlinedTextField(
+    TvTextField(
         value = value,
         onValueChange = onValueChange,
         singleLine = true,
-        readOnly = isTv && !editing,
         textStyle = MaterialTheme.typography.bodyLarge,
         visualTransformation = if (secure) passwordMask() else noMask(),
         label = { Text(text = label, style = MaterialTheme.typography.bodyMedium) },
@@ -1319,7 +1259,9 @@ private fun SettingFieldBody(
             { Text(text = text, style = MaterialTheme.typography.bodySmall) }
         },
         // A supporting line rides below the input, so it reserves one more row.
-        modifier = modifier,
+        modifier = modifier
+            .height(if (supportingText == null) 64.dp else 88.dp)
+            .controlFocus(AppRadius.MdShape),
     )
 }
 
@@ -1334,16 +1276,11 @@ private val LocalSettingsSearch = compositionLocalOf { SettingsSearchState(false
  */
 @Composable
 private fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit) {
-    val isTv = LocalIsTv.current
-    var editing by remember { mutableStateOf(false) }
-    val keyboard = LocalSoftwareKeyboardController.current
     val clearLabel = stringResource(R.string.action_close)
-    LaunchedEffect(editing) { if (editing) keyboard?.show() else keyboard?.hide() }
-    OutlinedTextField(
+    TvTextField(
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
-        readOnly = isTv && !editing,
         leadingIcon = {
             Icon(
                 imageVector = Icons.Outlined.Search,
@@ -1388,27 +1325,7 @@ private fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit) 
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("settings_search")
-            .onFocusChanged { state ->
-                if (!state.isFocused) editing = false else if (!editing) keyboard?.hide()
-            }
-            .then(
-                if (!isTv) {
-                    Modifier
-                } else {
-                    Modifier.onPreviewKeyEvent { event ->
-                        val confirm = event.type == KeyEventType.KeyUp &&
-                            (event.key == Key.Enter || event.key == Key.DirectionCenter ||
-                                event.key == Key.NumPadEnter)
-                        if (confirm && !editing) {
-                            editing = true
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                },
-            ),
+            .testTag("settings_search"),
     )
 }
 

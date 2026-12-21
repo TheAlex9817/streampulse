@@ -9,7 +9,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,6 +33,7 @@ import com.iptvplayer.core.remote.seekCommand
 import com.iptvplayer.core.ui.components.PillButton
 import com.iptvplayer.core.ui.components.PillTone
 import com.iptvplayer.core.ui.theme.AppSpacing
+import com.iptvplayer.core.ui.TvTextField
 import com.iptvplayer.feature.guide.spoilerTitle
 
 /** The replay step on a live buffer: small enough to nudge, big enough to skip an ad. */
@@ -181,7 +181,7 @@ internal fun CompanionNavigation(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm),
         ) {
-            OutlinedTextField(
+            TvTextField(
                 value = text,
                 onValueChange = { text = it },
                 singleLine = true,

@@ -1,5 +1,9 @@
 package com.iptvplayer.feature.settings
 
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -8,8 +12,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import com.iptvplayer.MainActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,6 +72,22 @@ class SettingsScreenTest {
             field.width <= 680f * density + 1f,
         )
         assertEquals("the form must stay centred", root.center.x, field.center.x, 1f)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun `tv search field edits only after OK and leaves editing with a direction`() {
+        openSettings()
+        val notEditable = SemanticsMatcher.expectValue(SemanticsProperties.IsEditable, false)
+        val field = compose.onNodeWithTag("settings_search")
+        field.requestFocus()
+        field.assert(notEditable)
+
+        field.performKeyInput { pressKey(Key.DirectionCenter) }
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.IsEditable, true))
+
+        field.performKeyInput { pressKey(Key.DirectionDown) }
+        field.assert(notEditable)
     }
 
     @Test

@@ -22,7 +22,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,6 +38,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iptvplayer.core.R
 import com.iptvplayer.core.data.model.Profile
+import com.iptvplayer.core.ui.TvTextField
 
 @Composable
 fun ProfilePickerScreen(
@@ -171,7 +171,7 @@ private fun AddProfileDialog(
         title = { Text(stringResource(R.string.profiles_add)) },
         text = {
             Column {
-                OutlinedTextField(
+                TvTextField(
                     value = name,
                     onValueChange = { name = it },
                     singleLine = true,
@@ -179,7 +179,7 @@ private fun AddProfileDialog(
                     modifier = Modifier.fillMaxWidth().controlFocus(AppRadius.MdShape),
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
+                TvTextField(
                     value = pin,
                     onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) pin = it },
                     singleLine = true,
@@ -216,7 +216,7 @@ private fun SetPinDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.profiles_set_pin)) },
         text = {
-            OutlinedTextField(
+            TvTextField(
                 value = pin,
                 onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) pin = it },
                 singleLine = true,

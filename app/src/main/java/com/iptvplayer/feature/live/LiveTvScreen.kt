@@ -36,7 +36,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,6 +79,7 @@ import com.iptvplayer.core.data.model.EpgProgram
 import com.iptvplayer.core.data.model.Stream
 import com.iptvplayer.core.ui.LocalWindowWidth
 import com.iptvplayer.core.ui.PinDialog
+import com.iptvplayer.core.ui.TvTextField
 import com.iptvplayer.core.ui.components.EmptyState
 import com.iptvplayer.core.ui.components.ErrorState
 import com.iptvplayer.core.ui.components.IconPill
@@ -1068,7 +1068,7 @@ private fun ChannelSourcesDialog(
                         }
                     }
                 }
-                OutlinedTextField(
+                TvTextField(
                     value = text,
                     onValueChange = {
                         text = it
