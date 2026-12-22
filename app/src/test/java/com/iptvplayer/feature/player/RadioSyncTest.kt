@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -58,9 +59,15 @@ class RadioSyncTest {
     private class FakeEngine : RadioSyncEngine {
         val calls = mutableListOf<String>()
         var lastDelayMs = 0
+        private var onError: ((String) -> Unit)? = null
 
-        override fun start(url: String) {
+        override fun start(url: String, onError: (String) -> Unit) {
             calls += "start:$url"
+            this.onError = onError
+        }
+
+        fun fail(message: String) {
+            onError?.invoke(message)
         }
 
         override fun setDelayMs(ms: Int) {
@@ -263,6 +270,60 @@ class RadioSyncTest {
 
         harness.controller.start(cope, 7L, 0)
         assertEquals(2, harness.engines.size)
+    }
+
+    @Test
+    fun `a station failure releases the engine restores the picture and exposes the error`() {
+        val harness = Harness()
+        harness.controller.start(cope, 7L, 0)
+
+        harness.engine.fail("The stream could not be reached.")
+
+        assertFalse(harness.controller.state.value.enabled)
+        assertEquals("The stream could not be reached.", harness.controller.state.value.error)
+        assertEquals(listOf("stop", "release"), harness.engine.calls.takeLast(2))
+        assertEquals(listOf("mute", "restore"), harness.video.calls)
+    }
+
+    @Test
+    fun `a failure from a replaced engine is ignored`() {
+        val harness = Harness()
+        harness.controller.start(cope, 7L, 0)
+        harness.controller.start(marca, 7L, 0)
+
+        harness.engines[0].fail("Old station failed")
+
+        assertEquals("marca", harness.controller.state.value.station?.id)
+        assertNull(harness.controller.state.value.error)
+        assertTrue(harness.controller.state.value.enabled)
+    }
+
+    @Test
+    fun `starting another station or changing channel clears a previous error`() {
+        val harness = Harness()
+        harness.controller.start(cope, 7L, 0)
+        harness.engine.fail("Failed")
+        assertFalse(harness.controller.state.value.enabled)
+
+        harness.controller.start(marca, 7L, 0)
+        assertNull(harness.controller.state.value.error)
+        assertTrue(harness.controller.state.value.enabled)
+
+        harness.engines.last().fail("Failed again")
+        harness.controller.onChannelChanged(8L)
+        assertNull(harness.controller.state.value.error)
+    }
+
+    @Test
+    fun `clearing the error returns the radio to idle`() {
+        val harness = Harness()
+        harness.controller.start(cope, 7L, 0)
+        harness.engine.fail("Failed")
+
+        harness.controller.clearError()
+
+        assertNull(harness.controller.state.value.error)
+        assertFalse(harness.controller.state.value.enabled)
     }
 
     @Test

@@ -1,8 +1,11 @@
 package com.iptvplayer.feature.player
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
@@ -74,6 +77,7 @@ class RadioSyncUiTest {
         active: RadioStation? = null,
         delayMs: Int = 0,
         waitingForPicture: Boolean = false,
+        error: String? = null,
         onStart: (RadioStation) -> Unit = {},
         onStop: () -> Unit = {},
         onDelay: (Int) -> Unit = {},
@@ -86,6 +90,7 @@ class RadioSyncUiTest {
                     activeStation = active,
                     delayMs = delayMs,
                     waitingForPicture = waitingForPicture,
+                    error = error,
                     onStart = onStart,
                     onStop = onStop,
                     onDelay = onDelay,
@@ -174,6 +179,26 @@ class RadioSyncUiTest {
     }
 
     @Test
+    fun `the panel explains why a station could not play`() {
+        setDialog(active = null, error = "The stream could not be reached.")
+        compose.waitForIdle()
+
+        compose.onNodeWithText("The stream could not be reached.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Increase delay").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `the error notice repeats the failure over the video`() {
+        compose.setContent {
+            TvContent {
+                RadioSyncErrorNotice("The stream format is not supported.")
+            }
+        }
+
+        compose.onNodeWithText("The stream format is not supported.").assertIsDisplayed()
+    }
+
+    @Test
     fun `the hud shows the station, the delay and the hold`() {
         compose.setContent {
             TvContent {
@@ -225,5 +250,68 @@ class RadioSyncUiTest {
         compose.onNodeWithText("Radio").assertIsDisplayed()
         compose.runOnIdle { kind.value = StreamKind.MOVIE }
         compose.onNodeWithText("Radio").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the radio panel keeps focus on its delay controls over the player overlay`() {
+        val stream = Stream(
+            playlistId = 1,
+            uid = "noir",
+            name = "Cinema Noir HD",
+            streamUrl = "",
+            channelNumber = 3,
+        )
+        val position = MutableStateFlow(0L)
+        val catalog = listOf(
+            RadioStation(id = "cope", name = "COPE", streamUrl = "https://cope.test/live.mp3"),
+            RadioStation(id = "ser", name = "Cadena SER", streamUrl = "https://ser.test/live.mp3"),
+            RadioStation(id = "marca", name = "Radio Marca", streamUrl = "https://marca.test/live.mp3"),
+            RadioStation(id = "sevilla", name = "Radio Sevilla", streamUrl = "https://sevilla.test/live.mp3"),
+        )
+        compose.setContent {
+            TvContent {
+                Box(Modifier.fillMaxSize()) {
+                    PlayerOverlayLayer(visible = true, focusEnabled = false) {
+                        PlayerOverlay(
+                            menus = PlayerMenus(), stream = stream, episode = null, seriesTitle = null,
+                            streamQuality = null, now = null, next = null, playing = true,
+                            aspectRatio = AspectRatioMode.Fit, canZap = true, canPick = true,
+                            isRecording = false, onRecord = {}, audioTracks = emptyList(),
+                            textTracks = emptyList(), onSelectAudio = {}, onSelectText = {},
+                            onAddSubtitle = {}, speed = 1f, sleepMinutes = null, onSpeed = {},
+                            onSleep = {}, audioDelayMs = 0, hardwareDecoding = true, onAudioDelay = {},
+                            onHardwareDecoding = {}, videoSharpening = false, onVideoSharpening = {},
+                            positionFlow = position, bufferedPositionFlow = position, onSeek = {},
+                            isLive = true, seekable = false, timeshiftEdgeMs = 0, onGoLive = {},
+                            mainControlFocus = FocusRequester(), onBack = {}, onPrevious = {},
+                            onPlayPause = {}, onNext = {}, onChannels = {}, onAspectRatio = {},
+                            onInfo = {}, onEnterPip = {}, onAddFloating = {}, replayWindow = null,
+                            casting = false, onReplay = {}, replayNotice = null,
+                        )
+                    }
+                    RadioSyncDialog(
+                        stations = catalog,
+                        activeStation = catalog[1],
+                        delayMs = 0,
+                        waitingForPicture = false,
+                        onStart = {},
+                        onStop = {},
+                        onDelay = {},
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Cadena SER").assertIsFocused()
+        repeat(2) {
+            compose.onNodeWithText(if (it == 0) "Cadena SER" else "Radio Marca")
+                .performKeyInput { pressKey(Key.DirectionDown) }
+            compose.waitForIdle()
+        }
+        compose.onNodeWithText("Radio Sevilla").assertIsFocused()
+        compose.onNodeWithText("Radio Sevilla").performKeyInput { pressKey(Key.DirectionDown) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Increase delay").assertIsFocused()
     }
 }

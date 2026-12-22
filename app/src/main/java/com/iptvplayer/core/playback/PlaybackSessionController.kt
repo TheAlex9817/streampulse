@@ -611,6 +611,12 @@ class PlaybackSessionController @Inject constructor(
         radioController.setDelayMs(ms)
     }
 
+    /** Dismisses the radio failure notice once it has been read. */
+    fun clearRadioError() {
+        requireMainThread()
+        radioController.clearError()
+    }
+
     /** Rebuilds the pipeline in place when hardware decoding changes. */
     fun setHardwareDecoding(value: Boolean) {
         requireMainThread()
@@ -1511,13 +1517,15 @@ data class RadioSyncState(
     val delayMs: Int = 0,
     /** True while the picture is paused, buffering or reconnecting. */
     val waitingForPicture: Boolean = false,
+    /** Why the last station could not play, when it failed. */
+    val error: String? = null,
 ) {
     val enabled: Boolean get() = station != null
 }
 
 /** The audio-only engine radio sync drives, as the controller needs it. */
 interface RadioSyncEngine {
-    fun start(url: String)
+    fun start(url: String, onError: (String) -> Unit)
     fun setDelayMs(ms: Int)
     fun pause()
     fun resume()
@@ -1570,12 +1578,16 @@ class RadioSyncController(
         engine = created
         try {
             created.setDelayMs(delayMs)
-            created.start(station.streamUrl)
+            created.start(station.streamUrl) { message ->
+                onEngineError(created, channelId, message)
+            }
         } catch (failure: Throwable) {
             // A station that could not open must not keep the picture muted.
             stop()
             throw failure
         }
+        // A failure delivered during start() already cleaned everything up.
+        if (engine !== created) return
         videoAudio.mute()
         radioPaused = false
         _state.value = RadioSyncState(
@@ -1590,15 +1602,29 @@ class RadioSyncController(
         }
     }
 
+    private fun onEngineError(source: RadioSyncEngine, channelId: Long?, message: String) {
+        if (engine !== source) return
+        // A failed station must not leave the picture muted or the mode on.
+        stop()
+        _state.value = RadioSyncState(channelId = channelId, error = message)
+    }
+
     /** Stops the radio, releases its engine and gives the picture its audio back. */
     fun stop() {
-        val created = engine ?: return
-        engine = null
-        created.stop()
-        created.release()
-        videoAudio.restore()
-        radioPaused = false
+        val created = engine
+        if (created != null) {
+            engine = null
+            created.stop()
+            created.release()
+            videoAudio.restore()
+            radioPaused = false
+        }
         _state.value = RadioSyncState()
+    }
+
+    /** Clears the failure notice after the viewer has had time to read it. */
+    fun clearError() {
+        if (_state.value.error != null) _state.value = RadioSyncState()
     }
 
     /** Leaving the player: the mode ends with everything it holds. */
@@ -1606,7 +1632,8 @@ class RadioSyncController(
 
     /** A tune moves to another channel: the mode ends on the old one. */
     fun onChannelChanged(streamId: Long?) {
-        if (engine != null && streamId != _state.value.channelId) stop()
+        val state = _state.value
+        if ((engine != null || state.error != null) && streamId != state.channelId) stop()
     }
 
     /**
@@ -1655,7 +1682,7 @@ class RadioSyncController(
 
 /** The real radio engine behind the controller's port. */
 private class RadioEngineAdapter(private val engine: RadioAudioEngine) : RadioSyncEngine {
-    override fun start(url: String) = engine.start(url)
+    override fun start(url: String, onError: (String) -> Unit) = engine.start(url, onError)
     override fun setDelayMs(ms: Int) = engine.setDelayMs(ms)
     override fun pause() = engine.pause()
     override fun resume() = engine.resume()

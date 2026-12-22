@@ -328,6 +328,8 @@ class PlayerViewModel @Inject constructor(
 
     fun startRadio(station: RadioStation) = session.startRadio(station)
 
+    fun clearRadioError() = session.clearRadioError()
+
     fun stopRadio() = session.stopRadio()
 
     fun setRadioDelay(ms: Int) = session.setRadioDelay(ms)

@@ -21,9 +21,17 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import com.iptvplayer.core.player.playbackErrorMessage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 /**
@@ -53,6 +61,13 @@ class RadioAudioEngine(
     }
 
     private val delayProcessor = RadioDelayProcessor()
+    private val resolver = RadioPlaylistResolver(httpClient, userAgent)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var resolveJob: Job? = null
+    private var startGeneration = 0L
+    private var onError: ((String) -> Unit)? = null
+    private var playWhenReady = true
+    private var active = false
 
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
@@ -72,12 +87,52 @@ class RadioAudioEngine(
             .build()
             .also { it.addListener(Listener()) }
 
-    /** Opens [url] and starts playing it at the current delay. */
-    fun start(url: String) {
+    /**
+     * Opens [url] (following a plain M3U redirect list when it is one) and
+     * starts playing it at the current delay. [onError] is told on the main
+     * thread if the station cannot be started or fails later.
+     */
+    fun start(url: String, onError: (String) -> Unit) {
+        startGeneration++
+        val generation = startGeneration
+        this.onError = onError
+        active = true
+        playWhenReady = true
+        resolveJob?.cancel()
+        resolveJob = null
+        _state.value = State.Buffering
+        if (!resolver.isPlaylistUrl(url)) {
+            open(url, generation)
+            return
+        }
+        resolveJob = scope.launch {
+            val streamUrl = try {
+                withContext(Dispatchers.IO) { resolver.resolve(url) }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                if (generation == startGeneration) {
+                    fail(radioPlaylistErrorMessage(failure), generation)
+                }
+                return@launch
+            }
+            if (generation == startGeneration) open(streamUrl, generation)
+        }
+    }
+
+    private fun open(url: String, generation: Long) {
+        if (generation != startGeneration) return
         player.setMediaItem(MediaItem.fromUri(url))
         player.prepare()
-        player.playWhenReady = true
+        // The picture may have paused while the playlist was resolving: keep
+        // the latest play/pause intent instead of always starting audio.
+        player.playWhenReady = playWhenReady
         _state.value = State.Buffering
+    }
+
+    private fun fail(message: String, generation: Long) {
+        if (generation != startGeneration) return
+        _state.value = State.Failed(message)
+        onError?.invoke(message)
     }
 
     /** Moves the delay; a change lands on the next audio buffer. */
@@ -86,21 +141,34 @@ class RadioAudioEngine(
     }
 
     fun pause() {
+        playWhenReady = false
         player.pause()
     }
 
     fun resume() {
+        playWhenReady = true
         if (player.playbackState != Player.STATE_IDLE) player.play()
     }
 
     /** Stops the stream and releases the delay buffer (the sink flush clears it). */
     fun stop() {
+        startGeneration++
+        resolveJob?.cancel()
+        resolveJob = null
+        onError = null
+        active = false
         player.stop()
         _state.value = State.Idle
     }
 
     fun release() {
+        startGeneration++
+        resolveJob?.cancel()
+        resolveJob = null
+        onError = null
+        active = false
         player.release()
+        scope.cancel()
         _state.value = State.Idle
     }
 
@@ -121,11 +189,33 @@ class RadioAudioEngine(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            _state.value = State.Failed(
-                playbackErrorMessage(error.errorCode, error.message, error.cause),
-            )
+            if (!active) return
+            val message = playbackErrorMessage(error.errorCode, error.message, error.cause)
+            _state.value = State.Failed(message)
+            onError?.invoke(message)
         }
     }
+}
+
+/** A playlist resolution failure in the words the radio panel shows. */
+internal fun radioPlaylistErrorMessage(failure: Throwable): String = when (failure) {
+    is RadioPlaylistResolver.HttpStatusException -> playbackErrorMessage(
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+        null,
+        failure,
+    )
+
+    is RadioPlaylistResolver.InvalidPlaylistException -> playbackErrorMessage(
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+        failure.message,
+        failure,
+    )
+
+    else -> playbackErrorMessage(
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        null,
+        failure,
+    )
 }
 
 /**

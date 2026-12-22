@@ -298,6 +298,7 @@ fun PlayerScreen(
             },
         )
     }
+    val radioError = radioSync.error
 
     LaunchedEffect(inPip) { viewModel.setFloatingPaused(inPip) }
 
@@ -335,6 +336,13 @@ fun PlayerScreen(
         if (replayNotice != null) {
             delay(REPLAY_NOTICE_MS)
             viewModel.dismissReplayNotice()
+        }
+    }
+    // A radio that could not play says why and clears itself after a moment.
+    LaunchedEffect(radioError) {
+        if (radioError != null) {
+            delay(RADIO_ERROR_NOTICE_MS)
+            viewModel.clearRadioError()
         }
     }
     LaunchedEffect(controlsVisible) {
@@ -778,14 +786,19 @@ fun PlayerScreen(
                     .padding(start = 24.dp, top = 80.dp),
             )
         }
+        if (radioError != null && !inPip && !radioOpen) {
+            RadioSyncErrorNotice(
+                message = radioError,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = 24.dp, top = 80.dp),
+            )
+        }
 
-        AnimatedVisibility(
+        PlayerOverlayLayer(
             visible = overlayVisible,
-            enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(180)) +
-                androidx.compose.animation.slideInVertically(
-                    animationSpec = androidx.compose.animation.core.tween(220),
-                ) { it / 12 },
-            exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(120)),
+            focusEnabled = !channelListOpen && !infoOpen && !radioOpen,
         ) {
             val streamQuality = remember(stats.info) {
                 val info = stats.info
@@ -1050,6 +1063,7 @@ fun PlayerScreen(
                 activeStation = radioSync.station,
                 delayMs = radioSync.delayMs,
                 waitingForPicture = radioSync.waitingForPicture,
+                error = radioError,
                 onStart = viewModel::startRadio,
                 onStop = viewModel::stopRadio,
                 onDelay = viewModel::setRadioDelay,
@@ -1085,6 +1099,43 @@ internal class PlayerMenus {
     val tracks = mutableStateOf(false)
     val options = mutableStateOf(false)
     val open get() = cast.value || overflow.value || tracks.value || options.value
+}
+
+/**
+ * The player controls layer. An open panel owns the D-pad, so the controls
+ * behind it must stop being focus targets: otherwise directional focus
+ * search can leave the panel for a control hidden under the scrim.
+ */
+@Composable
+internal fun PlayerOverlayLayer(
+    visible: Boolean,
+    focusEnabled: Boolean,
+    content: @Composable androidx.compose.animation.AnimatedVisibilityScope.() -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // Only attach the modifier when the layer is blocked: a parent
+            // focusProperties would otherwise override a child's own canFocus
+            // (for example a disabled control that must stay unreachable).
+            .then(
+                if (focusEnabled) {
+                    Modifier
+                } else {
+                    Modifier.focusProperties { canFocus = false }
+                },
+            ),
+    ) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(180)) +
+                androidx.compose.animation.slideInVertically(
+                    animationSpec = androidx.compose.animation.core.tween(220),
+                ) { it / 12 },
+            exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(120)),
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -2980,6 +3031,43 @@ internal fun RadioSyncHud(
 }
 
 /**
+ * The radio error badge over the video: why a station could not play.
+ * It uses the HUD's corner so the message is read where the radio would be.
+ */
+@Composable
+internal fun RadioSyncErrorNotice(message: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = OVERLAY_PANEL_COLOR,
+        shape = OVERLAY_PANEL_SHAPE,
+        modifier = modifier.border(
+            1.dp,
+            MaterialTheme.colorScheme.error.copy(alpha = 0.6f),
+            OVERLAY_PANEL_SHAPE,
+        ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(AppSpacing.Sm))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
  * Radio sync over the video: the station catalog and the manual delay.
  *
  * It follows the player picker: a side panel on a television, full screen on a
@@ -2992,6 +3080,7 @@ internal fun RadioSyncDialog(
     activeStation: RadioStation?,
     delayMs: Int,
     waitingForPicture: Boolean,
+    error: String? = null,
     onStart: (RadioStation) -> Unit,
     onStop: () -> Unit,
     onDelay: (Int) -> Unit,
@@ -3087,6 +3176,14 @@ internal fun RadioSyncDialog(
                             )
                         }
                     }
+                }
+                if (error != null) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
                 }
                 Box(
                     modifier = Modifier
@@ -3248,6 +3345,9 @@ private const val ZAP_OSD_MS = 2_500L
 
 /** How long an unavailable-replay notice stays under the controls. */
 private const val REPLAY_NOTICE_MS = 3_000L
+
+/** How long a radio failure notice stays on screen. */
+private const val RADIO_ERROR_NOTICE_MS = 6_000L
 
 /** How long typed digits wait before resolving to a channel. */
 private const val CHANNEL_NUMBER_TIMEOUT_MS = 1_500L
