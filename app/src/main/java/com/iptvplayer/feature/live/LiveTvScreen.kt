@@ -957,21 +957,28 @@ private fun ChannelGrid(
             val columns = if (wide) 2 else 1
             val gridState = rememberLazyGridState()
             val target = remember { FocusRequester() }
-            var restored by remember { mutableStateOf(false) }
+            // Reset the "already restored" latch whenever the saved channel changes,
+            // so a different return target is not skipped on the stale latch.
+            var restored by remember(lastPosition?.id) { mutableStateOf(false) }
             // Coming back from the player must land on the channel that was
             // playing, not on whatever happens to be first. The scroll and the
             // id live in the ViewModel because this screen is disposed while the
             // player is on top. A viewer who already pressed a key chose the
             // focus: the late load only restores an untouched screen.
-            LaunchedEffect(items.itemCount, lastPosition?.id, viewerNavigated) {
-                val saved = lastPosition ?: return@LaunchedEffect
-                if (viewerNavigated) return@LaunchedEffect
-                if (restored) return@LaunchedEffect
-                val loaded = items.itemSnapshotList.items.any { it.id == saved.id }
-                if (!loaded) return@LaunchedEffect
-                bestEffort { gridState.scrollToItem(saved.index) }
+            // The target's grid index (including paging placeholders) is the real
+            // trigger: when the saved channel arrives in a later page, this changes
+            // from -1 and the restore runs once, without polling or delays.
+            val targetIndex = if (lastPosition == null || viewerNavigated || restored) -1 else items.itemSnapshotList.let { snapshot ->
+                val pos = snapshot.items.indexOfFirst { it.id == lastPosition.id }
+                if (pos < 0) -1 else snapshot.placeholdersBefore + pos
+            }
+            LaunchedEffect(targetIndex, lastPosition?.id, viewerNavigated) {
+                if (targetIndex < 0) return@LaunchedEffect
+                bestEffort { gridState.scrollToItem(targetIndex) }
                 withFrameNanos { }
-                if (runCatching { target.requestFocus() }.isSuccess) restored = true
+                if (!viewerNavigated) {
+                    bestEffort { target.requestFocus() }
+                }
             }
             LazyVerticalGrid(
                 state = gridState,
@@ -1002,6 +1009,9 @@ private fun ChannelGrid(
                             onFocused = {
                                 onChannelFocused(index, stream.id)
                                 onFocused(stream)
+                                if (!viewerNavigated && !restored && stream.id == lastPosition?.id) {
+                                    restored = true
+                                }
                             },
                             onBlur = { onBlurred(stream) },
                             previewActive = previewState.active && previewState.channel?.id == stream.id,

@@ -225,4 +225,24 @@ class LiveFocusRestoreTest {
 
         compose.onNodeWithText("Channel 2").assertIsFocused()
     }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun `a stale saved index still restores the channel by id`() {
+        val gate = LoadGate()
+        val channels = ((3L..42L).map { channel(it) } + channel(2L))
+        compose.setContent {
+            ContentUnderTest(
+                streams = channels,
+                gate = gate,
+                lastPosition = LiveTvViewModel.ChannelPosition(index = 1, id = 2L),
+            )
+        }
+        compose.waitForIdle()
+
+        gate.release()
+        waitForSavedChannel()
+
+        compose.onNodeWithText("Channel 2").assertIsFocused()
+    }
 }

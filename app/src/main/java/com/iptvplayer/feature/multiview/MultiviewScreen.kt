@@ -153,15 +153,7 @@ fun MultiviewScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black)
-            .onPreviewKeyEvent { event ->
-                if (seamless && event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
-                    seamless = false
-                    true
-                } else {
-                    false
-                }
-            },
+            .background(Color.Black),
     ) {
         if (inPip) {
             slots.getOrNull(active)?.let { slot ->
@@ -281,6 +273,7 @@ fun MultiviewScreen(
                     layout.cells.forEachIndexed { index, cell ->
                         Box(
                             modifier = Modifier
+                                .seamlessUp(cell, seamless, LocalIsTv.current) { seamless = false }
                                 .offset(x = fullWidth * cell.x, y = fullHeight * cell.y)
                                 .size(width = fullWidth * cell.width, height = fullHeight * cell.height)
                                 .padding(if (seamless) 0.dp else 3.dp),
@@ -785,5 +778,20 @@ private fun AddTile(onClick: () -> Unit) {
                 color = Color.White.copy(alpha = 0.7f),
             )
         }
+    }
+}
+
+internal fun Modifier.seamlessUp(
+    cell: MultiviewCell,
+    seamless: Boolean,
+    isTv: Boolean,
+    reveal: () -> Unit,
+): Modifier = onPreviewKeyEvent { event ->
+    val atEdge = !isTv || cell.y == 0f
+    if (seamless && atEdge && event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+        reveal()
+        true
+    } else {
+        false
     }
 }

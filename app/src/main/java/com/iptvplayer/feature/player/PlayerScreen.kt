@@ -359,6 +359,11 @@ fun PlayerScreen(
     // Focus entry point for the overlay: the D-pad lands here when the controls
     // appear, so the viewer never has to hunt for them.
     val mainControlFocus = remember { FocusRequester() }
+    // Where the D-pad should land when a panel closes: the control that opened
+    // it, or the play/pause button when no opener survives.
+    val channelsFocus = remember { FocusRequester() }
+    val infoFocus = remember { FocusRequester() }
+    val optionsFocus = remember { FocusRequester() }
 
     // Using any control restarts the auto-hide countdown.
     val keepAlive: () -> Unit = { interaction++ }
@@ -392,16 +397,18 @@ fun PlayerScreen(
         }
     }
 
-    // Closing the picker leaves the focus on a row that no longer exists: put
-    // it back on the transport control so the D-pad keeps working. A phone has
-    // no D-pad, and a focused control there grows and draws a ring nobody asked
-    // for.
-    LaunchedEffect(channelListOpen, infoOpen, radioOpen) {
-        if (isTv && !channelListOpen && !infoOpen && !radioOpen && overlayVisible) {
-            withFrameNanos { }
-            bestEffort { mainControlFocus.requestFocus() }
-        }
-    }
+    // Return to the panel opener on TV, or play/pause when controls reappear.
+    PlayerPanelFocusRestorer(
+        isTv = isTv,
+        channelListOpen = channelListOpen,
+        infoOpen = infoOpen,
+        radioOpen = radioOpen,
+        overlayVisible = overlayVisible,
+        mainControlFocus = mainControlFocus,
+        channelsFocus = channelsFocus,
+        infoFocus = infoFocus,
+        optionsFocus = optionsFocus,
+    )
 
     // The safe way to match the refresh rate (what Kodi does on start/stop):
     // pause video, change the mode, wait for the system to confirm it, resume.
@@ -855,6 +862,10 @@ fun PlayerScreen(
                 timeshiftEdgeMs = stats.timeshiftEdgeMs,
                 onGoLive = viewModel::goLive,
                 mainControlFocus = mainControlFocus,
+                channelsFocus = channelsFocus,
+                infoFocus = infoFocus,
+                optionsFocus = optionsFocus,
+                requestInitialFocus = false,
                 onBack = leavePlayer,
                 onPrevious = { keepAlive(); viewModel.previous() },
                 onPlayPause = { keepAlive(); viewModel.togglePlayPause() },
@@ -1102,6 +1113,47 @@ internal class PlayerMenus {
 }
 
 /**
+ * Restores TV focus after a player panel closes. Tracks which panel was open
+ * and sends focus back to its originating control; falls back to the main
+ * control when that request cannot be honoured.
+ */
+@Composable
+internal fun PlayerPanelFocusRestorer(
+    isTv: Boolean,
+    channelListOpen: Boolean,
+    infoOpen: Boolean,
+    radioOpen: Boolean,
+    overlayVisible: Boolean,
+    mainControlFocus: FocusRequester,
+    channelsFocus: FocusRequester,
+    infoFocus: FocusRequester,
+    optionsFocus: FocusRequester,
+) {
+    var opener by remember { mutableStateOf<FocusRequester?>(null) }
+    LaunchedEffect(isTv, overlayVisible, channelListOpen, infoOpen, radioOpen) {
+        if (!isTv) return@LaunchedEffect
+        when {
+            channelListOpen -> opener = channelsFocus
+            infoOpen -> opener = infoFocus
+            radioOpen -> opener = optionsFocus
+            else -> {
+                val target = opener ?: mainControlFocus
+                opener = null
+                if (!overlayVisible) return@LaunchedEffect
+                withFrameNanos { }
+                var restored = false
+                bestEffort {
+                    restored = target.requestFocus(androidx.compose.ui.focus.FocusDirection.Enter)
+                }
+                if (!restored && target !== mainControlFocus) {
+                    bestEffort { mainControlFocus.requestFocus() }
+                }
+            }
+        }
+    }
+}
+
+/**
  * The player controls layer. An open panel owns the D-pad, so the controls
  * behind it must stop being focus targets: otherwise directional focus
  * search can leave the panel for a control hidden under the scrim.
@@ -1177,6 +1229,10 @@ internal fun PlayerOverlay(
     timeshiftEdgeMs: Long,
     onGoLive: () -> Unit,
     mainControlFocus: FocusRequester,
+    channelsFocus: FocusRequester = FocusRequester(),
+    infoFocus: FocusRequester = FocusRequester(),
+    optionsFocus: FocusRequester = FocusRequester(),
+    requestInitialFocus: Boolean = true,
     onBack: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
@@ -1205,8 +1261,8 @@ internal fun PlayerOverlay(
     // On a phone the finger picks the button, and that focus grew the control and
     // named it under the dock for no reason.
     val isTv = LocalIsTv.current
-    LaunchedEffect(mainControlFocus, isTv) {
-        if (!isTv) return@LaunchedEffect
+    LaunchedEffect(mainControlFocus, isTv, requestInitialFocus) {
+        if (!isTv || !requestInitialFocus) return@LaunchedEffect
         withFrameNanos { }
         bestEffort { mainControlFocus.requestFocus() }
     }
@@ -1490,6 +1546,9 @@ internal fun PlayerOverlay(
                 canPick = canPick,
                 isRecording = isRecording,
                 mainControlFocus = mainControlFocus,
+                channelsFocus = channelsFocus,
+                infoFocus = infoFocus,
+                optionsFocus = optionsFocus,
                 onRecord = onRecord,
                 audioTracks = audioTracks,
                 textTracks = textTracks,
@@ -1763,6 +1822,9 @@ private fun PlayerControls(
     canPick: Boolean,
     isRecording: Boolean,
     mainControlFocus: FocusRequester,
+    channelsFocus: FocusRequester = FocusRequester(),
+    infoFocus: FocusRequester = FocusRequester(),
+    optionsFocus: FocusRequester = FocusRequester(),
     onRecord: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
@@ -1876,7 +1938,7 @@ private fun PlayerControls(
         if (canPick) {
             IconButton(
                 onClick = onChannels,
-                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_channel_list))),
+                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_channel_list))).focusRequester(channelsFocus),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.LiveTv,
@@ -1968,7 +2030,7 @@ private fun PlayerControls(
         Box {
             IconButton(
                 onClick = { optionsOpen = true },
-                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_speed))),
+                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_speed))).focusRequester(optionsFocus),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Speed,
@@ -2124,7 +2186,7 @@ private fun PlayerControls(
             }
             IconButton(
                 onClick = onInfo,
-                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_info))),
+                modifier = Modifier.tvFocusable(CircleShape, borderColor = MaterialTheme.colorScheme.primary).then(labelFor(stringResource(R.string.player_info))).focusRequester(infoFocus),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Info,
@@ -2457,7 +2519,7 @@ private fun PlayerErrorOverlay(
  * takes plain [PickerEntry] values instead of streams or episodes.
  */
 @Composable
-private fun ChannelOverlay(
+internal fun ChannelOverlay(
     entries: List<PickerEntry>,
     currentId: Long?,
     title: String,
@@ -3304,7 +3366,7 @@ private fun RadioStationRow(
 }
 
 /** A row of the player picker: a channel or an episode, already formatted. */
-private data class PickerEntry(
+internal data class PickerEntry(
     val id: Long,
     val title: String,
     val subtitle: String?,
